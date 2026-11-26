@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **Every package carries the notices of the crates it links.** The native libraries,
+  command-line archives, Python wheel, NuGet package and npm package are built from Rust
+  crates whose licences require their notices to travel with each copy; none carried them.
+  `THIRD-PARTY-NOTICES` now lists every crate linked for the published targets with its
+  licence text, after the notices of the data
+  the library embeds, which it already carried.
+
 - **The title of a contents page is a heading.** `Table of Contents`, set in the body's size in a heavy
   face with the page's entries in the same face below it, was written as a bold paragraph: the rules that
   keep a run of bold lines from becoming headings read the title as one of its own entries. A line that
