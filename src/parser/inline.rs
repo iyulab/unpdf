@@ -216,10 +216,19 @@ pub(crate) fn joined_spans(spans: &[TextSpan], separator: &str, trim_each: bool)
 }
 
 pub(crate) fn joined_lines(lines: &[TextLine], separator: &str, trim_each: bool) -> Text {
+    joined_lines_by(lines, |_| separator, trim_each)
+}
+
+/// [`joined_lines`] with the separator before each line after the first chosen by its index.
+pub(crate) fn joined_lines_by<'a>(
+    lines: &[TextLine],
+    separator: impl Fn(usize) -> &'a str,
+    trim_each: bool,
+) -> Text {
     let mut output = Text::new();
     for (i, source) in lines.iter().enumerate() {
         if i > 0 {
-            insert(&mut output, separator, TextStyle::default());
+            insert(&mut output, separator(i), TextStyle::default());
         }
         let current = line(source, false);
         let (start, end) = if trim_each {

@@ -415,7 +415,7 @@ impl TextLine {
     }
 
     /// Where the line's ink ends: [`right`](Self::right) without its trailing spaces.
-    fn ink_right(&self) -> f32 {
+    pub(crate) fn ink_right(&self) -> f32 {
         self.spans
             .iter()
             .map(|s| s.ink_extent().1)
@@ -448,7 +448,7 @@ impl TextLine {
     /// syllable: one syllable (an em) when the line starts with Hangul or another script
     /// broken anywhere, otherwise the leading run of characters that is not — a Latin word
     /// or a number, which is not broken.
-    fn leading_unit_width(&self) -> f32 {
+    pub(crate) fn leading_unit_width(&self) -> f32 {
         let Some(first) = self.spans.first() else {
             return 0.0;
         };
@@ -4035,7 +4035,8 @@ fn ctm_y_scale(ctm: &[f32; 6]) -> f32 {
 ///
 /// A space the producer wrote at the break says it is a word boundary. Without one, two
 /// characters of a script with no spaces between words (CJK ideographs, kana) join directly,
-/// and so do two Hangul syllables when the block shows this break is inside a word
+/// and so does a Hangul syllable after another, or after a digit (a counter or unit written
+/// onto its number, `12월`), when the block shows this break is inside a word
 /// (`hangul_in_word`, from [`TextBlock::hangul_breaks_in_words`]) — Korean may break a line
 /// at any syllable. Anything else keeps the space: a Latin line's producer rarely writes
 /// one, and its words never break without a hyphen.
@@ -4050,7 +4051,8 @@ pub(crate) fn line_join(prev: &str, next: &str, hangul_in_word: bool) -> &'stati
         return " ";
     };
     let spaceless = is_spaceless_script_char(a) && is_spaceless_script_char(b);
-    let hangul_word = hangul_in_word && is_hangul_char(a) && is_hangul_char(b);
+    let hangul_word =
+        hangul_in_word && is_hangul_char(b) && (is_hangul_char(a) || a.is_ascii_digit());
     if spaceless || hangul_word {
         ""
     } else {

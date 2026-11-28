@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A Korean word broken at the end of a table cell line is written as one word.** The lines of a cell
+  in a ruled table were always joined with a space, so a break inside a word read `1 호기` or `12 월`.
+  Where the table's producer writes a space at the breaks that fall between words and the line above
+  is too full to have taken the next syllable, the two lines now join as the page's other text does. A
+  number and the Hangul counter after it (`2024년`, `제80조`) join the same way in paragraphs.
+
 ## 0.56.0 — 2026-12-02
 
 ### Changed

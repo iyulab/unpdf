@@ -580,6 +580,21 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
         return None;
     }
 
+    // What a cell's line breaks say: whether the grid's producer writes a space at the breaks
+    // that fall between words, and how far each column's text is set in from its rule.
+    let marks_word_boundaries = cells.iter().any(|(_, lines)| {
+        lines.windows(2).any(|pair| {
+            pair[0].text().ends_with(char::is_whitespace)
+                || pair[1].text().starts_with(char::is_whitespace)
+        })
+    });
+    let mut inset = vec![f32::MAX; cols];
+    for (merge, lines) in &cells {
+        for line in lines {
+            inset[merge.col] = inset[merge.col].min(line.x - grid.col_bounds[merge.col]);
+        }
+    }
+
     let mut table = Table::new();
     table.header_rows = if rows > 1 { 1 } else { 0 };
     for r in 0..rows {
@@ -587,7 +602,22 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
             .iter()
             .filter(|(merge, _)| merge.row == r)
             .map(|(merge, lines)| {
-                let text = super::inline::joined_lines(lines, " ", true);
+                // A line of a cell joins the one above it with nothing when that break
+                // falls inside a word: the grid marks its word boundaries, and the line
+                // above, short of the rule by no more than the text is set in from it, is too
+                // full to have taken the next syllable.
+                let right = grid.col_bounds[merge.col + merge.cols] - inset[merge.col].max(0.0);
+                let separator = |i: usize| -> &'static str {
+                    let (above, below) = (&lines[i - 1], &lines[i]);
+                    if marks_word_boundaries
+                        && right - above.ink_right() < below.leading_unit_width()
+                    {
+                        super::layout::line_join(&above.text(), &below.text(), true)
+                    } else {
+                        " "
+                    }
+                };
+                let text = super::inline::joined_lines_by(lines, separator, true);
                 let mut cell = TableCell::with_content(vec![super::inline::paragraph(
                     super::inline::trim_leaders(text),
                 )]);
@@ -1580,6 +1610,72 @@ mod tests {
             col_bounds: vec![50.0, 150.0, 250.0],
             rules: Vec::new(),
         }
+    }
+
+    /// The two cells of the top row of [`two_by_two_grid`], each holding the given lines as
+    /// `(text, measured width)`, 8 pt apart. The left inset is 4 pt, so a line of the first
+    /// column has room up to 146.
+    fn top_cells(first: &[(&str, f32)], second: &[(&str, f32)]) -> Vec<String> {
+        let cell = |x: f32, lines: &[(&str, f32)]| -> Vec<TextSpan> {
+            lines
+                .iter()
+                .enumerate()
+                .map(|(i, &(text, width))| TextSpan {
+                    width,
+                    width_measured: true,
+                    font_size: 8.0,
+                    ..span(text, x, 292.0 - 8.0 * i as f32)
+                })
+                .collect()
+        };
+        let mut spans = cell(54.0, first);
+        spans.extend(cell(154.0, second));
+        spans.push(span("a", 60.0, 270.0));
+        spans.push(span("b", 160.0, 270.0));
+        let (table, _) = build_table(&two_by_two_grid(), &spans).expect("should build a table");
+        table.rows[0].cells.iter().map(|c| c.plain_text()).collect()
+    }
+
+    #[test]
+    fn a_cell_line_that_breaks_inside_a_korean_word_is_joined_to_it() {
+        // The producer writes a space where it breaks between words (the second cell), so the
+        // first cell's full line, with none, ends inside a word -- between syllables, and
+        // between a number and its counter.
+        let cells = top_cells(
+            &[("점검은 설 12", 90.0), ("월 설", 24.0), ("비 점검", 30.0)],
+            &[("정기 ", 24.0), ("완료", 16.0)],
+        );
+        assert_eq!(cells[1], "정기 완료");
+        assert!(cells[0].starts_with("점검은 설 12월 설"), "{}", cells[0]);
+    }
+
+    #[test]
+    fn a_cell_line_with_room_for_the_next_syllable_ends_a_word() {
+        // A break made on purpose -- a heading set on two lines -- leaves room on its line.
+        let cells = top_cells(
+            &[("비고", 16.0), ("조치 사항", 36.0)],
+            &[("정기 ", 24.0), ("완료", 16.0)],
+        );
+        assert_eq!(cells[0], "비고 조치 사항");
+    }
+
+    #[test]
+    fn a_grid_that_writes_no_space_at_any_break_keeps_its_cell_lines_apart() {
+        // Without a space anywhere, a full line says nothing about where its break falls.
+        let cells = top_cells(
+            &[("프레스 설비 점검 항목", 90.0), ("설비", 16.0)],
+            &[("점검", 16.0)],
+        );
+        assert_eq!(cells[0], "프레스 설비 점검 항목 설비");
+    }
+
+    #[test]
+    fn full_latin_cell_lines_stay_separate_words() {
+        let cells = top_cells(
+            &[("Annual maintenance", 90.0), ("total", 20.0)],
+            &[("net of ", 28.0), ("tax", 12.0)],
+        );
+        assert_eq!(cells, ["Annual maintenance total", "net of tax"]);
     }
 
     #[test]
