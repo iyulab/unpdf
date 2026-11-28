@@ -1302,10 +1302,9 @@ Complete document structure with metadata:
 | `refine` | Markdown shape-refinement pass (`RenderOptions::refine`) | Yes |
 | `ai` | VLM image understanding and AI refine — see [AI-assisted extraction](#ai-assisted-extraction). Inert without an endpoint; adds an HTTP dependency | Yes |
 | `ffi` | C-ABI foreign function interface | No |
-| `async` | Async I/O with Tokio | No |
 
 ```bash
-cargo add unpdf --features ffi,async
+cargo add unpdf --features ffi
 ```
 
 ---

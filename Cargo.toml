@@ -26,7 +26,6 @@ crate-type = ["lib", "cdylib"]
 [features]
 default = ["fast-parse", "refine", "ai"]
 ffi = ["raster", "standard-fonts"]  # the C ABI includes page rasterization (`unpdf_render_page`), stand-in faces included
-async = ["tokio"]
 fast-parse = []  # Enable nom_parser for faster PDF parsing
 # Shape-refinement pass (RenderOptions.refine). Enables unparser-shared's
 # `refine` module, and with it pulldown-cmark + pulldown-cmark-to-cmark (unpdf has no other use for a
@@ -93,7 +92,6 @@ chrono = { version = "0.4", features = ["serde", "wasmbind"] }
 log = "0.4"
 
 # Optional: Async I/O
-tokio = { version = "1.42", features = ["rt", "fs"], optional = true }
 
 # Rasterizer and JPEG decoder for the `raster` feature.
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"], optional = true }

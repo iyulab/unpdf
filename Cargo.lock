@@ -2782,7 +2782,6 @@ dependencies = [
  "thiserror",
  "tiny-skia",
  "tiny_http",
- "tokio",
  "unicode-bidi",
  "unicode-bidi-mirroring",
  "unicode-normalization",

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Removed
+
+- **The `async` feature.** It turned on a Tokio dependency and nothing else: the crate has no
+  asynchronous API. A manifest that names the feature has to drop it.
+
 ## 0.55.1 — 2026-11-28
 
 ### Fixed
