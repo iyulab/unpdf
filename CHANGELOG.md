@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.55.1 — 2026-11-28
+
 ### Fixed
 
 - **Every package carries the notices of the crates it links.** The native libraries,
