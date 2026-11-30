@@ -1,7 +1,7 @@
 //! Document-level types.
 
 use super::{Block, ExtractionQuality, FormField, Page, Resource, Table};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// A parsed PDF document.
@@ -138,10 +138,10 @@ pub struct Metadata {
     pub producer: Option<String>,
 
     /// Creation date
-    pub created: Option<DateTime<Utc>>,
+    pub created: Option<Timestamp>,
 
     /// Last modification date
-    pub modified: Option<DateTime<Utc>>,
+    pub modified: Option<Timestamp>,
 
     /// PDF version (e.g., "1.7")
     pub pdf_version: String,

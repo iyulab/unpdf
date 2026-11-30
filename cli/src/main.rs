@@ -1075,10 +1075,10 @@ fn cmd_info(input: &Path, quiet: bool) -> Result<bool, Box<dyn std::error::Error
         println!("{}: {}", "Producer".bold(), producer);
     }
     if let Some(ref created) = doc.metadata.created {
-        println!("{}: {}", "Created".bold(), created);
+        println!("{}: {}", "Created".bold(), created.strftime("%F %T UTC"));
     }
     if let Some(ref modified) = doc.metadata.modified {
-        println!("{}: {}", "Modified".bold(), modified);
+        println!("{}: {}", "Modified".bold(), modified.strftime("%F %T UTC"));
     }
 
     println!();

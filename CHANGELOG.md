@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- `Metadata::created` and `Metadata::modified` now use `Option<jiff::Timestamp>`.
+  Rust callers can use `jiff::tz::Offset::UTC.to_datetime(timestamp)` to read calendar
+  fields. JSON continues to use UTC timestamp strings.
+
 ### Removed
 
 - **The `async` feature.** It turned on a Tokio dependency and nothing else: the crate has no
