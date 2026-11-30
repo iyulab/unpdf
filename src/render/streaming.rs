@@ -43,7 +43,7 @@ pub enum RenderEvent {
     /// Document rendering has started.
     DocumentStart {
         /// Document metadata
-        metadata: Metadata,
+        metadata: Box<Metadata>,
         /// Total number of pages
         page_count: u32,
     },
@@ -253,7 +253,7 @@ impl<'a> Iterator for StreamingRenderer<'a> {
                     }
                     self.state = StreamState::DocumentStarted;
                     return Some(RenderEvent::DocumentStart {
-                        metadata: self.doc.metadata.clone(),
+                        metadata: Box::new(self.doc.metadata.clone()),
                         page_count: self.doc.page_count(),
                     });
                 }
@@ -261,7 +261,7 @@ impl<'a> Iterator for StreamingRenderer<'a> {
                 StreamState::Frontmatter => {
                     self.state = StreamState::DocumentStarted;
                     return Some(RenderEvent::DocumentStart {
-                        metadata: self.doc.metadata.clone(),
+                        metadata: Box::new(self.doc.metadata.clone()),
                         page_count: self.doc.page_count(),
                     });
                 }

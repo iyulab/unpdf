@@ -7,6 +7,8 @@
 - `Metadata::created` and `Metadata::modified` now use `Option<jiff::Timestamp>`.
   Rust callers can use `jiff::tz::Offset::UTC.to_datetime(timestamp)` to read calendar
   fields. JSON continues to use UTC timestamp strings.
+- `RenderEvent::DocumentStart` now carries `Box<Metadata>` so streaming events
+  stay small. Callers constructing this variant can wrap metadata with `Box::new`.
 
 ### Removed
 
