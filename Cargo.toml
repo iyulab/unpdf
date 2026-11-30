@@ -86,7 +86,7 @@ chardetng = "1.0"
 encoding_rs = "0.8"
 
 # Date/time
-chrono = { version = "0.4", features = ["serde", "wasmbind"] }
+jiff = { version = "0.2", default-features = false, features = ["serde", "std"] }
 
 # Logging
 log = "0.4"

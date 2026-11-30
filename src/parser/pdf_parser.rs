@@ -1192,12 +1192,12 @@ fn fallback_text_extraction_fn(
 }
 
 /// Parse a PDF date string (D:YYYYMMDDHHmmSSOHH'mm'). Exposed as `pub(crate)` for `run_stream`.
-pub(crate) fn parse_pdf_date_pub(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+pub(crate) fn parse_pdf_date_pub(s: &str) -> Option<jiff::Timestamp> {
     parse_pdf_date(s)
 }
 
 /// Parse a PDF date string (D:YYYYMMDDHHmmSSOHH'mm').
-fn parse_pdf_date(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+fn parse_pdf_date(s: &str) -> Option<jiff::Timestamp> {
     let s = s.strip_prefix("D:")?;
 
     // At minimum we need YYYY
@@ -1205,16 +1205,24 @@ fn parse_pdf_date(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         return None;
     }
 
-    let year: i32 = s.get(0..4)?.parse().ok()?;
-    let month: u32 = s.get(4..6).and_then(|m| m.parse().ok()).unwrap_or(1);
-    let day: u32 = s.get(6..8).and_then(|d| d.parse().ok()).unwrap_or(1);
-    let hour: u32 = s.get(8..10).and_then(|h| h.parse().ok()).unwrap_or(0);
-    let minute: u32 = s.get(10..12).and_then(|m| m.parse().ok()).unwrap_or(0);
-    let second: u32 = s.get(12..14).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let year: i16 = s.get(0..4)?.parse().ok()?;
+    let month: u8 = s.get(4..6).and_then(|m| m.parse().ok()).unwrap_or(1);
+    let day: u8 = s.get(6..8).and_then(|d| d.parse().ok()).unwrap_or(1);
+    let hour: u8 = s.get(8..10).and_then(|h| h.parse().ok()).unwrap_or(0);
+    let minute: u8 = s.get(10..12).and_then(|m| m.parse().ok()).unwrap_or(0);
+    let second: u8 = s.get(12..14).and_then(|s| s.parse().ok()).unwrap_or(0);
 
-    chrono::NaiveDate::from_ymd_opt(year, month, day)
-        .and_then(|date| date.and_hms_opt(hour, minute, second))
-        .map(|dt| chrono::DateTime::from_naive_utc_and_offset(dt, chrono::Utc))
+    let date = jiff::civil::DateTime::new(
+        year,
+        month as i8,
+        day as i8,
+        hour as i8,
+        minute as i8,
+        second as i8,
+        0,
+    )
+    .ok()?;
+    jiff::tz::Offset::UTC.to_timestamp(date).ok()
 }
 
 #[cfg(test)]
@@ -1319,7 +1327,6 @@ mod tests {
     }
     // Assembled in the test rather than read from disk -- see that module's docs.
     use crate::parser::test_pdf::{pdf, stream};
-    use chrono::Datelike;
 
     /// Two lines, the first ending in a space, the second starting with one.
     fn two_line_block() -> super::super::layout::TextBlock {
@@ -1539,17 +1546,31 @@ mod tests {
     #[test]
     fn test_parse_pdf_date() {
         let date = parse_pdf_date("D:20240115103045").unwrap();
-        assert_eq!(date.year(), 2024);
-        assert_eq!(date.month(), 1);
-        assert_eq!(date.day(), 15);
+        assert_eq!(date.to_string(), "2024-01-15T10:30:45Z");
     }
 
     #[test]
     fn test_parse_pdf_date_minimal() {
         let date = parse_pdf_date("D:2024").unwrap();
-        assert_eq!(date.year(), 2024);
-        assert_eq!(date.month(), 1);
-        assert_eq!(date.day(), 1);
+        assert_eq!(date.to_string(), "2024-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn metadata_dates_round_trip_as_utc_strings() {
+        let metadata = crate::model::Metadata {
+            created: parse_pdf_date("D:20240115103045"),
+            ..Default::default()
+        };
+        let mut json = serde_json::to_value(metadata).unwrap();
+        assert_eq!(json["created"], "2024-01-15T10:30:45Z");
+        assert!(json["modified"].is_null());
+
+        json["created"] = serde_json::json!("2024-01-15T11:30:45.123+01:00");
+        let metadata: crate::model::Metadata = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            metadata.created.unwrap().to_string(),
+            "2024-01-15T10:30:45.123Z"
+        );
     }
 
     use crate::parser::layout::TextSpan;
