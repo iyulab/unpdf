@@ -1,14 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.56.0 — 2026-12-02
 
 ### Changed
 
-- `Metadata::created` and `Metadata::modified` now use `Option<jiff::Timestamp>`.
-  Rust callers can use `jiff::tz::Offset::UTC.to_datetime(timestamp)` to read calendar
-  fields. JSON continues to use UTC timestamp strings.
-- `RenderEvent::DocumentStart` now carries `Box<Metadata>` so streaming events
-  stay small. Callers constructing this variant can wrap metadata with `Box::new`.
+- **`Metadata::created` and `Metadata::modified` are `Option<jiff::Timestamp>`** (#44, @LucaCiucci). The
+  `chrono` crate they were built on is flagged unmaintained (RUSTSEC-2026-0543); `jiff` has no
+  advisory against it. A timestamp is one instant, which is what a PDF date names. Rust callers can
+  read calendar fields with `jiff::tz::Offset::UTC.to_datetime(timestamp)`. JSON is unchanged: the
+  same UTC string (`2024-01-15T10:30:45Z`), read and written. `chrono` is no longer a dependency.
+- `RenderEvent::DocumentStart` now carries `Box<Metadata>`, so the streaming event enum stays small
+  (#44). Callers constructing this variant wrap the metadata with `Box::new`.
+- The command-line updater moves to `self_update` 1.3.4, which verifies release signatures with
+  `ed25519-dalek` 3 and `curve25519-dalek` 5.1. The previous 4.1 release is in the range an advisory
+  published on 2026-11-29 covers (RUSTSEC-2026-0620, an AVX-512 backend that a default build does not
+  enable); the update path no longer links it.
+
+### Fixed
+
+- **A PDF date's UTC offset is applied.** `D:20240115103045+09'00'` was read as `10:30:45` UTC; the
+  local time and the offset after it name the instant `01:30:45` UTC (ISO 32000-1 §7.9.4). `Z`,
+  `+HH'mm'`, `-HH'mm'` and the spellings writers use for it (`+HH`, `+HHmm`, a missing closing
+  apostrophe) are read; an offset no time zone can have is ignored and the date read as UTC.
 
 ### Removed
 
