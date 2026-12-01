@@ -1196,7 +1196,13 @@ pub(crate) fn parse_pdf_date_pub(s: &str) -> Option<jiff::Timestamp> {
     parse_pdf_date(s)
 }
 
-/// Parse a PDF date string (D:YYYYMMDDHHmmSSOHH'mm').
+/// Parse a PDF date string (`D:YYYYMMDDHHmmSSOHH'mm'`) into the instant it names.
+///
+/// Every field after the year is optional (ISO 32000-1 §7.9.4); a missing month or day is 1 and a
+/// missing time field is 0. `O` is `+`, `-` or `Z`: the local time is `UT` plus (or minus, or exactly)
+/// the `HH'mm'` offset that follows, so `D:20240115103045+09'00'` is `2024-01-15T01:30:45Z`. A date
+/// with no offset is read as UTC, and an offset outside the range a time zone can have is ignored
+/// rather than discarding a date that is otherwise readable.
 fn parse_pdf_date(s: &str) -> Option<jiff::Timestamp> {
     let s = s.strip_prefix("D:")?;
 
@@ -1205,24 +1211,54 @@ fn parse_pdf_date(s: &str) -> Option<jiff::Timestamp> {
         return None;
     }
 
+    let digits = s.bytes().take_while(u8::is_ascii_digit).count();
     let year: i16 = s.get(0..4)?.parse().ok()?;
-    let month: u8 = s.get(4..6).and_then(|m| m.parse().ok()).unwrap_or(1);
-    let day: u8 = s.get(6..8).and_then(|d| d.parse().ok()).unwrap_or(1);
-    let hour: u8 = s.get(8..10).and_then(|h| h.parse().ok()).unwrap_or(0);
-    let minute: u8 = s.get(10..12).and_then(|m| m.parse().ok()).unwrap_or(0);
-    let second: u8 = s.get(12..14).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let field = |from: usize, default: i8| -> i8 {
+        // A field counts only when both of its digits are inside the leading run of digits.
+        if digits >= from + 2 {
+            s[from..from + 2].parse().unwrap_or(default)
+        } else {
+            default
+        }
+    };
 
     let date = jiff::civil::DateTime::new(
         year,
-        month as i8,
-        day as i8,
-        hour as i8,
-        minute as i8,
-        second as i8,
+        field(4, 1),
+        field(6, 1),
+        field(8, 0),
+        field(10, 0),
+        field(12, 0),
         0,
     )
     .ok()?;
-    jiff::tz::Offset::UTC.to_timestamp(date).ok()
+    let offset = parse_pdf_date_offset(&s[digits.max(4)..]).unwrap_or(jiff::tz::Offset::UTC);
+    offset.to_timestamp(date).ok()
+}
+
+/// The `OHH'mm'` tail of a PDF date; `None` when there is none or it cannot be an offset.
+fn parse_pdf_date_offset(tail: &str) -> Option<jiff::tz::Offset> {
+    let mut chars = tail.chars();
+    let sign: i32 = match chars.next()? {
+        '+' => 1,
+        '-' => -1,
+        // `Z` — and the legacy `Z00'00'` spelling — is UT.
+        _ => return Some(jiff::tz::Offset::UTC),
+    };
+    let rest = chars.as_str();
+    let two = |s: &str| -> Option<i32> {
+        let digits = s.get(0..2)?;
+        digits
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| digits.parse().ok())
+            .flatten()
+    };
+    let hours = two(rest)?;
+    // The minutes follow an apostrophe (`+09'30'`); a few writers omit it (`+0930`).
+    let after_hours = rest.get(2..).unwrap_or("");
+    let minutes = two(after_hours.strip_prefix('\'').unwrap_or(after_hours)).unwrap_or(0);
+    jiff::tz::Offset::from_seconds(sign * (hours * 3600 + minutes * 60)).ok()
 }
 
 #[cfg(test)]
@@ -1553,6 +1589,32 @@ mod tests {
     fn test_parse_pdf_date_minimal() {
         let date = parse_pdf_date("D:2024").unwrap();
         assert_eq!(date.to_string(), "2024-01-01T00:00:00Z");
+    }
+
+    /// ISO 32000-1 §7.9.4: the fields are local time and the `O HH'mm'` tail says how far from UT.
+    #[test]
+    fn test_parse_pdf_date_applies_the_utc_offset() {
+        let utc = |s: &str| parse_pdf_date(s).unwrap().to_string();
+        assert_eq!(utc("D:20240115103045+09'00'"), "2024-01-15T01:30:45Z");
+        assert_eq!(utc("D:20240115103045-05'30'"), "2024-01-15T16:00:45Z");
+        assert_eq!(utc("D:20240115103045Z"), "2024-01-15T10:30:45Z");
+        assert_eq!(utc("D:20240115103045Z00'00'"), "2024-01-15T10:30:45Z");
+        // Writers omit the closing apostrophe, the apostrophes, or the minutes.
+        assert_eq!(utc("D:20240115103045+09'00"), "2024-01-15T01:30:45Z");
+        assert_eq!(utc("D:20240115103045+0930"), "2024-01-15T01:00:45Z");
+        assert_eq!(utc("D:20240115103045+09"), "2024-01-15T01:30:45Z");
+        // The offset moves the date across a day, month and year boundary.
+        assert_eq!(utc("D:20240101003000+01'00'"), "2023-12-31T23:30:00Z");
+        // Fields after the year are optional and the offset still applies.
+        assert_eq!(utc("D:2024+01'00'"), "2023-12-31T23:00:00Z");
+        assert_eq!(utc("D:202401151030-02'00'"), "2024-01-15T12:30:00Z");
+    }
+
+    #[test]
+    fn test_parse_pdf_date_ignores_an_impossible_offset() {
+        // 99 hours is no zone: the date is still read, as UTC.
+        let date = parse_pdf_date("D:20240115103045+99'00'").unwrap();
+        assert_eq!(date.to_string(), "2024-01-15T10:30:45Z");
     }
 
     #[test]
