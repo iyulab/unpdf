@@ -93,28 +93,71 @@ pub(super) fn apply_text_style(
     format!("{leading}{styled}{trailing}")
 }
 
-/// A paragraph as Markdown with the separator after it: a heading (its `#`s, then a blank
-/// line), a list item (its marker, then one line break) or a paragraph (a blank line). The
-/// whole-document and the streaming renderer write a paragraph through this one function, so
-/// the two cannot drift.
+/// The list items still open at the point a renderer has reached, as (level, the column
+/// their content starts at).
+///
+/// A nested item belongs to the item above it only if it is indented to that item's
+/// content column -- the parent's indentation plus the width of its marker, `1. ` three,
+/// `10. ` four, `- ` two (CommonMark 0.31, 5.2). A fixed indentation per level is right
+/// under one marker width and wrong under the others.
+#[derive(Debug, Clone, Default)]
+pub(super) struct OpenItems(Vec<(u8, usize)>);
+
+impl OpenItems {
+    /// Open an item at `level` whose marker is `marker_width` columns wide; returns the
+    /// indentation to write it at. An item nests under the nearest open item of a lower
+    /// level; with none, it is written at the margin.
+    fn open(&mut self, level: u8, marker_width: usize) -> usize {
+        while self.0.last().is_some_and(|&(open, _)| open >= level) {
+            self.0.pop();
+        }
+        let indent = self.0.last().map_or(0, |&(_, column)| column);
+        self.0.push((level, indent + marker_width));
+        indent
+    }
+
+    /// Something other than a list item was written: the list has ended.
+    pub(super) fn close_all(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// A paragraph as Markdown with the separator after it, on its own: not inside a list that
+/// earlier blocks opened.
+#[cfg(test)]
 pub(super) fn paragraph_markdown(para: &Paragraph, options: &RenderOptions) -> String {
+    paragraph_markdown_in(para, options, &mut OpenItems::default())
+}
+
+/// A paragraph as Markdown with the separator after it: a heading (its `#`s, then a blank
+/// line), a list item (its marker, then one line break) or a paragraph (a blank line), after
+/// the list items `open_items` holds. The whole-document and the streaming renderer write a
+/// paragraph through this one function, so the two cannot drift.
+pub(super) fn paragraph_markdown_in(
+    para: &Paragraph,
+    options: &RenderOptions,
+    open_items: &mut OpenItems,
+) -> String {
     let mut output = String::new();
+    if para.style.list_info.is_none() || para.style.heading_level.is_some() {
+        open_items.close_all();
+    }
     if let Some(level) = para.style.heading_level {
         output.push_str(&"#".repeat(level.min(options.max_heading_level) as usize));
         output.push(' ');
         push_inline_content(&mut output, &para.content, options);
         output.push_str("\n\n");
     } else if let Some(list_info) = &para.style.list_info {
-        output.push_str(&"  ".repeat(list_info.level as usize));
-        match &list_info.style {
-            ListStyle::Unordered { .. } => output.push(options.list_marker),
+        let marker = match &list_info.style {
+            ListStyle::Unordered { .. } => format!("{} ", options.list_marker),
             ListStyle::Ordered { number_style, .. } => {
                 let number = list_info.item_number.unwrap_or(1);
-                output.push_str(&number_style.format_number(number));
-                output.push('.');
+                format!("{}. ", number_style.format_number(number))
             }
-        }
-        output.push(' ');
+        };
+        let indent = open_items.open(list_info.level, marker.chars().count());
+        output.push_str(&" ".repeat(indent));
+        output.push_str(&marker);
         push_body(&mut output, &para.content, options);
         output.push('\n');
     } else {

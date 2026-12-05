@@ -2,12 +2,26 @@
 
 ## Unreleased
 
+### Changed
+
+- **`BlockRenderer::render_block_after` takes `&mut self`.** A list item is indented under the open item
+  above it, so the renderer keeps the list items earlier blocks opened; render a page's blocks in order
+  through one `BlockRenderer`, with `previous` `None` for the first block of a page. `render_block`
+  renders one block on its own, outside any list. A caller holding the renderer immutably makes its
+  binding `mut`.
+
 ### Fixed
 
 - **The standard cleanup joined a nested list item to the line above it.** It kept a line as a list
   item only when its marker was at the start of the line, so `   - North basin` under `1. Water levels`
   became `1. Water levels - North basin`; and it shortened every run of three or more spaces to two,
   the indentation of a list item included. A list item's line and its indentation are now kept.
+- **Nested lists in Markdown were indented two spaces per level, which nests only under a bullet.**
+  Under `1. ` an item's content starts at the fourth column, so a sub-item indented two spaces ended
+  the numbered list and started a new one (CommonMark 0.31, 5.2). A sub-item is now indented to its
+  parent item's content column -- three spaces under `1. `, four under `10. `, two under `- ` -- and an
+  item with no open item above it is written at the margin instead of indented into the paragraph
+  before it.
 
 - **A Korean word broken at the end of a table cell line is written as one word.** The lines of a cell
   in a ruled table were always joined with a space, so a break inside a word read `1 호기` or `12 월`.

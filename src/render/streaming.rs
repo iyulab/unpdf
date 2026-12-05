@@ -33,7 +33,7 @@
 use crate::error::Result;
 use crate::model::{Block, Document, Metadata};
 
-use super::syntax::{paragraph_markdown, render_table};
+use super::syntax::{paragraph_markdown_in, render_table, OpenItems};
 use super::{PageMarkerStyle, RenderOptions};
 use unparser_shared::markdown;
 
@@ -190,36 +190,59 @@ impl<'a> StreamingRenderer<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct BlockRenderer {
     options: RenderOptions,
+    /// The list items open after the last block rendered with `render_block_after`.
+    open_items: OpenItems,
 }
 
 impl BlockRenderer {
     /// Create a block renderer with these options. Page-level options (selection,
     /// markers, frontmatter) are the caller's loop's to apply.
     pub fn new(options: RenderOptions) -> Self {
-        Self { options }
+        Self {
+            options,
+            open_items: OpenItems::default(),
+        }
     }
 
     /// Render `block` as it appears after `previous` on the same page, including the
-    /// blank line that separates a list from the block that follows it. A consumer
+    /// blank line that separates a list from the block that follows it and the
+    /// indentation that nests a list item under the open item above it. A consumer
     /// driving its own loop gets the same output as the renderer's iterator without
-    /// having to know the rule.
+    /// having to know the rules -- by rendering a page's blocks in order through one
+    /// `BlockRenderer`, `previous` being `None` for the first block of a page.
     pub fn render_block_after(
-        &self,
+        &mut self,
         previous: Option<&crate::model::Block>,
         block: &crate::model::Block,
     ) -> String {
-        let mut content = self.render_block(block);
+        if previous.is_none() {
+            self.open_items.close_all();
+        }
+        let mut content = match block {
+            Block::Paragraph(p) if !p.is_empty() => {
+                paragraph_markdown_in(p, &self.options, &mut self.open_items)
+            }
+            Block::Paragraph(_) => String::new(),
+            _ => {
+                self.open_items.close_all();
+                self.render_block(block)
+            }
+        };
         if !content.is_empty() && super::syntax::ends_a_list(previous, block) {
             content.insert(0, '\n');
         }
         content
     }
 
-    /// Render a single block to its Markdown fragment.
+    /// Render a single block to its Markdown fragment, on its own: a list item is written
+    /// at the margin, outside any list earlier blocks opened. Use
+    /// [`render_block_after`](Self::render_block_after) to render a page's blocks in order.
     pub fn render_block(&self, block: &Block) -> String {
         match block {
             Block::Paragraph(p) if p.is_empty() => String::new(),
-            Block::Paragraph(p) => paragraph_markdown(p, &self.options),
+            Block::Paragraph(p) => {
+                paragraph_markdown_in(p, &self.options, &mut OpenItems::default())
+            }
             Block::Table(t) => render_table(t, &self.options),
             Block::Image {
                 resource_id,

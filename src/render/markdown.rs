@@ -3,7 +3,7 @@
 use crate::error::Result;
 use crate::model::{Block, Document, Page, Paragraph, Table};
 
-use super::syntax::{paragraph_markdown, render_table};
+use super::syntax::{paragraph_markdown_in, render_table, OpenItems};
 use super::{CleanupPipeline, ExtractionStats, PageMarkerStyle, RenderOptions, RenderResult};
 use unparser_shared::markdown;
 
@@ -25,6 +25,8 @@ pub fn to_markdown_with_stats(doc: &Document, options: &RenderOptions) -> Result
 pub struct MarkdownRenderer {
     options: RenderOptions,
     stats: ExtractionStats,
+    /// The list items open at the point rendering has reached.
+    open_items: OpenItems,
 }
 
 impl MarkdownRenderer {
@@ -33,6 +35,7 @@ impl MarkdownRenderer {
         Self {
             options,
             stats: ExtractionStats::new(),
+            open_items: OpenItems::default(),
         }
     }
 
@@ -149,6 +152,8 @@ impl MarkdownRenderer {
             self.stats.add_page();
         }
         let mut previous: Option<&Block> = None;
+        // A page starts with no list open, as for `BlockRenderer::render_block_after`.
+        self.open_items.close_all();
         for block in &page.elements {
             if super::syntax::ends_a_list(previous, block)
                 && !output.is_empty()
@@ -162,6 +167,9 @@ impl MarkdownRenderer {
     }
 
     fn render_block(&mut self, output: &mut String, block: &Block) {
+        if !matches!(block, Block::Paragraph(_)) {
+            self.open_items.close_all();
+        }
         match block {
             Block::Paragraph(p) => self.render_paragraph(output, p),
             Block::Table(t) => {
@@ -215,7 +223,11 @@ impl MarkdownRenderer {
                 self.stats.add_paragraph();
             }
         }
-        output.push_str(&paragraph_markdown(para, &self.options));
+        output.push_str(&paragraph_markdown_in(
+            para,
+            &self.options,
+            &mut self.open_items,
+        ));
     }
 
     fn render_table(&self, output: &mut String, table: &Table) {
@@ -563,6 +575,74 @@ mod tests {
         assert!(
             marker_pos > second_dashes,
             "marker must appear after frontmatter"
+        );
+    }
+
+    fn list_item(text: &str, list_info: crate::model::ListInfo) -> Paragraph {
+        let mut para = Paragraph::with_text(text);
+        para.style.list_info = Some(list_info);
+        para
+    }
+
+    fn nested_list_page() -> Page {
+        use crate::model::ListInfo;
+        let mut page = Page::letter(1);
+        for para in [
+            list_item("Water levels", ListInfo::numbered(0, 1)),
+            list_item("North basin", ListInfo::bullet(1)),
+            list_item("Gauge 7", ListInfo::numbered(2, 1)),
+            list_item("South basin", ListInfo::bullet(1)),
+            list_item("Equipment", ListInfo::numbered(0, 10)),
+            list_item("Pumps", ListInfo::bullet(1)),
+        ] {
+            page.add_paragraph(para);
+        }
+        page.add_paragraph(Paragraph::with_text("After."));
+        page.add_paragraph(list_item("Orphan", ListInfo::bullet(2)));
+        page
+    }
+
+    /// A nested item is indented to the content column of the item it belongs to: the
+    /// width of that item's marker (CommonMark 0.31, 5.2) -- three spaces under `1. `, four
+    /// under `10. `, two under `- `. An item with no open item above it is written at the
+    /// margin: four spaces after a paragraph would join it to that paragraph.
+    #[test]
+    fn test_nested_items_are_indented_to_the_parent_items_content() {
+        let mut doc = Document::new();
+        doc.add_page(nested_list_page());
+
+        let md = to_markdown(&doc, &RenderOptions::new()).unwrap();
+
+        assert!(
+            md.contains(
+                "1. Water levels\n   - North basin\n     1. Gauge 7\n   - South basin\n10. Equipment\n    - Pumps\n"
+            ),
+            "got {md:?}"
+        );
+        assert!(md.contains("After.\n\n- Orphan"), "got {md:?}");
+    }
+
+    /// A consumer that drives its own loop with `BlockRenderer::render_block_after` writes
+    /// the same nested list as the whole-document renderer.
+    #[test]
+    fn test_block_renderer_nests_lists_like_the_document_renderer() {
+        let page = nested_list_page();
+        let options = RenderOptions::new();
+        let mut doc = Document::new();
+        doc.add_page(page.clone());
+        let whole = to_markdown(&doc, &options).unwrap();
+
+        let mut blocks = super::super::BlockRenderer::new(options);
+        let mut previous = None;
+        let mut chunks = String::new();
+        for block in &page.elements {
+            chunks.push_str(&blocks.render_block_after(previous, block));
+            previous = Some(block);
+        }
+
+        assert!(
+            whole.contains(chunks.trim_end()),
+            "whole {whole:?}\nchunks {chunks:?}"
         );
     }
 }
