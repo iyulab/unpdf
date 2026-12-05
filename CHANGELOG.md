@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **The standard cleanup joined a nested list item to the line above it.** It kept a line as a list
+  item only when its marker was at the start of the line, so `   - North basin` under `1. Water levels`
+  became `1. Water levels - North basin`; and it shortened every run of three or more spaces to two,
+  the indentation of a list item included. A list item's line and its indentation are now kept.
+
 - **A Korean word broken at the end of a table cell line is written as one word.** The lines of a cell
   in a ruled table were always joined with a space, so a break inside a word read `1 호기` or `12 월`.
   Where the table's producer writes a space at the breaks that fall between words and the line above

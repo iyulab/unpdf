@@ -443,10 +443,23 @@ impl CleanupPipeline {
     }
 
     fn normalize_whitespace(&self, text: &str) -> String {
-        // Replace 3+ spaces with 2 spaces (preserve markdown indentation)
-        // Keep single/double spaces as-is for markdown indent support
+        // Replace 3+ spaces with 2 spaces. A list item's leading indentation is kept as it
+        // is: it is what nests the item under the one above, three spaces under `1. `, four
+        // under `10. ` (CommonMark 0.31, 5.2).
         let re = Regex::new(r"[ ]{3,}").unwrap();
-        re.replace_all(text, "  ").to_string()
+        let list_item = Regex::new(r"^[ \t]*(?:[-*]|[0-9]+\.)\s").unwrap();
+        text.split('\n')
+            .map(|line| {
+                if list_item.is_match(line) {
+                    let body = line.trim_start_matches([' ', '\t']);
+                    let indent = &line[..line.len() - body.len()];
+                    format!("{indent}{}", re.replace_all(body, "  "))
+                } else {
+                    re.replace_all(line, "  ").into_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn limit_newlines(&self, text: &str) -> String {
@@ -481,10 +494,13 @@ impl CleanupPipeline {
             format!("\u{0000}H{}", &caps[1])
         });
 
-        // Protect lines that start with list markers (-, *, or number.)
-        let re_list_line = Regex::new(r"(?m)^([-*]\s|[0-9]+\.\s)").unwrap();
+        // Protect lines that start with list markers (-, *, or number.) -- at any
+        // indentation: a nested item is indented to its parent item's content column, and
+        // the indentation is what nests it. It goes after the placeholder, so the line break
+        // restored in step 7 comes before it.
+        let re_list_line = Regex::new(r"(?m)^([ \t]*)([-*]\s|[0-9]+\.\s)").unwrap();
         let protected = re_list_line.replace_all(&protected, |caps: &regex::Captures| {
-            format!("\u{0000}L{}", &caps[1])
+            format!("\u{0000}L{}{}", &caps[1], &caps[2])
         });
 
         // Protect markdown table rows (lines starting with |)
@@ -803,6 +819,16 @@ mod tests {
         let result = pipeline.process(text);
         assert!(result.contains("This is a test."));
         assert!(result.contains("\n\n") || result.contains("New paragraph"));
+    }
+
+    /// A nested list item is a list item at any indentation: its line is kept, with the
+    /// indentation that nests it under the item above (CommonMark 0.31, 5.2), not joined to
+    /// that item as if it were a wrapped line.
+    #[test]
+    fn test_nested_list_items_keep_their_lines_and_indentation() {
+        let pipeline = CleanupPipeline::from_preset(CleanupPreset::Standard);
+        let text = "1. Water levels\n   - North basin\n     1. Gauge 7\n   - South basin\n10. Equipment\n    - Pumps\n\nAfter.";
+        assert_eq!(pipeline.process(text), text);
     }
 
     #[test]
