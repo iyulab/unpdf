@@ -196,6 +196,71 @@ fn a_ccitt_image_is_reencoded_as_png() {
     assert_eq!(images[0].mime_type, "image/png");
 }
 
+/// The 8-bit gray samples of a PNG.
+fn gray_pixels(png_bytes: &[u8]) -> Vec<u8> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Grayscale);
+    let bytes = &buf[..info.buffer_size()];
+    match info.bit_depth {
+        png::BitDepth::Eight => bytes.to_vec(),
+        png::BitDepth::One => (0..info.width as usize)
+            .map(|x| {
+                if bytes[x / 8] & (0x80 >> (x % 8)) != 0 {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect(),
+        depth => panic!("unexpected bit depth {depth:?}"),
+    }
+}
+
+/// A stencil mask (`/ImageMask true`, ISO 32000-1 §8.9.6.2) has no color space: its 1-bit
+/// samples say where the fill color is painted -- 0 by default. Scanned pages are often
+/// stored this way. Extracted on its own it is the painted marks in black on white.
+#[test]
+fn a_stencil_mask_is_extracted_as_its_marks_in_black_on_white() {
+    let pdf = image_page("/Width 8/Height 1/ImageMask true", &[0b0000_1111]);
+    let images = resources(&pdf);
+    assert_eq!(images.len(), 1, "a stencil mask is an image of the page");
+    assert_eq!(images[0].mime_type, "image/png");
+    assert_eq!(
+        gray_pixels(&images[0].data),
+        [0, 0, 0, 0, 255, 255, 255, 255]
+    );
+}
+
+/// `/Decode [1 0]` makes 1 the painted value.
+#[test]
+fn a_stencil_mask_decode_array_says_which_samples_are_painted() {
+    let pdf = image_page(
+        "/Width 8/Height 1/ImageMask true/BitsPerComponent 1/Decode[1 0]",
+        &[0b0000_1111],
+    );
+    let images = resources(&pdf);
+    assert_eq!(
+        gray_pixels(&images[0].data),
+        [255, 255, 255, 255, 0, 0, 0, 0]
+    );
+}
+
+/// A fax-compressed stencil mask -- the usual form of a scanned page -- is decoded and
+/// extracted like one stored without a codec.
+#[test]
+fn a_ccitt_stencil_mask_is_extracted() {
+    let pdf = image_page(
+        "/Width 16/Height 8/ImageMask true         /Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 16/Rows 8>>",
+        &[0x33, 0x17, 0xff, 0xf0, 0x01, 0x00, 0x10],
+    );
+    let images = resources(&pdf);
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].mime_type, "image/png");
+}
+
 /// A JBIG2 image is re-encoded as PNG from its decoded samples too.
 #[test]
 fn a_jbig2_image_is_reencoded_as_png() {

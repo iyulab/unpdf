@@ -22,6 +22,12 @@
 
 ### Fixed
 
+- **Scanned pages stored as stencil masks were left out of the extracted images.** An image with
+  `/ImageMask true` (ISO 32000-1 8.9.6.2) has no color space, so it could not be re-encoded and was
+  dropped as an unsupported format -- most of the images of a scanned document, which are often
+  fax-compressed masks. A mask is now extracted as a PNG of its marks in black on white, its
+  `/Decode` array saying which samples are the marks.
+
 - **With `extract_resources`, every page that shares a resource dictionary reported every image in it**
   (#45). A page's image blocks came from the images its `/Resources` names, not from what its content
   paints; a writer that keeps one dictionary for all pages (LibreOffice does) gave each page every image

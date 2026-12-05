@@ -393,8 +393,20 @@ pub(crate) fn convert_xobject_pub(xobj: RawXObject) -> Option<Resource> {
         color,
         decode,
         codec_parms,
+        image_mask,
         ..
     } = xobj;
+
+    // A stencil mask (ISO 32000-1 §8.9.6.2) has no color space and one bit per sample (its
+    // `/BitsPerComponent` may be left out): the samples say where the fill color is painted,
+    // 0 unless `/Decode` is `[1 0]`. Read as a 1-bit gray image with the same `/Decode`, the
+    // painted samples are black and the rest white -- the marks as the page shows them in
+    // black, which is what a scanned page stored as a mask is.
+    let (bits_per_component, color) = if image_mask {
+        (Some(1), Some(super::backend::ImageColorSpace::Gray))
+    } else {
+        (bits_per_component, color)
+    };
 
     // A bi-level image (CCITT, JBIG2) is re-encoded as its decoded samples are: the bits the
     // codec decodes to are what a 1-bit image without a codec stores.
