@@ -72,3 +72,27 @@ fn a_shared_image_is_one_resource_and_every_reference_points_at_it() {
         );
     }
 }
+
+/// Pages that share one resource dictionary each name every image in it; an image belongs to
+/// the page that paints it, and is the resource of that page.
+#[test]
+fn an_image_is_on_the_page_that_paints_it_not_every_page_naming_it() {
+    let doc = with_resources(&common::shared_resources_image_on_one_page_pdf(5, 4));
+
+    let pages_with_image: Vec<u32> = doc
+        .pages
+        .iter()
+        .filter(|page| {
+            page.elements
+                .iter()
+                .any(|block| matches!(block, Block::Image { .. }))
+        })
+        .map(|page| page.number)
+        .collect();
+    assert_eq!(pages_with_image, [4]);
+
+    assert_eq!(doc.resource_count(), 1);
+    let (id, resource) = doc.resources().next().unwrap();
+    assert!(id.starts_with("page4_Im57"), "{id}");
+    assert_eq!(resource.page, Some(4));
+}

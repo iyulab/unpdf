@@ -12,6 +12,14 @@
 
 ### Fixed
 
+- **With `extract_resources`, every page that shares a resource dictionary reported every image in it**
+  (#45). A page's image blocks came from the images its `/Resources` names, not from what its content
+  paints; a writer that keeps one dictionary for all pages (LibreOffice does) gave each page every image
+  of the document, and the image was then attributed to page 1. A page now lists the images it paints
+  with `Do` -- in its content, in the Form XObjects it paints and in the cells of the tiling patterns it
+  fills with, as MuPDF and poppler count them -- so an image is on, and the resource of, the page that
+  shows it. An image painted only by a tiling pattern's cell, which was not listed at all, now is,
+  named after the pattern as an image in a form is named after the form (`P1_Im0`).
 - **The standard cleanup joined a nested list item to the line above it.** It kept a line as a list
   item only when its marker was at the start of the line, so `   - North basin` under `1. Water levels`
   became `1. Water levels - North basin`; and it shortened every run of three or more spaces to two,

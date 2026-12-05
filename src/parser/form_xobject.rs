@@ -169,7 +169,6 @@ pub(crate) fn page_operations_with(
 /// cell or a soft mask's group, whose operators already carry it as their form -- with the Form
 /// XObjects it paints interpreted in place, reading them into `forms`, until it breaks. Returns
 /// how many of those forms' streams could not be decoded.
-#[cfg(feature = "raster")]
 pub(crate) fn paint_content(
     backend: &dyn PdfBackend,
     page: PageId,
@@ -182,6 +181,61 @@ pub(crate) fn paint_content(
     let mut expander = Expander::new(backend, page, forms, painting);
     let _ = expander.paint(ops, Some(form), emit);
     expander.undecodable_streams
+}
+
+/// The XObjects `page` paints with `Do` -- in its content, in the Form XObjects it paints and
+/// in the cells of the tiling patterns it paints with -- each as the scope its name resolves in
+/// and the name. Forms are interpreted in place, so what is left is an image (or something that
+/// is neither image nor form).
+///
+/// A tiling pattern's cell is painted wherever the pattern fills (ISO 32000-1 §8.7.3.1): a
+/// pattern set as a color (`scn`, `SCN`) is taken as painted, and its cell is read once however
+/// often it is set.
+pub(crate) fn painted_xobject_names(
+    backend: &dyn PdfBackend,
+    page: PageId,
+) -> Result<Vec<(ResourceScope, Vec<u8>)>> {
+    let forms = Forms::default();
+    let mut pending = page_operations_with(backend, page, &forms)?.ops;
+    let mut patterns = HashSet::new();
+    let mut names = Vec::new();
+    while !pending.is_empty() {
+        let mut cells = Vec::new();
+        for op in &pending {
+            let scope = op.scope(page);
+            match op.operator.as_str() {
+                "Do" => {
+                    if let Some(PdfValue::Name(name)) = op.operands.first() {
+                        names.push((scope, name.clone()));
+                    }
+                }
+                "scn" | "SCN" => {
+                    let Some(PdfValue::Name(name)) = op.operands.last() else {
+                        continue;
+                    };
+                    let Some(pattern) = backend.tiling_pattern(scope, name) else {
+                        continue;
+                    };
+                    if patterns.insert(pattern.id) {
+                        if let Some(ops) = pattern.ops {
+                            cells.push((pattern.id, ops));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        pending = Vec::new();
+        for (id, ops) in cells {
+            paint_content(backend, page, &forms, &ops, id, &mut |op| {
+                if op.operator != FORM_DO {
+                    pending.push(op);
+                }
+                ControlFlow::Continue(())
+            });
+        }
+    }
+    Ok(names)
 }
 
 /// The appearances of a page's annotations, interpreted one at a time as Form XObjects.

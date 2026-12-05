@@ -710,6 +710,51 @@ pub fn repeated_logo_pdf(pages: usize) -> Vec<u8> {
     assemble(objects)
 }
 
+/// `pages` pages that share one resource dictionary naming one JPEG image, which only page
+/// `painted_on` paints -- the shape a writer that keeps one dictionary for every page produces.
+pub fn shared_resources_image_on_one_page_pdf(pages: usize, painted_on: usize) -> Vec<u8> {
+    assert!(
+        (1..=pages).contains(&painted_on),
+        "the image is on one of the pages"
+    );
+
+    const FIRST_PAGE_OBJ: usize = 5;
+    let font_obj = FIRST_PAGE_OBJ + pages * 2;
+    let kids: Vec<String> = (0..pages)
+        .map(|i| format!("{} 0 R", FIRST_PAGE_OBJ + i * 2))
+        .collect();
+
+    let mut objects: Vec<Vec<u8>> = vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        format!("<</Type/Pages/Kids[{}]/Count {}>>", kids.join(" "), pages).into_bytes(),
+        jpeg_image(),
+        // Object 4: the dictionary every page names as its `/Resources`.
+        format!("<</XObject<</Im57 3 0 R>>/Font<</F1 {font_obj} 0 R>>>>").into_bytes(),
+    ];
+
+    for i in 0..pages {
+        let content_obj = FIRST_PAGE_OBJ + i * 2 + 1;
+        objects.push(
+            format!(
+                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources 4 0 R\
+                 /Contents {content_obj} 0 R>>"
+            )
+            .into_bytes(),
+        );
+        let mut content = format!("BT /F1 12 Tf 72 700 Td (Text on page {}.) Tj ET\n", i + 1);
+        if i + 1 == painted_on {
+            content.push_str("q 100 0 0 40 20 500 cm /Im57 Do Q\n");
+        }
+        objects.push(stream_object(
+            &format!("<</Length {}>>", content.len()),
+            content.as_bytes(),
+        ));
+    }
+    objects.push(HELVETICA.to_vec());
+
+    assemble(objects)
+}
+
 /// One page carrying a single AcroForm text field, `FirstName` = `John`, as a widget
 /// annotation on that page.
 pub fn form_pdf() -> Vec<u8> {

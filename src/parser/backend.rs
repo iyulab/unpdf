@@ -1022,8 +1022,11 @@ pub trait PdfBackend: Send + Sync {
     /// Implementations must handle cycle detection and depth limits.
     fn outline(&self) -> Result<Vec<RawOutlineItem>>;
 
-    /// Return the image XObjects a page's resources hold, including those of the Form
-    /// XObjects it paints. An image reached through a form is named `{form}_{image}`.
+    /// Return the image XObjects a page paints with `Do`, in its content or in the Form
+    /// XObjects it paints -- not every image its resources name: writers share one resource
+    /// dictionary between pages, so the dictionary of each page can name the images of all of
+    /// them. Listed in resource order, each once. An image reached through a form is named
+    /// `{form}_{image}`.
     fn page_xobjects(&self, page: PageId) -> Result<Vec<RawXObject>>;
 
     /// What the XObject `name` is, in `scope`. `None` when the name does not resolve.
@@ -1672,8 +1675,18 @@ impl PdfBackend for RawBackend {
             .get_dict(page)
             .map_err(|e| Error::PdfParse(e.to_string()))?;
 
+        // What the page paints, each name resolved in the resources of the stream it is in.
+        let painted = super::form_xobject::painted_xobject_names(self, page)?
+            .into_iter()
+            .filter_map(|(scope, name)| self.xobject_stream(scope, &name))
+            .map(|(id, _)| id)
+            .collect();
+
         let mut xobjects = Vec::new();
-        let mut walk = XObjectWalk::default();
+        let mut walk = XObjectWalk {
+            painted,
+            ..XObjectWalk::default()
+        };
         self.collect_images(ResourceScope::page(page), "", 0, &mut walk, &mut xobjects);
         Ok(xobjects)
     }
@@ -2258,10 +2271,13 @@ fn read_shading(
 /// What [`RawBackend::collect_images`] has already seen on one page.
 #[derive(Default)]
 struct XObjectWalk {
-    /// Forms already descended into -- a form that paints itself (or an ancestor) is entered once.
+    /// Forms and tiling patterns already descended into -- one that paints itself (or an
+    /// ancestor) is entered once.
     forms: std::collections::HashSet<ObjectId>,
     /// Images already listed -- one image reached by several paths is listed once.
     images: std::collections::HashSet<ObjectId>,
+    /// Images the page paints: the only ones listed.
+    painted: std::collections::HashSet<ObjectId>,
 }
 
 /// Forms nested deeper than this are not descended into. Real documents nest a handful of
@@ -2432,7 +2448,9 @@ impl RawBackend {
         parms
     }
 
-    /// List the images in `scope`'s XObject resources, descending into its forms.
+    /// List the painted images in `scope`'s XObject resources, descending into its forms and
+    /// its tiling patterns, whose cells resolve names in their own resources as a form does.
+    /// An image reached through a form or a pattern is named `{form}_{image}`.
     fn collect_images(
         &self,
         scope: ResourceScope,
@@ -2446,11 +2464,10 @@ impl RawBackend {
         let Some(res) = resource_chain(&self.doc, scope).into_iter().next() else {
             return;
         };
-        let Some(xobjects) = res.category(&self.doc, b"XObject") else {
-            return;
-        };
+        let xobjects = res.category(&self.doc, b"XObject");
+        let patterns = res.category(&self.doc, b"Pattern");
 
-        for (name, obj) in xobjects.dict {
+        for (name, obj) in xobjects.iter().flat_map(|category| category.dict) {
             let Some(id) = obj.as_reference() else {
                 continue;
             };
@@ -2475,11 +2492,29 @@ impl RawBackend {
                 }
                 continue;
             }
-            if subtype != "Image" || !walk.images.insert(id) {
+            if subtype != "Image" || !walk.painted.contains(&id) || !walk.images.insert(id) {
                 continue;
             }
 
             out.push(self.read_image(stream, label, 0, &mut |_| true));
+        }
+
+        for (name, obj) in patterns.iter().flat_map(|category| category.dict) {
+            let Some(id) = obj.as_reference() else {
+                continue;
+            };
+            let is_tiling = self
+                .doc
+                .get_object(id)
+                .and_then(|raw_obj| self.doc.resolve(raw_obj).as_stream())
+                .and_then(|stream| raw_dict_get(&stream.dict, b"PatternType"))
+                .and_then(|kind| self.doc.resolve(kind).as_i64())
+                == Some(1);
+            if is_tiling && depth < MAX_FORM_DEPTH && walk.forms.insert(id) {
+                let inner = ResourceScope::form(scope.page, id);
+                let label = format!("{prefix}{}_", String::from_utf8_lossy(name));
+                self.collect_images(inner, &label, depth + 1, walk, out);
+            }
         }
     }
 }
@@ -4750,12 +4785,13 @@ mod raw_backend_tests {
             vec![
                 b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
                 b"<</Type/Pages/Kids[3 0 R]/Count 1/Resources<</XObject<</Im0 4 0 R>>>>>>".to_vec(),
-                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>".to_vec(),
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 5 0 R>>".to_vec(),
                 stream(
                     "<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray\
                       /BitsPerComponent 8/Length 1>>",
                     &[0x80],
                 ),
+                stream("<</Length 7>>", b"/Im0 Do"),
             ],
             1,
         );
@@ -4765,6 +4801,103 @@ mod raw_backend_tests {
             images.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
             ["Im0"]
         );
+    }
+
+    /// A page's images are those its content paints with `Do`, not every image its resources
+    /// name: writers share one resource dictionary between pages, so the dictionary of each
+    /// page names the images of all of them. An image in a form is the page's only when the
+    /// page paints the form.
+    #[test]
+    fn a_page_lists_the_images_it_paints_not_those_its_resources_name() {
+        use crate::parser::test_pdf::{pdf, stream};
+        let image = || {
+            stream(
+                "<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray\
+                  /BitsPerComponent 8/Length 1>>",
+                &[0x80],
+            )
+        };
+        let bytes = pdf(
+            vec![
+                b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+                b"<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3\
+                  /Resources<</XObject<</Im0 6 0 R/Im1 7 0 R/Fm 8 0 R>>>>>>"
+                    .to_vec(),
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 10 0 R>>".to_vec(),
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 11 0 R>>".to_vec(),
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 12 0 R>>".to_vec(),
+                image(),
+                image(),
+                stream(
+                    "<</Type/XObject/Subtype/Form/BBox[0 0 595 842]\
+                      /Resources<</XObject<</Im 9 0 R>>>>/Length 6>>",
+                    b"/Im Do",
+                ),
+                image(),
+                stream("<</Length 19>>", b"q /Im1 Do Q /Im1 Do"),
+                stream("<</Length 22>>", b"BT /F1 12 Tf (x) Tj ET"),
+                stream("<</Length 6>>", b"/Fm Do"),
+            ],
+            1,
+        );
+        let raw = RawBackend::load_bytes(&bytes).unwrap();
+        let names = |page| {
+            raw.page_xobjects(raw.pages()[&page])
+                .unwrap()
+                .into_iter()
+                .map(|i| i.name)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(names(1), ["Im1"]);
+        assert!(names(2).is_empty(), "{:?}", names(2));
+        assert_eq!(names(3), ["Fm_Im"]);
+    }
+
+    /// A tiling pattern's cell is painted wherever the pattern fills, so an image its cell
+    /// paints is painted by the page that fills with the pattern -- as MuPDF and poppler count
+    /// it -- and not by a page that only names the pattern.
+    #[test]
+    fn an_image_painted_by_a_tiling_pattern_is_listed_for_the_page_filling_with_it() {
+        use crate::parser::test_pdf::{pdf, stream};
+        let bytes = pdf(
+            vec![
+                b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+                b"<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2\
+                  /Resources<</Pattern<</P1 5 0 R>>>>>>"
+                    .to_vec(),
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 7 0 R>>".to_vec(),
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 8 0 R>>".to_vec(),
+                stream(
+                    "<</Type/Pattern/PatternType 1/PaintType 1/TilingType 2/BBox[0 0 10 10]\
+                      /XStep 10/YStep 10/Resources<</XObject<</Im 6 0 R>>>>/Length 27>>",
+                    b"q 10 0 0 10 0 0 cm /Im Do Q",
+                ),
+                stream(
+                    "<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray\
+                      /BitsPerComponent 8/Length 1>>",
+                    &[0x80],
+                ),
+                stream("<</Length 36>>", b"/Pattern cs /P1 scn 0 0 100 100 re f"),
+                stream("<</Length 16>>", b"0 0 100 100 re f"),
+            ],
+            1,
+        );
+        let raw = RawBackend::load_bytes(&bytes).unwrap();
+        let names = |page| {
+            raw.page_xobjects(raw.pages()[&page])
+                .unwrap()
+                .into_iter()
+                .map(|i| i.name)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            names(1),
+            ["P1_Im"],
+            "named after the pattern, as after a form"
+        );
+        assert!(names(2).is_empty(), "{:?}", names(2));
     }
 
     fn differences(array: &str) -> Vec<(u8, String)> {
@@ -4897,7 +5030,7 @@ mod raw_backend_tests {
                 b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
                 b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
                 b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]\
-                  /Resources<</XObject<</Fm 4 0 R>>>>>>"
+                  /Resources<</XObject<</Fm 4 0 R>>>>/Contents 8 0 R>>"
                     .to_vec(),
                 stream(
                     "<</Type/XObject/Subtype 6 0 R/BBox[0 0 595 842]\
@@ -4911,6 +5044,7 @@ mod raw_backend_tests {
                 ),
                 b"/Form".to_vec(),
                 b"/Image".to_vec(),
+                stream("<</Length 6>>", b"/Fm Do"),
             ],
             1,
         );
