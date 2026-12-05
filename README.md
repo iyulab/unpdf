@@ -284,7 +284,7 @@ unpdf markdown document.pdf --page-markers -o output.md
 |--------|-------------|---------|
 | `-o, --output` | Output file path | stdout |
 | `-f, --frontmatter` | Include YAML frontmatter | false |
-| `--table-mode` | Table rendering: `markdown`, `html` | markdown |
+| `--table-mode` | Table rendering: `markdown`, `html`, `repeat` | markdown |
 | `--cleanup` | Text cleanup: `minimal`, `standard`, `aggressive` | none |
 | `--refine` | Apply the markdown shape-refinement pass | false |
 | `--max-heading` | Maximum heading level (1-6) | 6 |
