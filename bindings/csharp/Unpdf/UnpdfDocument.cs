@@ -25,6 +25,13 @@ public enum TableFallback
     /// without them stays a Markdown table.
     /// </summary>
     Html,
+
+    /// <summary>
+    /// A Markdown table in which a merged cell's text is in every position it covers, across
+    /// rows and columns, so each row reads on its own. A table without merged cells is written
+    /// as with <see cref="Markdown"/>.
+    /// </summary>
+    Repeat,
 }
 
 /// <summary>
@@ -133,6 +140,7 @@ public class MarkdownOptions
             {
                 TableFallback.Markdown => "markdown",
                 TableFallback.Html => "html",
+                TableFallback.Repeat => "repeat",
                 _ => throw new ArgumentOutOfRangeException(nameof(TableFallback)),
             },
             MaxHeadingLevel = MaxHeadingLevel,

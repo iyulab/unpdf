@@ -529,6 +529,13 @@ let options = RenderOptions::new()
 let markdown = render::to_markdown(&doc, &options)?;
 ```
 
+A table with merged cells has three renderings. `TableFallback::Markdown` (the default) puts a
+merged cell's text in the first position it covers and leaves the positions it covers empty;
+`TableFallback::Html` writes an HTML table with `rowspan` and `colspan`; `TableFallback::Repeat`
+writes a Markdown table with the merged cell's text in every position it covers, so each row reads
+on its own -- for search indexes and retrieval chunks that take a row at a time. Tables without
+merged cells render the same either way.
+
 ### Working with Document Structure
 
 ```rust

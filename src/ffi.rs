@@ -238,7 +238,7 @@ fn missing_feature(field: &str, feature: &str) -> String {
 /// ```json
 /// {
 ///   "image_path_prefix": string,
-///   "table_fallback": "markdown" | "html",
+///   "table_fallback": "markdown" | "html" | "repeat",
 ///   "max_heading_level": number,
 ///   "include_frontmatter": bool,
 ///   "preserve_line_breaks": bool,
@@ -294,6 +294,7 @@ struct FfiRenderOptions {
 enum FfiTableFallback {
     Markdown,
     Html,
+    Repeat,
 }
 
 #[derive(serde::Deserialize)]
@@ -334,6 +335,7 @@ impl TryFrom<FfiRenderOptions> for RenderOptions {
             options.table_fallback = match fallback {
                 FfiTableFallback::Markdown => crate::TableFallback::Markdown,
                 FfiTableFallback::Html => crate::TableFallback::Html,
+                FfiTableFallback::Repeat => crate::TableFallback::Repeat,
             };
         }
         if let Some(level) = ffi.max_heading_level {
@@ -1634,6 +1636,21 @@ unparser_shared::export_free_bytes!(
 mod tests {
     use super::*;
     use std::ffi::{CStr, CString};
+
+    /// Each table fallback the renderer draws is named in the options JSON and reaches the
+    /// options.
+    #[test]
+    fn every_table_fallback_is_named_in_the_options_json() {
+        for (name, expected) in [
+            ("markdown", crate::TableFallback::Markdown),
+            ("html", crate::TableFallback::Html),
+            ("repeat", crate::TableFallback::Repeat),
+        ] {
+            let options = render_options(&format!(r#"{{"table_fallback":"{name}"}}"#))
+                .unwrap_or_else(|e| panic!("{name} is refused: {e}"));
+            assert_eq!(options.table_fallback, expected, "{name}");
+        }
+    }
 
     fn render_options(json: &str) -> Result<RenderOptions, String> {
         let ffi = serde_json::from_str::<FfiRenderOptions>(json).map_err(|e| e.to_string())?;

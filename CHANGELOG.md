@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **`TableFallback::Repeat`: a Markdown table in which a merged cell's text fills every position it
+  covers.** With the default, a row under a vertical merge has an empty first cell, so a row read on
+  its own -- a search hit, a chunk handed to a language model -- no longer says which group it belongs
+  to. `Repeat` writes the merged text into each position the merge covers, across rows and columns, as
+  `pandas.read_html` reads a spanning cell. Available as `"repeat"` in the FFI options JSON and the
+  Python binding, `TableFallback.Repeat` in the .NET binding, and `--table-mode repeat` on the command
+  line. Tables without merged cells render as before.
+
 ### Changed
 
 - **`BlockRenderer::render_block_after` takes `&mut self`.** A list item is indented under the open item

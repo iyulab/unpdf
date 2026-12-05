@@ -85,6 +85,21 @@ public class MarkdownOptionsTests
         Assert.Equal(UnpdfErrorKind.InvalidArgument, error.Kind);
     }
 
+    /// <summary>
+    /// Every table fallback is a value the native options know: Repeat is not refused as a
+    /// misspelling.
+    /// </summary>
+    [Theory]
+    [InlineData(TableFallback.Markdown)]
+    [InlineData(TableFallback.Html)]
+    [InlineData(TableFallback.Repeat)]
+    public void TableFallback_EveryValueIsAccepted(TableFallback fallback)
+    {
+        using var doc = UnpdfDocument.ParseBytes(PdfFixtures.TextPdf());
+
+        Assert.Contains("Hello World", doc.ToMarkdown(new MarkdownOptions { TableFallback = fallback }));
+    }
+
     [Fact]
     public void Cleanup_CanBeTurnedOff()
     {

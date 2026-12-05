@@ -252,6 +252,12 @@ pub enum TableFallback {
     /// An HTML table with `rowspan` and `colspan` for a table with merged cells; a table
     /// without them stays a Markdown table.
     Html,
+    /// A Markdown table, every row as wide as the table, in which a merged cell's text is in
+    /// every position it covers, across rows and columns. Each row then stands on its own --
+    /// a row under a vertical merge still names its group -- at the cost of the merge itself,
+    /// which reads as repeated values. This is how `pandas.read_html` reads a spanning cell.
+    /// A table without merged cells is written as with [`TableFallback::Markdown`].
+    Repeat,
 }
 
 /// Page selection for rendering.

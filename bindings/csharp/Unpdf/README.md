@@ -57,7 +57,7 @@ var markdown = doc.ToMarkdown(new MarkdownOptions
 
 Every `MarkdownOptions` property reaches the native library and defaults to the library's own
 value: `IncludeFrontmatter`, `EscapeSpecialChars` (on), `PageMarkers`, `Refine`,
-`ImagePathPrefix`, `TableFallback` (`Markdown` · `Html`), `MaxHeadingLevel` (1-6,
+`ImagePathPrefix`, `TableFallback` (`Markdown` · `Html` · `Repeat`), `MaxHeadingLevel` (1-6,
 default 6), `PreserveLineBreaks`, `ListMarker` (default `'-'`), `Cleanup` (a `CleanupPreset`, or
 `null` for none), `LineWidth` (0 = no wrapping) and `Pages`. A value the library cannot honour
 throws `UnpdfException` with `UnpdfErrorKind.InvalidArgument`; a page the document does not have,
@@ -67,6 +67,8 @@ Markdown has no merged cells. With the default `TableFallback.Markdown` a merged
 the first position it covers and the positions it covers are empty, so a value spanning columns —
 a dimension spanning Min, Typ and Max — reads as the first of them. `TableFallback.Html` writes a
 table with merged cells as an HTML table that keeps `rowspan` and `colspan`; `ToJson` keeps them too.
+`TableFallback.Repeat` writes a Markdown table with a merged cell's text in every position it covers,
+so each row reads on its own -- for search indexes and retrieval chunks that take a row at a time.
 
 ### Per-page extraction
 

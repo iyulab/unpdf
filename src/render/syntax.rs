@@ -498,25 +498,61 @@ pub(super) fn render_table(table: &Table, options: &RenderOptions) -> String {
     }
 }
 
+/// A table's cells on a flat grid, one entry per position: each cell at the position it
+/// starts at. With `fill`, every position a merge covers holds the cell that owns it too --
+/// clipped to the table, and a position already holding a cell keeps it.
+fn lay_out(table: &Table, width: usize, fill: bool) -> Vec<Vec<Option<&TableCell>>> {
+    let starts = table.cell_columns();
+    let mut grid: Vec<Vec<Option<&TableCell>>> = vec![vec![None; width]; table.rows.len()];
+    for ((row, starts), slots) in table.rows.iter().zip(&starts).zip(&mut grid) {
+        for (cell, &c) in row.cells.iter().zip(starts) {
+            if let Some(slot) = slots.get_mut(c) {
+                *slot = Some(cell);
+            }
+        }
+    }
+    if fill {
+        let height = grid.len();
+        for (r, (row, starts)) in table.rows.iter().zip(&starts).enumerate() {
+            for (cell, &c) in row.cells.iter().zip(starts) {
+                let row_end = (r + usize::from(cell.rowspan.max(1))).min(height);
+                let col_end = (c + usize::from(cell.colspan.max(1))).min(width);
+                for slots in &mut grid[r..row_end] {
+                    for slot in slots[c.min(col_end)..col_end]
+                        .iter_mut()
+                        .filter(|slot| slot.is_none())
+                    {
+                        *slot = Some(cell);
+                    }
+                }
+            }
+        }
+    }
+    grid
+}
+
 /// A table as Markdown. Markdown has no merged cells: a merged cell's text is in the position
-/// it starts at and the positions it covers are empty, as in [`Table::to_csv`], so every row
-/// is as wide as the table and each value stays under its heading.
+/// it starts at and the positions it covers are empty, as in [`Table::to_csv`] -- or, with
+/// [`TableFallback::Repeat`], in every position it covers -- so every row is as wide as the
+/// table and each value stays under its heading.
 fn render_table_markdown(table: &Table, options: &RenderOptions) -> String {
     let width = table.column_count();
     if width == 0 {
         return String::new();
     }
 
+    // The alignments come from where the cells start, whichever positions they are written in.
+    let starts = lay_out(table, width, false);
+    let written = lay_out(
+        table,
+        width,
+        options.table_fallback == TableFallback::Repeat,
+    );
+
     let mut output = String::new();
-    for (i, (row, starts)) in table.rows.iter().zip(table.cell_columns()).enumerate() {
-        let mut slots: Vec<Option<&TableCell>> = vec![None; width];
-        for (cell, c) in row.cells.iter().zip(starts) {
-            if let Some(slot) = slots.get_mut(c) {
-                *slot = Some(cell);
-            }
-        }
+    for (i, (slots, written)) in starts.iter().zip(&written).enumerate() {
         output.push('|');
-        for slot in &slots {
+        for slot in written {
             if let Some(cell) = slot.filter(|cell| cell_has_links(cell)) {
                 let content = markdown_cell(cell, options);
                 output.push_str(&format!(" {content} |"));
@@ -538,7 +574,7 @@ fn render_table_markdown(table: &Table, options: &RenderOptions) -> String {
         // Add separator after header row
         if i == 0 || (table.header_rows > 0 && i == table.header_rows as usize - 1) {
             output.push('|');
-            for slot in &slots {
+            for slot in slots {
                 let align_marker = match slot.map_or(Alignment::Left, |cell| cell.alignment) {
                     Alignment::Left => " --- |",
                     Alignment::Center => " :---: |",
@@ -919,6 +955,95 @@ mod tests {
         let output = render_table(&table, &RenderOptions::default());
         assert!(output.contains("| a | b |"));
         assert!(!output.contains("<table>"));
+    }
+
+    fn table_of(rows: Vec<Vec<TableCell>>) -> Table {
+        let mut table = Table::new();
+        for cells in rows {
+            table.add_row(TableRow::new(cells));
+        }
+        table
+    }
+
+    fn repeated(table: &Table) -> Vec<String> {
+        let options = RenderOptions::default().with_table_fallback(TableFallback::Repeat);
+        render_table(table, &options)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// `Repeat` writes a merged cell's text into every position it covers, so a row read on
+    /// its own still carries its group -- as `pandas.read_html` copies a spanning cell into
+    /// each cell it spans.
+    #[test]
+    fn repeat_writes_a_vertical_merge_into_every_row_it_spans() {
+        let table = table_of(vec![
+            vec![TableCell::text("Field"), TableCell::text("Project")],
+            vec![
+                TableCell::text("Education").rowspan(3),
+                TableCell::text("Textbooks"),
+            ],
+            vec![TableCell::text("Tutoring")],
+            vec![TableCell::text("Training")],
+            vec![TableCell::text("Welfare"), TableCell::text("Care")],
+        ]);
+        assert_eq!(
+            repeated(&table),
+            [
+                "| Field | Project |",
+                "| --- | --- |",
+                "| Education | Textbooks |",
+                "| Education | Tutoring |",
+                "| Education | Training |",
+                "| Welfare | Care |",
+            ]
+        );
+        let flattened = render_table(&table, &RenderOptions::default());
+        assert!(flattened.contains("|  | Tutoring |"), "{flattened}");
+    }
+
+    #[test]
+    fn repeat_fills_a_block_merge_and_keeps_later_cells_in_their_columns() {
+        let table = table_of(vec![
+            vec![
+                TableCell::text("A").rowspan(2).colspan(2),
+                TableCell::text("b"),
+            ],
+            vec![TableCell::text("c")],
+            vec![
+                TableCell::text("d"),
+                TableCell::text("e"),
+                TableCell::text("f"),
+            ],
+        ]);
+        let rows = repeated(&table);
+        assert_eq!(rows[0], "| A | A | b |");
+        assert_eq!(rows[2], "| A | A | c |");
+        assert_eq!(rows[3], "| d | e | f |");
+    }
+
+    #[test]
+    fn repeat_clips_a_span_that_runs_past_the_table() {
+        let table = table_of(vec![
+            vec![TableCell::text("A").rowspan(5), TableCell::text("b")],
+            vec![TableCell::text("c")],
+        ]);
+        assert_eq!(
+            repeated(&table),
+            ["| A | b |", "| --- | --- |", "| A | c |"]
+        );
+    }
+
+    #[test]
+    fn repeat_leaves_a_table_without_merges_unchanged() {
+        let table = table_of(vec![
+            vec![TableCell::text("a"), TableCell::text("b")],
+            vec![TableCell::text("c"), TableCell::text("d")],
+        ]);
+        let flattened = render_table(&table, &RenderOptions::default());
+        assert_eq!(repeated(&table).join("\n") + "\n\n", flattened);
     }
 
     #[test]

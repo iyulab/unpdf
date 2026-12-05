@@ -410,6 +410,8 @@ enum TableMode {
     Markdown,
     /// HTML tables for complex layouts
     Html,
+    /// Markdown tables with a merged cell's text in every cell it spans
+    Repeat,
 }
 
 impl From<TableMode> for unpdf::TableFallback {
@@ -417,6 +419,7 @@ impl From<TableMode> for unpdf::TableFallback {
         match mode {
             TableMode::Markdown => unpdf::TableFallback::Markdown,
             TableMode::Html => unpdf::TableFallback::Html,
+            TableMode::Repeat => unpdf::TableFallback::Repeat,
         }
     }
 }

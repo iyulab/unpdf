@@ -747,6 +747,14 @@ class TestRenderOptions:
             unpdf.to_markdown(_text_pdf(), render_options={"max_heading_level": 9})
         assert raised.value.kind == unpdf.ErrorKind.INVALID_ARGUMENT
 
+    def test_every_table_fallback_is_accepted(self):
+        # "repeat" is a value the native options know, not a misspelling.
+        for fallback in ("markdown", "html", "repeat"):
+            markdown = unpdf.to_markdown(
+                _text_pdf(), render_options={"table_fallback": fallback}
+            )
+            assert "Hello World" in markdown, fallback
+
     def test_misspelled_render_option_raises_invalid_argument(self):
         with pytest.raises(unpdf.UnpdfError) as raised:
             unpdf.to_markdown(_text_pdf(), render_options={"page_marker": "comment"})
