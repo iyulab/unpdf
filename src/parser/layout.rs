@@ -4060,6 +4060,24 @@ pub(crate) fn line_join(prev: &str, next: &str, hangul_in_word: bool) -> &'stati
     }
 }
 
+/// What joins two lines of one table cell when the cell's line above is full: [`line_join`],
+/// except between two Hangul syllables, which keep the space.
+///
+/// A cell lists its items one per line as often as it wraps one item over several -- a label
+/// column of a form reads `관찰하기` over `느낌 표현하기` -- and a full line ending between two
+/// syllables is drawn the same either way: inside a word, or at the end of an item. A number and
+/// its counter or unit (`12` over `월`) are never two items, so that break joins.
+pub(crate) fn cell_line_join(prev: &str, next: &str) -> &'static str {
+    let joined = line_join(prev, next, true);
+    let between_syllables = prev.trim_end().chars().last().is_some_and(is_hangul_char)
+        && next.trim_start().chars().next().is_some_and(is_hangul_char);
+    if between_syllables {
+        " "
+    } else {
+        joined
+    }
+}
+
 /// Check if a character is a Hangul (Korean) syllable or jamo.
 fn is_hangul_char(c: char) -> bool {
     let code = c as u32;

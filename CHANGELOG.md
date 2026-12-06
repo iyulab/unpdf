@@ -54,11 +54,15 @@
   item with no open item above it is written at the margin instead of indented into the paragraph
   before it.
 
-- **A Korean word broken at the end of a table cell line is written as one word.** The lines of a cell
-  in a ruled table were always joined with a space, so a break inside a word read `1 호기` or `12 월`.
-  Where the table's producer writes a space at the breaks that fall between words and the line above
-  is too full to have taken the next syllable, the two lines now join as the page's other text does. A
-  number and the Hangul counter after it (`2024년`, `제80조`) join the same way in paragraphs.
+- **A number and its counter broken across the lines of a table cell are written as one word.** The
+  lines of a cell in a ruled table were always joined with a space, so a break between a number and
+  its counter read `1 호기` or `12 월`. Where the table's producer writes a space at the breaks that
+  fall between words and the line above had no room left for the next syllable -- room on both sides,
+  so a label centred in its column is not full because its end comes near the rule -- a number and the
+  Hangul after it now join. A break between two Hangul syllables keeps its space: a cell lists items
+  one per line as often as it wraps one, and a full line ending between syllables looks the same
+  either way. A number and the Hangul counter after it (`2024년`, `제80조`) join the same way in
+  paragraphs.
 
 ## 0.56.0 — 2026-12-02
 

@@ -604,15 +604,19 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
             .map(|(merge, lines)| {
                 // A line of a cell joins the one above it with nothing when that break
                 // falls inside a word: the grid marks its word boundaries, and the line
-                // above, short of the rule by no more than the text is set in from it, is too
-                // full to have taken the next syllable.
-                let right = grid.col_bounds[merge.col + merge.cols] - inset[merge.col].max(0.0);
+                // above is too full to have taken the next syllable. The cell's measure runs
+                // from its rules less the text's inset on each side; the room a line left is
+                // what it leaves of that measure on both sides, so a label centred in its
+                // column -- as far from the left as from the right -- is not full because its
+                // right end comes near the rule.
+                let inset_here = inset[merge.col].max(0.0);
+                let left = grid.col_bounds[merge.col] + inset_here;
+                let right = grid.col_bounds[merge.col + merge.cols] - inset_here;
                 let separator = |i: usize| -> &'static str {
                     let (above, below) = (&lines[i - 1], &lines[i]);
-                    if marks_word_boundaries
-                        && right - above.ink_right() < below.leading_unit_width()
-                    {
-                        super::layout::line_join(&above.text(), &below.text(), true)
+                    let room = (right - above.ink_right()) + (above.x - left).max(0.0);
+                    if marks_word_boundaries && room < below.leading_unit_width() {
+                        super::layout::cell_line_join(&above.text(), &below.text())
                     } else {
                         " "
                     }
@@ -1652,16 +1656,28 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_line_that_breaks_inside_a_korean_word_is_joined_to_it() {
+    fn a_cell_line_that_breaks_between_a_number_and_its_counter_is_joined() {
         // The producer writes a space where it breaks between words (the second cell), so the
-        // first cell's full line, with none, ends inside a word -- between syllables, and
-        // between a number and its counter.
+        // first cell's full line, with none, breaks between a number and its counter -- which
+        // are never two items of a cell.
         let cells = top_cells(
-            &[("점검은 설 12", 90.0), ("월 설", 24.0), ("비 점검", 30.0)],
+            &[("점검은 설 12", 90.0), ("월 점검", 30.0)],
             &[("정기 ", 24.0), ("완료", 16.0)],
         );
         assert_eq!(cells[1], "정기 완료");
-        assert!(cells[0].starts_with("점검은 설 12월 설"), "{}", cells[0]);
+        assert_eq!(cells[0], "점검은 설 12월 점검");
+    }
+
+    #[test]
+    fn a_full_cell_line_ending_between_two_hangul_syllables_keeps_its_space() {
+        // Between two syllables a full line may break inside a word or end one of the items a
+        // cell lists one per line (`관찰하기` over `느낌 표현하기`); the drawing is the same, so
+        // the break keeps the space a line break reads as everywhere else.
+        let cells = top_cells(
+            &[("관찰하기 계획 검토", 90.0), ("느낌 표현", 30.0)],
+            &[("정기 ", 24.0), ("완료", 16.0)],
+        );
+        assert_eq!(cells[0], "관찰하기 계획 검토 느낌 표현");
     }
 
     #[test]
@@ -1672,6 +1688,30 @@ mod tests {
             &[("정기 ", 24.0), ("완료", 16.0)],
         );
         assert_eq!(cells[0], "비고 조치 사항");
+    }
+
+    #[test]
+    fn a_centred_cell_line_with_room_on_both_sides_ends_a_word() {
+        // Labels centred in their column, one per line. The first reaches within a syllable of
+        // the column's right edge, but it is set in as far again on its left: the line had room
+        // for the next syllable, so its break is between words.
+        let line = |text: &str, x: f32, y: f32, width: f32| TextSpan {
+            width,
+            width_measured: true,
+            font_size: 8.0,
+            ..span(text, x, y)
+        };
+        let spans = vec![
+            line("학부모상담", 60.0, 292.0, 80.0),
+            line("개인상담", 68.0, 284.0, 64.0),
+            line("정기 ", 154.0, 292.0, 24.0),
+            line("완료", 154.0, 284.0, 16.0),
+            // The column's widest line, in the row below, sets its text in 4 pt from the rules.
+            line("프로그램 운영 계획", 54.0, 270.0, 92.0),
+            span("b", 160.0, 270.0),
+        ];
+        let (table, _) = build_table(&two_by_two_grid(), &spans).expect("should build a table");
+        assert_eq!(table.rows[0].cells[0].plain_text(), "학부모상담 개인상담");
     }
 
     #[test]
