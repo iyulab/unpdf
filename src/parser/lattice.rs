@@ -881,7 +881,9 @@ const HEADER_ABOVE_MAX_GAP: f32 = 2.0;
 /// when it stands within [`HEADER_ABOVE_MAX_GAP`] of its font size of the rule and is made of
 /// short labels (at most [`HEADER_LABEL_MAX_WORDS`] words) over two columns or more, each
 /// label inside one column and all of them inside the grid's width. A caption or a title
-/// above a table runs across its columns, or is one piece of text.
+/// above a table runs across its columns, or is one piece of text -- and stays one when a
+/// word gap of it falls on a column boundary, so the labels must also stand apart
+/// ([`stands_apart`]).
 pub(crate) fn with_header_above(grid: &LatticeGrid, spans: &[TextSpan]) -> LatticeGrid {
     let within_width = |s: &TextSpan| {
         s.x >= grid.left_x - CELL_BOUNDARY_TOLERANCE
@@ -925,7 +927,8 @@ pub(crate) fn with_header_above(grid: &LatticeGrid, spans: &[TextSpan]) -> Latti
             cs.sort_unstable();
             cs.dedup();
             cs.len() >= 2 && words_fit
-        });
+        })
+        && stands_apart(&line.spans);
     if !is_header {
         return grid.clone();
     }
@@ -937,6 +940,18 @@ pub(crate) fn with_header_above(grid: &LatticeGrid, spans: &[TextSpan]) -> Latti
         row_bounds,
         ..grid.clone()
     }
+}
+
+/// Whether the pieces of one line stand apart somewhere: two neighbours further apart than a
+/// line goes on ([`goes_on`] -- a word space, at most a font size). Labels of a header row stand
+/// a column apart; a title whose words were set as separate pieces reads on from each piece to
+/// the next, and is one piece of text wherever the column boundaries fall under it.
+fn stands_apart(line: &[TextSpan]) -> bool {
+    let mut pieces: Vec<&TextSpan> = line.iter().collect();
+    pieces.sort_by(|a, b| a.x.total_cmp(&b.x));
+    pieces
+        .windows(2)
+        .any(|w| !goes_on(std::slice::from_ref(w[0]), std::slice::from_ref(w[1])))
 }
 
 /// `grid` with each body row that holds several records divided into the rows its text sets.
@@ -2361,6 +2376,21 @@ mod tests {
         let spans = vec![
             span("Table 1. Results of the trial", 30.0, 306.0),
             span("Alpha", 30.0, 280.0),
+        ];
+        assert_eq!(with_header_above(grid, &spans), *grid);
+    }
+
+    /// A title above a table whose word gap happens to fall on a column boundary is still one
+    /// line of text: its two pieces, a word space apart, are no labels of two columns.
+    #[test]
+    fn a_title_split_at_a_column_boundary_is_not_a_header_row() {
+        let grid = &infer_grids(&open_border_lines(), &LatticeConfig::default())[0];
+        let spans = vec![
+            span("3) Ext", 80.0, 306.0),
+            span("resource cases", 121.0, 306.0),
+            span("Alpha", 30.0, 280.0),
+            span("one", 130.0, 280.0),
+            span("two", 280.0, 280.0),
         ];
         assert_eq!(with_header_above(grid, &spans), *grid);
     }

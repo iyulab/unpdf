@@ -22,6 +22,13 @@
 
 ### Fixed
 
+- **A title just above a table could become the table's first row.** A table ruled under its header
+  but not above it takes the line just above its top rule as its header when that line is short labels
+  over two columns or more. A title set as two pieces whose word gap fell on a column boundary -- `3)
+  외부` over the first column, `자원연계 사례 예시` over the second -- passed for two labels, so the title
+  became a header row split in two and the table's real header moved down into its body. Labels of a
+  header row stand a column apart; a line whose pieces each go on from the one before within a font
+  size is one piece of text and stays out of the table.
 - **Scanned pages stored as stencil masks were left out of the extracted images.** An image with
   `/ImageMask true` (ISO 32000-1 8.9.6.2) has no color space, so it could not be re-encoded and was
   dropped as an unsupported format -- most of the images of a scanned document, which are often
