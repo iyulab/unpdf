@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **`unpdf <file> -o <dir>` works.** Without a subcommand the output directory was taken only as
+  the second argument, and `-o` -- which `convert` takes -- was refused as an unexpected argument. It
+  is now accepted there too; giving both is an error.
+
 ### Changed
 
 - The native library, command-line tool and bindings link `serde_json` 1.0.157, outside the range of

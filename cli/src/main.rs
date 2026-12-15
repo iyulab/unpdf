@@ -199,6 +199,15 @@ struct Cli {
     #[arg(value_name = "OUTPUT")]
     output: Option<PathBuf>,
 
+    /// Output directory, as `convert -o` takes it -- the same as OUTPUT
+    #[arg(
+        short = 'o',
+        long = "output",
+        value_name = "DIR",
+        conflicts_with = "output"
+    )]
+    output_dir: Option<PathBuf>,
+
     /// Text cleanup preset
     #[arg(long, value_enum)]
     cleanup: Option<CleanupLevel>,
@@ -546,7 +555,7 @@ fn main() {
             if let Some(input) = cli.input {
                 let args = ConvertArgs {
                     input,
-                    output: cli.output,
+                    output: cli.output.or(cli.output_dir),
                     cleanup: cli.cleanup,
                     refine: cli.refine,
                     ai: cli.ai.clone(),
