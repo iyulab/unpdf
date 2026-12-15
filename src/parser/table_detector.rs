@@ -406,6 +406,7 @@ impl TableDetector {
                 // rows; the table is what is left, with its own columns.
                 let (table_rows, table_columns) =
                     self.set_aside_text_head(table_rows, table_columns);
+                let table_rows = self.set_aside_text_tail(table_rows, &rows);
                 let (top_y, bottom_y, left_x, right_x) = region_bounds(&table_rows);
 
                 // Compute confidence before marking spans as used
@@ -490,6 +491,37 @@ impl TableDetector {
             "TableDetector: {head} line(s) of running text at the head of a table set aside"
         );
         (trimmed.to_vec(), trimmed_columns)
+    }
+
+    /// `rows` without the lines of text at their foot: the paragraph after a table, one line
+    /// below its last row, stands within the column tolerance of its first column and passes for
+    /// a row with one cell. A cell begins where the column's other cells do; such a line begins
+    /// to their left, at the margin of the page's text outside the table.
+    fn set_aside_text_tail(
+        &self,
+        mut rows: Vec<TableRowData>,
+        page: &[TableRowData],
+    ) -> Vec<TableRowData> {
+        let left = |row: &TableRowData| row.spans.iter().map(|s| s.x).fold(f32::MAX, f32::min);
+        let outside: Vec<f32> = page
+            .iter()
+            .filter(|p| !rows.iter().any(|r| (r.y - p.y).abs() <= SAME_EDGE))
+            .map(left)
+            .collect();
+        while rows.len() > self.config.min_rows {
+            let (last, body) = rows.split_last().expect("more rows than the minimum");
+            let margin = left(last);
+            let edge = left(&body[0]);
+            let is_text = separated_runs(last) == 1
+                && body.iter().all(|r| (left(r) - edge).abs() <= SAME_EDGE)
+                && margin < edge - SAME_EDGE
+                && outside.iter().any(|x| (x - margin).abs() <= SAME_EDGE);
+            if !is_text {
+                break;
+            }
+            rows.pop();
+        }
+        rows
     }
 
     /// Whether most of `rows` that hold the region's main text are lines of running text —
@@ -1625,6 +1657,9 @@ pub(crate) fn group_into_rows(spans: &[TextSpan], y_tolerance_factor: f32) -> Ve
 /// 5 pt buckets, so an edge stands up to half a bucket from the text it came from.
 const BUCKET_SLACK: f32 = 2.5;
 
+/// Two edges set at one position differ by rounding only (points).
+const SAME_EDGE: f32 = 0.5;
+
 /// Columns whose cells are set flush right, as `(start, left, right)`: the column's left
 /// boundary, its cells' leftmost start, and the right edge they share.
 ///
@@ -2426,6 +2461,42 @@ mod tests {
             .map(|s| s.text.as_str())
             .collect();
         assert_eq!(texts, vec!["Alice", "30*"]);
+    }
+
+    /// The paragraph after a table is no row of it, though it stands a row's height below and
+    /// near the first column: it begins at the margin of the text above the table, not where
+    /// the cells do. A last row that begins where they do stays.
+    #[test]
+    fn the_line_below_a_table_at_the_text_margin_is_not_its_row() {
+        let spans = |tail_x: f32| {
+            let mut spans = vec![make_span(
+                "The figures of each line are as follows.",
+                56.8,
+                733.0,
+            )];
+            for (i, row) in [
+                ["Item", "Rate", "Time"],
+                ["Press", "92.5", "2"],
+                ["Weld", "88.1", "5"],
+                ["Paint", "95.0", "1"],
+            ]
+            .iter()
+            .enumerate()
+            {
+                for (text, x) in row.iter().zip([58.2, 135.0, 193.0]) {
+                    spans.push(make_span(text, x, 700.0 - 33.0 * i as f32));
+                }
+            }
+            spans.push(make_span("End.", tail_x, 568.0));
+            spans
+        };
+        let detector = TableDetector::new();
+        let (tables, rest) = detector.detect(spans(56.8));
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].rows.len(), 4);
+        assert!(rest.iter().any(|s| s.text == "End."));
+        let (tables, _) = detector.detect(spans(58.2));
+        assert_eq!(tables[0].rows.len(), 5);
     }
 
     #[test]

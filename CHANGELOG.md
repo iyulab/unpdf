@@ -13,6 +13,10 @@
 - **A ruled table in one column no longer splits a title in the other.** Lines of one size are read
   as one heading unless a table stands between them, and a table was taken to stand between any two
   lines above and below its top edge, wherever it was on the page. It now has to lie across both.
+- **The line below a table without rules is no longer its last row.** A one-line paragraph a row's
+  height below the table, at the page's text margin, was read as a row with one cell when the margin
+  was within the column tolerance of the first column. A line that begins left of the edge the other
+  rows share, at the margin of the text outside the table, is now text after the table.
 
 ## 0.57.1 — 2026-12-15
 
