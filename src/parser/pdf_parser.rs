@@ -769,6 +769,14 @@ impl Extent {
         Extent { top, left, right }
     }
 
+    fn taken_table(&self) -> super::layout::TakenTable {
+        super::layout::TakenTable {
+            top: self.top,
+            left: self.left,
+            right: self.right,
+        }
+    }
+
     fn overlaps_horizontally(&self, other: &Extent) -> bool {
         self.left < other.right && other.left < self.right
     }
@@ -1052,9 +1060,9 @@ fn extract_page_with_tables_fn(
         // Where the ruled tables stand: lines above and below one are not neighbours for
         // heading detection. Only ruled ones -- a table guessed from aligned text (a page of
         // displayed equations) is not evidence enough to part its neighbours.
-        let tables_at: Vec<f32> = lattice_tables
+        let ruled: Vec<super::layout::TakenTable> = lattice_tables
             .iter()
-            .map(|(extent, _)| extent.top)
+            .map(|(extent, _)| extent.taken_table())
             .collect();
 
         for (extent, table) in lattice_tables {
@@ -1098,9 +1106,9 @@ fn extract_page_with_tables_fn(
 
         // Where every table stands, ruled or not: its text was taken out from between the lines
         // above and below it, which are therefore not one paragraph.
-        let parted_at: Vec<(f32, f32, f32)> = tables
+        let taken: Vec<super::layout::TakenTable> = tables
             .iter()
-            .map(|(extent, _)| (extent.top, extent.left, extent.right))
+            .map(|(extent, _)| extent.taken_table())
             .collect();
 
         // The text around the tables, in the reading order XY-Cut gave it.
@@ -1112,8 +1120,8 @@ fn extract_page_with_tables_fn(
         if !remaining_spans.is_empty() {
             let a = &mut *analyzer;
             let lines = a.group_spans_into_lines_pub(remaining_spans);
-            let lines = a.detect_headings_around_pub(lines, &tables_at);
-            let text_blocks = a.group_lines_into_blocks_around_pub(lines, &parted_at);
+            let lines = a.detect_headings_around_pub(lines, &ruled);
+            let text_blocks = a.group_lines_into_blocks_around_pub(lines, &taken);
 
             for block in text_blocks {
                 if !block.is_empty() {

@@ -742,6 +742,40 @@ pub struct PageFacts {
     pub ambiguous_layout_regions: u32,
 }
 
+/// A table taken out of a page's text: its top and its left and right edges, in page space.
+#[derive(Debug, Clone, Copy)]
+pub struct TakenTable {
+    pub top: f32,
+    pub left: f32,
+    pub right: f32,
+}
+
+/// Where a line of text stands: its baseline and the edges of its ink.
+struct LinePlace {
+    y: f32,
+    left: f32,
+    right: f32,
+}
+
+impl LinePlace {
+    fn of(line: &TextLine) -> Self {
+        Self {
+            y: line.y,
+            left: line.x,
+            right: line.ink_right(),
+        }
+    }
+}
+
+impl TakenTable {
+    /// Whether the table stands between two lines: its top between their baselines, and across
+    /// both of them. A table in another column is beside the lines, not between them.
+    fn parts(&self, a: &LinePlace, b: &LinePlace) -> bool {
+        let across = |l: &LinePlace| l.left < self.right && self.left < l.right;
+        self.top > a.y.min(b.y) && self.top < a.y.max(b.y) && across(a) && across(b)
+    }
+}
+
 /// Layout analyzer for extracting structured text from PDF pages.
 pub struct LayoutAnalyzer<'a> {
     backend: &'a dyn PdfBackend,
@@ -1479,21 +1513,21 @@ impl<'a> LayoutAnalyzer<'a> {
         Self::detect_headings(&self.font_stats, lines)
     }
 
-    /// Public wrapper for detect_headings around tables taken out of the text (their tops).
+    /// Public wrapper for detect_headings around tables taken out of the text.
     pub fn detect_headings_around_pub(
         &self,
         lines: Vec<TextLine>,
-        tables_at: &[f32],
+        tables: &[TakenTable],
     ) -> Vec<TextLine> {
-        Self::detect_headings_around(&self.font_stats, lines, tables_at)
+        Self::detect_headings_around(&self.font_stats, lines, tables)
     }
 
-    /// Public wrapper for group_lines_into_blocks around tables taken out of the text (their
-    /// top, left and right edges): no block runs across one.
+    /// Public wrapper for group_lines_into_blocks around tables taken out of the text: no
+    /// block runs across one.
     pub fn group_lines_into_blocks_around_pub(
         &self,
         lines: Vec<TextLine>,
-        tables: &[(f32, f32, f32)],
+        tables: &[TakenTable],
     ) -> Vec<TextBlock> {
         Self::group_lines_into_blocks_around(lines, tables)
     }
@@ -2374,12 +2408,12 @@ impl<'a> LayoutAnalyzer<'a> {
         Self::detect_headings_around(font_stats, lines, &[])
     }
 
-    /// [`Self::detect_headings`] for text a table was taken out of: `tables_at` holds the top
-    /// of each table, so that the lines above and below one are not taken for neighbours.
+    /// [`Self::detect_headings`] for text `tables` were taken out of: the lines above and below
+    /// one are not taken for neighbours.
     fn detect_headings_around(
         font_stats: &FontStatistics,
         mut lines: Vec<TextLine>,
-        tables_at: &[f32],
+        tables: &[TakenTable],
     ) -> Vec<TextLine> {
         // Snapshot each line's font size so neighbour lookups aren't polluted
         // by mutations inside the loop.
@@ -2389,6 +2423,7 @@ impl<'a> LayoutAnalyzer<'a> {
         // Each line's text and baseline, for telling a wrapped title from a run of siblings.
         let texts: Vec<String> = lines.iter().map(|l| l.text().trim().to_string()).collect();
         let ys: Vec<f32> = lines.iter().map(|l| l.y).collect();
+        let places: Vec<LinePlace> = lines.iter().map(LinePlace::of).collect();
         let body_size = font_stats.body_size;
         // Whether each line, once reached, was made a heading: a bold line under a larger heading
         // is a heading's heading-chain, not a bold neighbour.
@@ -2485,9 +2520,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 // the list.
                 let sibling = |j: usize| {
                     same(sizes[j], line.font_size)
-                        && !tables_at
-                            .iter()
-                            .any(|&t| t > ys[j].min(line.y) && t < ys[j].max(line.y))
+                        && !tables.iter().any(|t| t.parts(&places[i], &places[j]))
                         && !is_bare_section_number(&texts[j])
                         && !(if j < i {
                             wraps_into(&texts[j], ys[j], trimmed, line.y, line.font_size)
@@ -2548,15 +2581,12 @@ impl<'a> LayoutAnalyzer<'a> {
         Self::group_lines_into_blocks_around(lines, &[])
     }
 
-    /// [`Self::group_lines_into_blocks`] for text a table was taken out of: `tables` holds the
-    /// top, left and right edge of each table. Two lines the table stands between -- its top
-    /// between their baselines, and across both of them -- are next to each other only in the
-    /// list, and the table goes between them in the output, so no paragraph runs across it,
-    /// however far apart the lines are. A table in another column is beside the lines, not
-    /// between them.
+    /// [`Self::group_lines_into_blocks`] for text `tables` were taken out of. The lines above
+    /// and below one are next to each other only in the list, and the table goes between them in
+    /// the output, so no paragraph runs across it, however far apart the lines are.
     fn group_lines_into_blocks_around(
         lines: Vec<TextLine>,
-        tables: &[(f32, f32, f32)],
+        tables: &[TakenTable],
     ) -> Vec<TextBlock> {
         if lines.is_empty() {
             return vec![];
@@ -2592,13 +2622,9 @@ impl<'a> LayoutAnalyzer<'a> {
             let prev_wraps = column_right - prev_line.ink_right() < prev_line.font_size * FLUSH_EM;
             // A rotated line is a block of its own: it continues no paragraph read left to
             // right, and none continues it.
-            let across = |l: &TextLine, left: f32, right: f32| l.x < right && left < l.ink_right();
-            let parted = tables.iter().any(|&(top, left, right)| {
-                top > prev_line.y.min(line.y)
-                    && top < prev_line.y.max(line.y)
-                    && across(prev_line, left, right)
-                    && across(&line, left, right)
-            });
+            let parted = tables
+                .iter()
+                .any(|t| t.parts(&LinePlace::of(prev_line), &LinePlace::of(&line)));
             let should_break = parted
                 || prev_line.is_rotated()
                 || line.is_rotated()
@@ -5759,8 +5785,16 @@ mod tests {
                 line_at("Body text follows the title.", 540.0, 12.0, "Helvetica"),
             ]
         };
-        let result = LayoutAnalyzer::detect_headings_around(&stats, lines(), &[690.0]);
+        let table = |left: f32| TakenTable {
+            top: 690.0,
+            left,
+            right: left + 1000.0,
+        };
+        let result = LayoutAnalyzer::detect_headings_around(&stats, lines(), &[table(0.0)]);
         assert!(result[0].is_heading && result[1].is_heading);
+        // In the other column it stands beside them, and they are neighbours again.
+        let result = LayoutAnalyzer::detect_headings_around(&stats, lines(), &[table(2000.0)]);
+        assert!(!result[0].is_heading && !result[1].is_heading);
         let result = LayoutAnalyzer::detect_headings(&stats, lines());
         assert!(!result[0].is_heading && !result[1].is_heading);
     }

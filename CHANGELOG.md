@@ -10,6 +10,9 @@
   so they became one paragraph -- placed before the table (`The figures are as follows. End.`, then
   the table). Lines are now never joined across a table, ruled or not; the line after it stays
   after it.
+- **A ruled table in one column no longer splits a title in the other.** Lines of one size are read
+  as one heading unless a table stands between them, and a table was taken to stand between any two
+  lines above and below its top edge, wherever it was on the page. It now has to lie across both.
 
 ## 0.57.1 — 2026-12-15
 
