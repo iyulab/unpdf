@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The native library, command-line tool and bindings link `serde_json` 1.0.157, outside the range of
+  RUSTSEC-2026-0649, -0650 (a stack overflow parsing a `Value` from untrusted input) and -0659;
+  `serde` 1.0.230 and `pin-project-lite` 0.2.19 replace releases that were yanked.
+
 ## 0.57.0 — 2026-12-06
 
 ### Added
