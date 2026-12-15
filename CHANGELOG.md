@@ -8,6 +8,17 @@
   RUSTSEC-2026-0649, -0650 (a stack overflow parsing a `Value` from untrusted input) and -0659;
   `serde` 1.0.230 and `pin-project-lite` 0.2.19 replace releases that were yanked.
 
+### Fixed
+
+- **Rendering a page with many small transparency groups no longer takes seconds.** Each group was
+  given a layer as large as the page and composited over the whole page when it ended, so a page of
+  600 groups of 10 pt took about 10 s at 150 dpi. A group's layer is now composited only over the
+  bounding box of the clip in effect where it begins -- which includes the form's `/BBox`, as
+  ISO 32000-1 §8.10.1 clips a form to it, and as MuPDF and PDFium size a group's buffer -- and the
+  same page renders in about 0.15 s. Nothing outside that box changes, so the rendered pixels are the
+  same. `render_page_with` charges a group's layer and its compositing the pixels of that box instead
+  of the whole page.
+
 ## 0.57.0 — 2026-12-06
 
 ### Added

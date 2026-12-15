@@ -2060,6 +2060,45 @@ fn a_transparency_group_is_composited_with_the_alpha_it_is_painted_with() {
 }
 
 #[test]
+fn a_group_on_a_small_form_is_composited_inside_its_box_only() {
+    // A blue page; a form whose box is x 100..300, y 100..300 paints red over all of the page
+    // inside a group at half alpha, multiplied. Inside the box: blue x red; outside: blue.
+    let content = b"1 0 0 rg 0 0 595 842 re f";
+    let page: &[u8] = b"0 0 1 rg 0 0 595 842 re f /Mul gs /Fm Do";
+    let pdf = assemble(vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+        format!(
+            "<</Type/Page/Parent 2 0 R{A4}/Resources<</XObject<</Fm 5 0 R>>\
+             /ExtGState<</Mul<</ca 0.5/BM/Multiply>>>>>>/Contents 4 0 R>>"
+        )
+        .into_bytes(),
+        stream_object(&format!("<</Length {}>>", page.len()), page),
+        stream_object(
+            &format!(
+                "<</Type/XObject/Subtype/Form/BBox[100 100 300 300]\
+                  /Group<</S/Transparency>>/Length {}>>",
+                content.len()
+            ),
+            content,
+        ),
+    ]);
+    let page = render(&pdf, &PT);
+    // Multiply of red over blue is black; at half alpha, half blue.
+    let inside = px(&page, 200, 842 - 200);
+    assert!(near(inside, [0, 0, 128]), "{inside:?}");
+    for (x, y) in [
+        (50, 842 - 50),
+        (99, 842 - 200),
+        (301, 842 - 200),
+        (200, 842 - 301),
+    ] {
+        let outside = px(&page, x, y);
+        assert_eq!(outside, [0, 0, 255], "({x}, {y})");
+    }
+}
+
+#[test]
 fn a_form_that_is_not_a_group_paints_with_the_alpha_its_content_sets() {
     let page = render(&group_page(""), &PT);
     let got = px(&page, 200, 842 - 200);

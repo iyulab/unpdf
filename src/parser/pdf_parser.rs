@@ -64,8 +64,9 @@ impl PdfParser {
     /// space, an image or a shading reads, before it reads them, the samples evaluating a
     /// shading's function reads, and those a tint transform reads to convert each color, each
     /// color of a shading and each pixel of an image, or each value a sample can take in an
-    /// image of one colorant and at most 8 bits; and the whole page for a clip, a transparency
-    /// group's layer and a soft mask. When `budget` returns `Break`, painting stops before that
+    /// image of one colorant and at most 8 bits; the whole page for a clip and a soft mask; and
+    /// the pixels of the clip's bounding box for a transparency group's layer and again for
+    /// compositing it. When `budget` returns `Break`, painting stops before that
     /// step and this returns [`Error::RasterStopped`].
     #[cfg(feature = "raster")]
     pub fn render_page_with(

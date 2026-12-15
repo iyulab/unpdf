@@ -577,6 +577,27 @@ fn painting_kinds() -> Vec<(&'static str, Vec<u8>, Vec<u64>)> {
             .concat(),
         ),
         (
+            // The layer and its compositing cover the form's box, not the page.
+            "transparency group on a small form",
+            square_page(
+                "/ExtGState<</Half<</ca 0.5>>>>/XObject<</Fm 5 0 R>>",
+                b"/Half gs /Fm Do",
+                vec![stream_object(
+                    &format!(
+                        "<</Type/XObject/Subtype/Form/BBox[10 10 30 40]\
+                          /Group<</S/Transparency>>/Length {}>>",
+                        fill.len()
+                    ),
+                    fill,
+                )],
+            ),
+            [
+                vec![PAGE, OP, OP, OP, OP, OP, PAGE + rect_edges(20, 30)],
+                vec![OP, 20 * 30, OP, OP, OP, filled, OP, 20 * 30, OP],
+            ]
+            .concat(),
+        ),
+        (
             "soft mask",
             square_page(
                 "/ExtGState<</Mk<</SMask<</Type/Mask/S/Luminosity/G 5 0 R>>>>>>",
@@ -635,6 +656,36 @@ fn painting_stops_at_the_charge_that_breaks_and_gives_no_image() {
             assert_eq!(calls, n, "{kind}");
         }
     }
+}
+
+#[test]
+fn many_small_transparency_groups_are_each_charged_their_own_box() {
+    // 600 groups of 10 x 10 pt at half alpha on a 612 x 792 pt page: each layer is charged and
+    // composited over its form's box, so the groups together cost far less than one page each.
+    let mut content = String::from("/Half gs ");
+    for i in 0..600 {
+        let (x, y) = (20 + (i % 30) * 18, 20 + (i / 30) * 36);
+        content.push_str(&format!("q 1 0 0 1 {x} {y} cm /Fm Do Q "));
+    }
+    let inner = b"1 0 0 rg 0 0 10 10 re f";
+    let pdf = one_page(
+        "[0 0 612 792]",
+        "/ExtGState<</Half<</ca 0.5>>>>/XObject<</Fm 5 0 R>>",
+        content.as_bytes(),
+        vec![stream_object(
+            &format!(
+                "<</Type/XObject/Subtype/Form/BBox[0 0 10 10]/Group<</S/Transparency>>\
+                  /Length {}>>",
+                inner.len()
+            ),
+            inner,
+        )],
+    );
+    let charged = charges(&pdf, &PT);
+    assert_eq!(charged.iter().filter(|&&c| c == 10 * 10).count(), 2 * 600);
+    let page = 612 * 792;
+    // The page itself and each group's clip; no layer is charged as a page.
+    assert_eq!(charged.iter().filter(|&&c| c >= page).count(), 1 + 600);
 }
 
 #[test]

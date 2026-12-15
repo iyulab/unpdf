@@ -428,6 +428,64 @@ struct GroupLayer {
     alpha: f32,
     blend: BlendMode,
     soft_mask: Option<Rc<Mask>>,
+    /// The pixels the group can paint: the clip's box where it began.
+    area: PixelBox,
+}
+
+/// A box of device pixels, `x0..x1` by `y0..y1`, inside the pixmap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PixelBox {
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+}
+
+impl PixelBox {
+    /// The whole of a `w` by `h` pixmap.
+    fn page(w: u32, h: u32) -> Self {
+        Self {
+            x0: 0,
+            y0: 0,
+            x1: w,
+            y1: h,
+        }
+    }
+
+    /// The pixels `rect`, in device pixels, touches, inside a `w` by `h` pixmap.
+    fn around(rect: Rect, w: u32, h: u32) -> Self {
+        let at = |v: f32, len: u32| v.clamp(0.0, len as f32) as u32;
+        Self {
+            x0: at(rect.left().floor(), w),
+            y0: at(rect.top().floor(), h),
+            x1: at(rect.right().ceil(), w),
+            y1: at(rect.bottom().ceil(), h),
+        }
+    }
+
+    fn intersect(self, other: Self) -> Self {
+        let x0 = self.x0.max(other.x0);
+        let y0 = self.y0.max(other.y0);
+        Self {
+            x0,
+            y0,
+            x1: self.x1.min(other.x1).max(x0),
+            y1: self.y1.min(other.y1).max(y0),
+        }
+    }
+
+    fn pixels(self) -> u64 {
+        u64::from(self.x1 - self.x0) * u64::from(self.y1 - self.y0)
+    }
+
+    fn rect(self) -> Option<Rect> {
+        Rect::from_ltrb(
+            self.x0 as f32,
+            self.y0 as f32,
+            self.x1 as f32,
+            self.y1 as f32,
+        )
+    }
 }
 
 /// The graphics state (ISO 32000-1 §8.4) as far as painting needs it.
@@ -468,6 +526,9 @@ struct GState {
     /// The clip, as a coverage mask; `None` is the whole page. Shared by the states saved
     /// with it, so saving the state copies none of it.
     clip: Option<Rc<Mask>>,
+    /// The box of device pixels the clip lies within; `None` with no clip. Nothing painted
+    /// under the clip reaches outside it.
+    clip_box: Option<PixelBox>,
     /// The text state (ISO 32000-1 §9.3) — part of the graphics state, saved by `q`.
     text: TextState,
 }
@@ -506,6 +567,7 @@ impl GState {
             miter: 10.0,
             dash: None,
             clip: None,
+            clip_box: None,
             text: TextState::default(),
         }
     }
@@ -1614,8 +1676,12 @@ impl Painter<'_> {
             return false;
         }
         let own_layer = (isolated || needs_layer) && layered < MAX_GROUP_LAYERS;
-        let layer = (own_layer && self.admit_page())
-            .then(|| Pixmap::new(self.pixmap.width(), self.pixmap.height()))
+        let (w, h) = (self.pixmap.width(), self.pixmap.height());
+        // What is painted inside is clipped, so the layer changes nothing outside the clip's
+        // box -- the form's `/BBox` among it (ISO 32000-1 §8.10.1): only that is composited.
+        let area = self.state.clip_box.unwrap_or(PixelBox::page(w, h));
+        let layer = (own_layer && self.admit(area.pixels()))
+            .then(|| Pixmap::new(w, h))
             .flatten();
         match layer {
             Some(layer) => {
@@ -1625,6 +1691,7 @@ impl Painter<'_> {
                     alpha,
                     blend,
                     soft_mask,
+                    area,
                 }));
                 self.state.fill_alpha = 1.0;
                 self.state.stroke_alpha = 1.0;
@@ -1650,24 +1717,30 @@ impl Painter<'_> {
             alpha,
             blend,
             soft_mask,
+            area,
         })) = self.groups.pop()
         {
             let group = std::mem::replace(&mut self.pixmap, under);
-            if !self.admit_page() {
+            let Some(rect) = area.rect() else { return };
+            if !self.admit(area.pixels()) {
                 return;
             }
-            self.pixmap.draw_pixmap(
-                0,
-                0,
-                group.as_ref(),
-                &PixmapPaint {
-                    opacity: alpha,
-                    blend_mode: blend,
-                    ..PixmapPaint::default()
-                },
-                Transform::identity(),
-                soft_mask.as_deref(),
-            );
+            // What `draw_pixmap` does, over the area instead of the whole layer: outside it
+            // the layer is clear, which no blend mode changes the backdrop with.
+            let paint = Paint {
+                shader: Pattern::new(
+                    group.as_ref(),
+                    SpreadMode::Pad,
+                    FilterQuality::Nearest,
+                    alpha,
+                    Transform::identity(),
+                ),
+                blend_mode: blend,
+                anti_alias: false,
+                ..Paint::default()
+            };
+            self.pixmap
+                .fill_rect(rect, &paint, Transform::identity(), soft_mask.as_deref());
         }
     }
 
@@ -2151,11 +2224,16 @@ impl Painter<'_> {
             return;
         }
         let (w, h) = (self.pixmap.width(), self.pixmap.height());
+        let within = self.state.clip_box.unwrap_or(PixelBox::page(w, h));
         let Some(path) = path else {
             self.state.clip = Mask::new(w, h).map(Rc::new);
+            self.state.clip_box = Some(within.intersect(PixelBox::page(0, 0)));
             self.refresh_masked_clip();
             return;
         };
+        if let Some(bounds) = path.bounds().transform(transform) {
+            self.state.clip_box = Some(within.intersect(PixelBox::around(bounds, w, h)));
+        }
         match &mut self.state.clip {
             Some(mask) => Rc::make_mut(mask).intersect_path(path, rule, true, transform),
             None => {
