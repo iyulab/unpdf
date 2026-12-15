@@ -1096,6 +1096,13 @@ fn extract_page_with_tables_fn(
             }
         }
 
+        // Where every table stands, ruled or not: its text was taken out from between the lines
+        // above and below it, which are therefore not one paragraph.
+        let parted_at: Vec<(f32, f32, f32)> = tables
+            .iter()
+            .map(|(extent, _)| (extent.top, extent.left, extent.right))
+            .collect();
+
         // The text around the tables, in the reading order XY-Cut gave it.
         let mut text: Vec<(Extent, Element)> = Vec::new();
         for (size, chars) in body_text_sizes(&remaining_spans, page_text) {
@@ -1106,7 +1113,7 @@ fn extract_page_with_tables_fn(
             let a = &mut *analyzer;
             let lines = a.group_spans_into_lines_pub(remaining_spans);
             let lines = a.detect_headings_around_pub(lines, &tables_at);
-            let text_blocks = a.group_lines_into_blocks_pub(lines);
+            let text_blocks = a.group_lines_into_blocks_around_pub(lines, &parted_at);
 
             for block in text_blocks {
                 if !block.is_empty() {

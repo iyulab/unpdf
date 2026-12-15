@@ -415,6 +415,64 @@ pub fn bordered_table_pdf() -> Vec<u8> {
     assemble(objects)
 }
 
+/// One page: a sentence, the ruled 2x2 grid of [`bordered_table_pdf`] well below it, and a
+/// short line below the grid -- the only text outside the table is those two lines, far apart.
+pub fn bordered_table_between_two_lines_pdf() -> Vec<u8> {
+    let content = b"BT /F1 12 Tf 70 760 Td (The figures are as follows.) Tj ET \
+        2 w \
+        70 660 m 70 700 l S \
+        170 660 m 170 700 l S \
+        270 660 m 270 700 l S \
+        70 700 m 270 700 l S \
+        70 680 m 270 680 l S \
+        70 660 m 270 660 l S \
+        BT /F1 12 Tf 80 690 Td (Name) Tj ET \
+        BT /F1 12 Tf 180 690 Td (Age) Tj ET \
+        BT /F1 12 Tf 80 670 Td (Alice) Tj ET \
+        BT /F1 12 Tf 180 670 Td (30) Tj ET \
+        BT /F1 12 Tf 70 600 Td (End.) Tj ET\n";
+    let objects: Vec<Vec<u8>> = vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]\
+          /Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>"
+            .to_vec(),
+        stream_object(&format!("<</Length {}>>", content.len()), content),
+        HELVETICA.to_vec(),
+    ];
+    assemble(objects)
+}
+
+/// One page of two columns: on the left a paragraph of four lines, on the right a ruled 2x2 grid
+/// whose top falls between the paragraph's second and third lines.
+pub fn table_beside_a_paragraph_pdf() -> Vec<u8> {
+    let content = b"BT /F1 10 Tf 70 720 Td (The first line of a paragraph in the) Tj ET \
+        BT /F1 10 Tf 70 708 Td (left column goes on to a second line) Tj ET \
+        BT /F1 10 Tf 70 696 Td (and a third, while a table stands) Tj ET \
+        BT /F1 10 Tf 70 684 Td (in the right column beside it.) Tj ET \
+        2 w \
+        320 662 m 320 702 l S \
+        420 662 m 420 702 l S \
+        520 662 m 520 702 l S \
+        320 702 m 520 702 l S \
+        320 682 m 520 682 l S \
+        320 662 m 520 662 l S \
+        BT /F1 10 Tf 330 690 Td (Name) Tj ET \
+        BT /F1 10 Tf 430 690 Td (Age) Tj ET \
+        BT /F1 10 Tf 330 670 Td (Alice) Tj ET \
+        BT /F1 10 Tf 430 670 Td (30) Tj ET\n";
+    let objects: Vec<Vec<u8>> = vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]\
+          /Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>"
+            .to_vec(),
+        stream_object(&format!("<</Length {}>>", content.len()), content),
+        HELVETICA.to_vec(),
+    ];
+    assemble(objects)
+}
+
 /// One page: a lone larger-font title line followed by a two-line body
 /// paragraph — the minimal shape that exercises heading promotion
 /// (`LayoutAnalyzer::detect_headings`) and paragraph line-merging together.

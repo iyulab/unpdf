@@ -41,6 +41,59 @@ fn bordered_grid_is_extracted_as_a_table() {
     assert_eq!(table.rows[1].cells[1].plain_text(), "30");
 }
 
+/// The lines above and below a ruled table are next to each other once its text is taken out,
+/// but not on the page: the line after the table stays after it, a paragraph of its own --
+/// not joined to the sentence before the table, however far apart the two are.
+#[test]
+fn the_line_below_a_table_is_not_joined_to_the_line_above_it() {
+    let doc = PdfParser::from_bytes(&common::bordered_table_between_two_lines_pdf())
+        .and_then(|p| p.parse())
+        .expect("synthetic PDF should parse");
+    let order: Vec<String> = doc.pages[0]
+        .elements
+        .iter()
+        .map(|b| match b {
+            Block::Paragraph(p) => p.plain_text().trim().to_string(),
+            Block::Table(_) => "<table>".to_string(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        order,
+        ["The figures are as follows.", "<table>", "End."],
+        "{:?}",
+        doc.pages[0].elements
+    );
+}
+
+/// A table in the other column stands beside a paragraph, not between its lines: the paragraph
+/// whose lines its top falls between stays one paragraph.
+#[test]
+fn a_table_in_the_other_column_does_not_split_a_paragraph() {
+    let doc = PdfParser::from_bytes(&common::table_beside_a_paragraph_pdf())
+        .and_then(|p| p.parse())
+        .expect("synthetic PDF should parse");
+    let paragraphs: Vec<String> = doc.pages[0]
+        .elements
+        .iter()
+        .filter_map(|b| match b {
+            Block::Paragraph(p) => Some(p.plain_text().trim().to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        paragraphs,
+        ["The first line of a paragraph in the left column goes on to a second line and a third, \
+          while a table stands in the right column beside it."],
+        "{:?}",
+        doc.pages[0].elements
+    );
+    assert!(doc.pages[0]
+        .elements
+        .iter()
+        .any(|b| matches!(b, Block::Table(_))));
+}
+
 #[test]
 fn text_between_unrelated_ruling_lines_is_not_a_table() {
     let doc = PdfParser::from_bytes(&common::figure_frame_and_rule_pdf())

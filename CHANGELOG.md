@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A line below a ruled table is no longer joined to the paragraph above it.** Once a table's
+  text is taken out, the lines above and below it are next to each other in what is left, and when
+  they were the only lines on the page the gap between them was the page's typical line spacing,
+  so they became one paragraph -- placed before the table (`The figures are as follows. End.`, then
+  the table). Lines are now never joined across a table, ruled or not; the line after it stays
+  after it.
+
 ## 0.57.1 — 2026-12-15
 
 ### Added

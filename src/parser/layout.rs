@@ -1488,9 +1488,14 @@ impl<'a> LayoutAnalyzer<'a> {
         Self::detect_headings_around(&self.font_stats, lines, tables_at)
     }
 
-    /// Public wrapper for group_lines_into_blocks.
-    pub fn group_lines_into_blocks_pub(&self, lines: Vec<TextLine>) -> Vec<TextBlock> {
-        Self::group_lines_into_blocks(lines)
+    /// Public wrapper for group_lines_into_blocks around tables taken out of the text (their
+    /// top, left and right edges): no block runs across one.
+    pub fn group_lines_into_blocks_around_pub(
+        &self,
+        lines: Vec<TextLine>,
+        tables: &[(f32, f32, f32)],
+    ) -> Vec<TextBlock> {
+        Self::group_lines_into_blocks_around(lines, tables)
     }
 
     /// The turn of a page: how `/Rotate` takes its user space to the page as shown.
@@ -2540,6 +2545,19 @@ impl<'a> LayoutAnalyzer<'a> {
 
     /// Group lines into blocks (paragraphs) based on spacing.
     fn group_lines_into_blocks(lines: Vec<TextLine>) -> Vec<TextBlock> {
+        Self::group_lines_into_blocks_around(lines, &[])
+    }
+
+    /// [`Self::group_lines_into_blocks`] for text a table was taken out of: `tables` holds the
+    /// top, left and right edge of each table. Two lines the table stands between -- its top
+    /// between their baselines, and across both of them -- are next to each other only in the
+    /// list, and the table goes between them in the output, so no paragraph runs across it,
+    /// however far apart the lines are. A table in another column is beside the lines, not
+    /// between them.
+    fn group_lines_into_blocks_around(
+        lines: Vec<TextLine>,
+        tables: &[(f32, f32, f32)],
+    ) -> Vec<TextBlock> {
         if lines.is_empty() {
             return vec![];
         }
@@ -2574,7 +2592,15 @@ impl<'a> LayoutAnalyzer<'a> {
             let prev_wraps = column_right - prev_line.ink_right() < prev_line.font_size * FLUSH_EM;
             // A rotated line is a block of its own: it continues no paragraph read left to
             // right, and none continues it.
-            let should_break = prev_line.is_rotated()
+            let across = |l: &TextLine, left: f32, right: f32| l.x < right && left < l.ink_right();
+            let parted = tables.iter().any(|&(top, left, right)| {
+                top > prev_line.y.min(line.y)
+                    && top < prev_line.y.max(line.y)
+                    && across(prev_line, left, right)
+                    && across(&line, left, right)
+            });
+            let should_break = parted
+                || prev_line.is_rotated()
                 || line.is_rotated()
                 || Self::should_break_block(prev_line, &line, avg_spacing, local_pitch, prev_wraps);
 
