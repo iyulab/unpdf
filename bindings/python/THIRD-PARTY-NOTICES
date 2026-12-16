@@ -153,7 +153,7 @@ Rust crates
 
 The native libraries, command-line tools and WebAssembly packages built from this
 repository link the crates below, for the targets they are published for.
-Generated from the Cargo.lock with SHA-256 818605f7ca4f2f304ddf3fb026ffa1c720b84b5a271a4a7b7696bce5c6b26eec.
+Generated from the Cargo.lock with SHA-256 da26916d8d582e1242be4f60b3306d57d3adf00784393d12a32edba3a04159d0.
 
 ------------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
@@ -648,7 +648,7 @@ Used by:
 Apache License 2.0 (Apache-2.0)
 
 Used by:
-  pulldown-cmark-to-cmark 22.0.3
+  pulldown-cmark-to-cmark 23.0.3
 
                                  Apache License
                            Version 2.0, January 2004
@@ -4136,7 +4136,7 @@ Used by:
   unpdf 0.57.1
   unpdf 0.57.1
   unpdf-cli 0.57.1
-  unparser-shared 0.12.0
+  unparser-shared 0.13.0
 
 MIT License
 

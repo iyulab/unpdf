@@ -1,10 +1,10 @@
 //! unpdf CLI - PDF content extraction tool
 
-mod output;
 mod writer;
 
 use std::path::{Path, PathBuf};
 use unparser_shared::cli_update::{self, Tool, UpdateCheck};
+use unparser_shared::fs_path;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use colored::Colorize;
@@ -605,7 +605,7 @@ fn cmd_convert(args: &ConvertArgs) -> Result<bool, Box<dyn std::error::Error>> {
         .output
         .clone()
         .unwrap_or_else(|| default_output_dir(&args.input));
-    output::create_dir_all(&out_dir)?;
+    fs_path::create_dir_all(&out_dir)?;
 
     // Determine output formats
     let formats: Vec<writer::OutputFormat> = if args.all {
@@ -933,7 +933,7 @@ fn cmd_markdown(
     let markdown = unpdf::render::to_markdown(&doc, &render_options)?;
 
     if let Some(path) = output {
-        output::write(path, &markdown)?;
+        fs_path::write(path, &markdown)?;
         println!("{} {}", "Saved to".green(), path.display());
     } else {
         println!("{}", markdown);
@@ -972,7 +972,7 @@ fn cmd_text(
     let text = unpdf::render::to_text(&doc, &render_options)?;
 
     if let Some(path) = output {
-        output::write(path, &text)?;
+        fs_path::write(path, &text)?;
         println!("{} {}", "Saved to".green(), path.display());
     } else {
         println!("{}", text);
@@ -1005,7 +1005,7 @@ fn cmd_json(
     let json = unpdf::render::to_json(&doc, format)?;
 
     if let Some(path) = output {
-        output::write(path, &json)?;
+        fs_path::write(path, &json)?;
         println!("{} {}", "Saved to".green(), path.display());
     } else {
         println!("{}", json);
@@ -1133,7 +1133,7 @@ fn cmd_extract(
     let output_dir = output
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
-    output::create_dir_all(&output_dir)?;
+    fs_path::create_dir_all(&output_dir)?;
 
     let mut count = 0;
     for (id, resource) in doc.resources() {
@@ -1141,7 +1141,7 @@ fn cmd_extract(
             // The id already is the file name -- the one the rendered output references.
             let filename = resource.filename.as_deref().unwrap_or(id);
             let path = output_dir.join(filename);
-            output::write(&path, &resource.data)?;
+            fs_path::write(&path, &resource.data)?;
             println!("{} {}", "Extracted".green(), filename);
             count += 1;
         }
@@ -1183,10 +1183,10 @@ fn cmd_tables(
             print!("{}", text.join("\r\n"));
         }
         Some(dir) => {
-            output::create_dir_all(dir)?;
+            fs_path::create_dir_all(dir)?;
             for (page, n, text) in &tables {
                 let name = format!("p{page}-t{n}.{extension}");
-                output::write(dir.join(&name), text)?;
+                fs_path::write(dir.join(&name), text)?;
                 println!("{} {}", "Extracted".green(), name);
             }
             println!(

@@ -1,7 +1,7 @@
 //! Error types for unpdf library.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use thiserror::Error;
 
 /// Result type alias for unpdf operations.
@@ -136,27 +136,6 @@ pub enum Error {
     Other(String),
 }
 
-/// What an I/O failure was doing and to which file: the message of the `io::Error` that
-/// [`Error::read_file`] builds, with the operating-system error kept as its source.
-#[derive(Debug)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // read only where a file is opened
-struct FileAccess {
-    path: PathBuf,
-    source: io::Error,
-}
-
-impl std::fmt::Display for FileAccess {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "cannot read '{}': {}", self.path.display(), self.source)
-    }
-}
-
-impl std::error::Error for FileAccess {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
-    }
-}
-
 impl Error {
     /// An I/O failure while reading the file at `path`, naming that file.
     ///
@@ -166,13 +145,7 @@ impl Error {
     /// classification is still [`ErrorKind::Io`].
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))] // read only where a file is opened
     pub(crate) fn read_file(path: &Path, source: io::Error) -> Self {
-        Error::Io(io::Error::new(
-            source.kind(),
-            FileAccess {
-                path: path.to_path_buf(),
-                source,
-            },
-        ))
+        Error::Io(unparser_shared::fs_path::named("read", path, source))
     }
 }
 

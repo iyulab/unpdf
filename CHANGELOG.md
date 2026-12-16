@@ -18,6 +18,12 @@
   was within the column tolerance of the first column. A line that begins left of the edge the other
   rows share, at the margin of the text outside the table, is now text after the table.
 
+### Changed
+
+- **`unparser-shared` 0.13.** The errors that name the path they failed on come from its `fs_path`
+  module instead of a copy here; the messages are the same. `pulldown-cmark-to-cmark`, which the
+  `refine` pass writes with, goes from 22 to 23.
+
 ## 0.57.1 — 2026-12-15
 
 ### Added
