@@ -21,7 +21,7 @@ pub struct CleanupOptions {
     /// Normalize Unicode to NFC form
     pub normalize_unicode: bool,
 
-    /// Standardize bullet characters (•, ●, ○ → •)
+    /// Write the bullet that opens a line as `•`, whichever of `●○■□◆◇▪▫►▻` it is
     pub standardize_bullets: bool,
 
     /// Remove every line that holds only a number (`12`, `- 12 -`, `—12`) as a page number.
@@ -365,12 +365,14 @@ impl CleanupPipeline {
     }
 
     fn standardize_bullets(&self, text: &str) -> String {
-        let bullets = ['●', '○', '■', '□', '◆', '◇', '▪', '▫', '►', '▻'];
-        let mut result = text.to_string();
-        for bullet in bullets {
-            result = result.replace(bullet, "•");
-        }
-        result
+        // Only where a bullet stands: at the head of a line (after a Markdown list marker or
+        // quote), with a space after it. Anywhere else these are text -- a masked name
+        // (`○○○`), a ticked and an empty box (`■ yes □ no`).
+        static BULLET: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+            Regex::new(r"(?m)^((?:[ \t]*(?:[-*+>]|\d+[.)])[ \t]+)?[ \t]*)[●○■□◆◇▪▫►▻]([ \t]|$)")
+                .unwrap()
+        });
+        BULLET.replace_all(text, "${1}•${2}").into_owned()
     }
 
     fn remove_pua_chars(&self, text: &str) -> String {
@@ -764,6 +766,15 @@ mod tests {
         let text = "ﬁnding ﬂowers";
         let result = pipeline.process(text);
         assert_eq!(result, "finding flowers");
+    }
+
+    #[test]
+    fn a_bullet_glyph_inside_a_line_is_text() {
+        let cleanup = CleanupPipeline::new(CleanupOptions::standard());
+        for text in ["the ○○team value", "○○team", "□team", "agreed ■ yes □ no"] {
+            assert_eq!(cleanup.process(text), text);
+        }
+        assert_eq!(cleanup.process("- ■ done"), "- • done");
     }
 
     #[test]
