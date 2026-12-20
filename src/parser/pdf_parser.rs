@@ -616,10 +616,12 @@ fn code_block(block: &super::layout::TextBlock) -> Block {
 fn list_item_paragraph(block: &super::layout::TextBlock) -> Paragraph {
     let mut para = styled_paragraph(block);
     strip_prefix_bytes(&mut para.content, block_list_marker_len(block));
-    para.style.list_info = Some(match block.list_item_number {
+    let mut info = match block.list_item_number {
         Some(n) => ListInfo::numbered(0, n),
         None => ListInfo::bullet(0),
-    });
+    };
+    info.marker_text = block.list_marker_text.clone();
+    para.style.list_info = Some(info);
     para
 }
 

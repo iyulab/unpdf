@@ -55,11 +55,9 @@ impl Paragraph {
 
     /// Get plain text content of the paragraph.
     ///
-    /// A list item's marker is re-attached here (`"- "`, `"3. "`) rather than
-    /// kept inside `content` — the parser strips it from the source text once,
-    /// and every renderer that cares (this one, Markdown) re-derives its own
-    /// marker spelling from `style.list_info` instead of carrying two
-    /// independently-formatted copies of the same fact.
+    /// A list item's marker is re-attached here rather than kept inside `content`: as the
+    /// document prints it ([`ListInfo::marker_text`]: `"3) "`, `"① "`), or, for an item that
+    /// was not read off a page, spelled from its style (`"• "`, `"3. "`).
     pub fn plain_text(&self) -> String {
         let text: String = self
             .content
@@ -79,7 +77,11 @@ impl Paragraph {
     }
 
     pub(crate) fn list_marker(&self) -> Option<String> {
-        self.style.list_info.as_ref().map(|info| match &info.style {
+        let info = self.style.list_info.as_ref()?;
+        if let Some(printed) = &info.marker_text {
+            return Some(format!("{printed} "));
+        }
+        Some(match &info.style {
             ListStyle::Unordered { marker } => format!("{marker} "),
             ListStyle::Ordered { number_style, .. } => {
                 format!(
@@ -296,6 +298,11 @@ pub struct ListInfo {
 
     /// Item number for ordered lists
     pub item_number: Option<u32>,
+
+    /// The marker as the document prints it: `3)`, `①`, `-`. The paragraph's text does not
+    /// include it. `None` for an item that was not read off a page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker_text: Option<String>,
 }
 
 impl ListInfo {
@@ -305,6 +312,7 @@ impl ListInfo {
             style: ListStyle::Unordered { marker: '•' },
             level,
             item_number: None,
+            marker_text: None,
         }
     }
 
@@ -317,6 +325,7 @@ impl ListInfo {
             },
             level,
             item_number: Some(number),
+            marker_text: None,
         }
     }
 }

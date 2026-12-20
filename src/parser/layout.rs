@@ -513,6 +513,8 @@ pub struct TextBlock {
     /// For `BlockType::ListItem`: bytes of `text()` that are the marker and its
     /// trailing whitespace — stripped by [`TextBlock::list_item_text`].
     list_marker_len: usize,
+    /// For `BlockType::ListItem`: the marker as printed (`3)`, `①`, `-`).
+    pub(crate) list_marker_text: Option<String>,
 }
 
 /// Type of text block.
@@ -537,6 +539,7 @@ impl TextBlock {
             heading_level: 0,
             list_item_number: None,
             list_marker_len: 0,
+            list_marker_text: None,
         }
     }
 
@@ -1036,7 +1039,20 @@ fn lines_follow_as_body(sizes: &[f32], has_bold: &[bool], i: usize, body_size: f
 /// value lost its sign.
 fn opens_a_list_item(text: &str) -> bool {
     let text = text.trim_start();
-    text.chars().next().is_some_and(is_list_glyph) && !opens_with_signed_number(text)
+    let mut chars = text.chars();
+    let first = chars.next();
+    // A bullet stands alone: the same glyph twice is text (a masked name, `○○○`; a rule, `--`).
+    first.is_some_and(is_list_glyph) && chars.next() != first && !opens_with_signed_number(text)
+}
+
+/// Whether `text` is a word of two Hangul syllables or ideographs: `보고`, `目的`. In these
+/// scripts that is a whole title, where two letters of another are a label or a fragment.
+fn is_short_cjk_word(text: &str) -> bool {
+    let text = text.trim();
+    text.chars().count() == 2
+        && text
+            .chars()
+            .all(|c| is_hangul_char(c) || matches!(c, '\u{3400}'..='\u{9FFF}'))
 }
 
 /// Whether `curr`, which opens with what could be a list marker, continues the sentence
@@ -2435,7 +2451,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 .chars()
                 .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
                 .count();
-            if visible_chars < 3 {
+            if visible_chars < 3 && !is_short_cjk_word(&line.text()) {
                 continue;
             }
             // A heading is read left to right: a line turned on the page -- an identifier
@@ -2604,10 +2620,8 @@ impl<'a> LayoutAnalyzer<'a> {
         let sizes: Vec<f32> = lines.iter().map(|l| l.font_size).collect();
         // Where the region's lines end at most: a line whose ink reaches it was broken there by
         // the typesetter, not by its author.
-        let column_right = lines
-            .iter()
-            .map(TextLine::ink_right)
-            .fold(f32::MIN, f32::max);
+        let rights: Vec<f32> = lines.iter().map(TextLine::ink_right).collect();
+        let column_right = rights.iter().copied().fold(f32::MIN, f32::max);
 
         for (i, line) in lines.into_iter().enumerate() {
             if i == 0 {
@@ -2626,6 +2640,12 @@ impl<'a> LayoutAnalyzer<'a> {
                 .iter()
                 .any(|t| t.parts(&LinePlace::of(prev_line), &LinePlace::of(&line)));
             let should_break = parted
+                || ends_a_paragraph(
+                    prev_line,
+                    &line,
+                    column_right,
+                    ends_at_its_columns_edge(&rights, &sizes, i - 1),
+                )
                 || prev_line.is_rotated()
                 || line.is_rotated()
                 || Self::should_break_block(prev_line, &line, avg_spacing, local_pitch, prev_wraps);
@@ -2725,10 +2745,15 @@ impl<'a> LayoutAnalyzer<'a> {
             return block;
         }
 
-        if let Some(marker) = lines.first().and_then(|l| detect_list_marker(&l.text())) {
+        let first = lines.first().map(TextLine::text).unwrap_or_default();
+        // A reference mark opens a note, not an item: it starts a block of its own, and stays in
+        // its text.
+        let marker = detect_list_marker(&first).filter(|_| !first.trim_start().starts_with('※'));
+        if let Some(marker) = marker {
             let mut block = TextBlock::new(lines, BlockType::ListItem);
             block.list_item_number = marker.ordered_number;
             block.list_marker_len = marker.prefix_len;
+            block.list_marker_text = Some(first[..marker.prefix_len].trim().to_string());
             // An item is its text; with the marker stripped this one has none, and
             // would be dropped. What is left is a number standing on its own.
             if !block.list_item_text().trim().is_empty() {
@@ -2878,6 +2903,77 @@ impl<'a> LayoutAnalyzer<'a> {
 
         false
     }
+}
+
+/// Whether `text` opens with a clause number Korean documents set their clauses and items with,
+/// and no list marker read as one: `(4)`, `가.`, `나)`, `제3조`.
+fn opens_a_clause(text: &str) -> bool {
+    static CLAUSE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"^\s*(?:\(\d{1,2}\)\s|[가나다라마바사아자차카타파하][.)]\s|제\s?\d{1,4}\s?[장절조항](?:의\d+)?[\s(])",
+        )
+        .unwrap()
+    });
+    CLAUSE.is_match(text)
+}
+
+/// Whether `prev` is the last line of its paragraph, by how it ends: a closed sentence that
+/// leaves room on its line for what comes next. A typesetter filling lines would have put the
+/// next word there; only the author ends a line with the room for it left. The spacing between
+/// the lines says nothing on a page of one-line paragraphs, where it is all paragraph spacing.
+///
+/// `full` is whether the line ends at its own column's edge ([`ends_at_its_columns_edge`]), so has
+/// no room left whatever `column_right` says.
+///
+/// A line that opens with a clause number ([`opens_a_clause`]) needs no such room: after a closed
+/// sentence it is the next clause.
+fn ends_a_paragraph(prev: &TextLine, next: &TextLine, column_right: f32, full: bool) -> bool {
+    /// Room beyond the next word, in multiples of the font size: its word space, and slack for
+    /// a width estimated from the characters.
+    const ROOM_TO_SPARE_EM: f32 = 1.0;
+    let text = prev.text();
+    let end = text.trim_end();
+    let closed = end.ends_with(['.', '!', '?', '。', '！', '？']) && !ends_with_an_initial(end);
+    let measured = |line: &TextLine| line.spans.iter().all(|s| s.width_measured);
+    if !closed || is_monospaced_line(prev) {
+        return false;
+    }
+    let next_text = next.text();
+    if opens_a_clause(&next_text) {
+        return true;
+    }
+    if full || !measured(prev) || !measured(next) {
+        return false;
+    }
+    // A small letter goes on with a sentence, or starts something that is no paragraph.
+    if next_text.trim_start().starts_with(char::is_lowercase) {
+        return false;
+    }
+    let word = next_text.split_whitespace().next().unwrap_or_default();
+    let word_width = estimate_text_width(word, next.font_size);
+    column_right - prev.ink_right() > word_width + next.font_size * ROOM_TO_SPARE_EM
+}
+
+/// Whether line `i` ends where lines around it end -- `rights` are the right ends of a region's
+/// lines, `sizes` their font sizes. That is the edge of a column, which the region may be wider
+/// than: the line is full, and no more ended by its author than they are.
+fn ends_at_its_columns_edge(rights: &[f32], sizes: &[f32], i: usize) -> bool {
+    /// How far apart two ends at one edge are, in multiples of the font size: the side bearing
+    /// of the last character.
+    const EDGE_EM: f32 = 0.3;
+    let around = i.saturating_sub(2)..(i + 4).min(rights.len());
+    around
+        .filter(|&j| j != i && (rights[j] - rights[i]).abs() <= sizes[i] * EDGE_EM)
+        .count()
+        >= 2
+}
+
+/// Whether `text` ends with a person's initial -- `P. Malini, E.` -- whose period ends no sentence.
+fn ends_with_an_initial(text: &str) -> bool {
+    let word = text.rsplit(char::is_whitespace).next().unwrap_or_default();
+    let mut chars = word.chars();
+    matches!((chars.next(), chars.next(), chars.next()),
+        (Some(initial), Some('.'), None) if initial.is_uppercase())
 }
 
 /// Whether `text` ends the way a table-of-contents entry does: a dot leader, then the page
@@ -5057,6 +5153,71 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    /// Lines of text at 10 pt, 15 pt apart, each running to the right end given.
+    fn lines_ending_at(lines: &[(&str, f32)]) -> Vec<TextLine> {
+        lines
+            .iter()
+            .enumerate()
+            .map(|(i, &(text, right))| {
+                TextLine::from_spans(vec![TextSpan {
+                    width: right,
+                    width_measured: true,
+                    ..TextSpan::new(
+                        text.to_string(),
+                        0.0,
+                        700.0 - 15.0 * i as f32,
+                        10.0,
+                        "Helvetica".to_string(),
+                    )
+                }])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_closed_sentence_that_leaves_room_ends_its_paragraph() {
+        let blocks = |lines: &[(&str, f32)]| {
+            LayoutAnalyzer::group_lines_into_blocks(lines_ending_at(lines)).len()
+        };
+        assert_eq!(
+            blocks(&[
+                ("The first paragraph runs on over", 200.0),
+                ("to a second line.", 90.0),
+                ("The next one opens on its own line.", 200.0),
+            ]),
+            2
+        );
+        // What may go on with the sentence does.
+        for (end, next) in [
+            ("and to P. Malini, E.", "Manzato and the others."),
+            ("written as a.b.", "c is the part after it."),
+        ] {
+            assert_eq!(
+                blocks(&[
+                    ("A line that runs to the edge of it", 200.0),
+                    (end, 90.0),
+                    (next, 180.0)
+                ]),
+                1,
+                "{next}"
+            );
+        }
+    }
+
+    /// A caption above a narrower column is wider than its lines: a sentence closing at the
+    /// column's own edge is followed by the next one, not by a paragraph.
+    #[test]
+    fn a_line_full_to_its_columns_edge_ends_no_paragraph() {
+        let blocks = LayoutAnalyzer::group_lines_into_blocks(lines_ending_at(&[
+            ("A line as wide as the page is above the column,", 400.0),
+            ("and the column is set below it to", 200.0),
+            ("the same edge, where one closes.", 200.0),
+            ("Another opens on the line after it", 200.0),
+            ("and runs on to its own end", 150.0),
+        ]));
+        assert_eq!(blocks.len(), 1);
     }
 
     /// "3. RECOLLECTION OF NATIONAL INITIATIVES" as a word processor fakes small caps: the

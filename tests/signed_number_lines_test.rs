@@ -64,12 +64,13 @@ fn a_dash_followed_by_a_space_or_glued_to_a_word_stays_a_list_marker() {
     // `– 0.3 하락`: an en dash and a space before a number reads the same way — the page
     // gives nothing to tell it from a bullet. `-외화 …`: a dash glued to a word is a bullet
     // drawn without a gap; a sign only ever stands before a number.
-    for item in [
-        "2023.1.12일 실시한 점검 결과를 반영하였다.",
-        "외화 유동성 점검",
-        "0.3 하락",
+    // Plain text writes the marker the page prints.
+    for (printed, item) in [
+        ("-", "2023.1.12일 실시한 점검 결과를 반영하였다."),
+        ("-", "외화 유동성 점검"),
+        ("\u{2013}", "0.3 하락"),
     ] {
-        let bullet = format!("\u{2022} {item}");
+        let bullet = format!("{printed} {item}");
         assert!(
             text_lines.contains(&bullet.as_str()),
             "expected {bullet:?} in the text, got: {text:?}"
@@ -87,7 +88,9 @@ fn no_number_loses_its_sign_to_a_bullet() {
     let (text, markdown) = render();
     for value in ["0.2 4.5", "2.9 -4.5", "0.8 3.1", "0.7 1.2", ".5", "12"] {
         assert!(
-            !text.contains(&format!("\u{2022} {value}")),
+            !["\u{2022}", "-", "\u{2013}", "\u{2212}"]
+                .iter()
+                .any(|marker| text.contains(&format!("{marker} {value}"))),
             "{value:?} was read as a bullet item in the text: {text:?}"
         );
         assert!(

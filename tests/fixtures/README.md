@@ -9,6 +9,7 @@ everywhere: a test must fail, not skip, when its fixture is missing.
 | `cid-*.pdf` | One-page documents written by ReportLab in its built-in CJK fonts (Korean, Japanese horizontal and vertical, Simplified and Traditional Chinese) | Non-embedded Type 0 fonts under predefined Unicode CMaps (`UniKS-UCS2-H`, `UniJIS-UCS2-V`, ...) with no `/ToUnicode`, and the CIDFont written inline in `/DescendantFonts`. Regenerate with `make_cid_font_fixtures.py` |
 | `inline-font-*.pdf` | Small hand-built documents whose fonts are written inline in `/Resources /Font` (a Type 0 font under `UniKS-UCS2-H`, simple fonts under WinAnsiEncoding, a Type 0 font with a `/ToUnicode` stream, a font in a Form XObject's resources, two pages each with its own inline `/F1`) | A font dictionary need not be an indirect object. Regenerate with `make_inline_font_fixtures.py` |
 | `embedded-cmap-*.pdf` | Small hand-built documents whose Type 0 font's `/Encoding` is a CMap stream: one built on a predefined CMap, one fully defined with a mixed one-/two-byte code space, a `/UseCMap` stream chain, a vertical one, and two unreadable ones (a `/UseCMap` loop, a stream that is not a CMap) | An encoding need not be a predefined CMap's name. Regenerate with `make_embedded_cmap_fixtures.py` |
+| `hangul-aligned-words.pdf`, `hangul-list-markers.pdf` | One-page documents printed from HTML by Chrome on macOS, in Nanum Gothic | Short Hangul lines drawn word by word, whose words start at the same places from line to line; list and clause markers of every kind, one line each |
 
 ## Provenance and licence
 
@@ -27,3 +28,7 @@ library only) and fall under this repository's MIT licence.
 
 The `vertical-*.pdf` files are written byte by byte by `make_vertical_fixtures.py` (standard
 library only) and fall under this repository's MIT licence.
+
+The `hangul-*.pdf` files are printed from text written for this test suite and fall under this
+repository's MIT licence; the subset of Nanum Gothic embedded in them is under the SIL Open Font
+License 1.1.
