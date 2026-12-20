@@ -2,8 +2,30 @@
 
 ## Unreleased
 
+### Added
+
+- **A list item carries the marker the page prints: `list_info.marker_text`** -- `3)`, `①`, `•`, `가.` --
+  beside the number and the style it was read as. Plain text and table cells write it; Markdown lists stay
+  `3.` and `-`.
+- **`cargo binstall unpdf-cli` installs the release binary** instead of building from source: the package says where
+  each platform's archive is.
+
 ### Fixed
 
+- **Words that line up from line to line are not a table.** A program that draws text word by word, as Chrome
+  prints a web page, starts the words of two Korean lines at exactly the same places when they have as many
+  syllables, since every syllable is equally wide. Lines of headings and paragraphs became the rows of a table.
+  A column now needs more than a word space before it on some row.
+- **A sentence that ends short of the column ends its paragraph**, where the page gives no other sign: room
+  left for the next word means the author ended the line. Entries of a reference list, and paragraphs set with
+  no extra spacing, are no longer run together. A line full to its column's edge, one ending in an initial
+  (`P. Malini, E.`) and one the next line continues in a small letter do not count.
+- **A clause number opens its own paragraph after a closed sentence**: `(4)`, `가.`, `나)`, `제3조`.
+- **`※` opening a line is text.** It was taken for a bullet and dropped.
+- **`○○○` and `--` opening a line are text**, not a bullet followed by text.
+- **A bullet character inside a line stays as it is.** The cleanup pass turned every `●`, `■` or `□` of a text into
+  `•`; it now does so only where one opens the line.
+- **A title of two syllables (`보고`, `목적`) can be a heading** when its size says so.
 - **A line below a ruled table is no longer joined to the paragraph above it.** Once a table's
   text is taken out, the lines above and below it are next to each other in what is left, and when
   they were the only lines on the page the gap between them was the page's typical line spacing,
