@@ -6,7 +6,7 @@ resolver = "3"
 
 [package]
 name = "unpdf"
-version = "0.57.1"
+version = "0.58.0"
 edition = "2021"
 authors = ["iyulab"]
 license = "MIT"
