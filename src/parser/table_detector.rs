@@ -322,82 +322,13 @@ impl TableDetector {
             let (_, _, _, right_x) = region_bounds(&table_rows);
 
             if table_columns.len() >= self.config.min_columns {
-                // Reject tables with too many columns (likely word-level splitting)
-                if table_columns.len() > self.config.max_columns {
+                let local = local_regions.contains(&(start_row, end_row));
+                if let Some(reason) =
+                    self.refuses(&table_rows, &table_columns, &wrapped, local, right_x)
+                {
                     log::debug!(
-                        "TableDetector: skipping region — too many columns ({} > {})",
-                        table_columns.len(),
-                        self.config.max_columns
+                        "TableDetector: skipping region [{start_row}..{end_row}] — {reason}"
                     );
-                    continue;
-                }
-
-                // Check if this is actually a list pattern, not a real table
-                if self.is_list_pattern(&table_rows, &table_columns) {
-                    log::debug!("TableDetector: skipping region — detected as list pattern");
-                    continue;
-                }
-
-                // Reject 2-column page layouts that look like tables.
-                // A 2-column document layout has many rows and each row's text
-                // approaches the full column width, whereas a 2-column table
-                // has shorter cell content.
-                if wrapped.is_none()
-                    && Self::is_multicolumn_layout(&table_rows, &table_columns, right_x)
-                {
-                    log::debug!("TableDetector: skipping region — looks like 2-column page layout");
-                    continue;
-                }
-
-                // Reject text columns set side by side: their lines run on into
-                // the next row, which a table cell does not do.
-                let cells = Self::column_texts(&table_rows, &table_columns);
-
-                // A table puts values side by side: its rows hold two cells or more.
-                // Lines that each fill one column — the staggered lines of two text
-                // columns, whose heights never pair up — make a region of one-cell rows.
-                if Self::rows_with_several_cells(&cells) < self.config.min_rows {
-                    log::debug!("TableDetector: skipping region — no row holds two cells");
-                    continue;
-                }
-
-                // A region found only as a run of multi-span rows has no page-wide
-                // alignment behind it, so it must look like a grid on its own.
-                if local_regions.contains(&(start_row, end_row)) && !Self::reads_as_grid(&cells) {
-                    log::debug!("TableDetector: skipping local region — not grid-like");
-                    continue;
-                }
-
-                if Self::columns_read_as_prose(&cells) {
-                    log::debug!("TableDetector: skipping region — columns flow as prose");
-                    continue;
-                }
-
-                // One column of the region is running text with something set beside it
-                // (a sidebar of short entries): the other column's complete cells hide it
-                // from the pairwise count above. A table whose cells wrap is one grid, and
-                // its wrapped cells fill their measure the same way.
-                if wrapped.is_none()
-                    && (0..table_columns.len())
-                        .any(|col| Self::column_is_a_text_flow(&table_rows, &table_columns, col))
-                {
-                    log::debug!("TableDetector: skipping region — a column is a flow of text");
-                    continue;
-                }
-
-                // Reject a table of contents: entries against page numbers that
-                // never go down.
-                if Self::is_table_of_contents(&cells) {
-                    log::debug!("TableDetector: skipping region — table of contents");
-                    continue;
-                }
-
-                // Reject sparse tables: if any column is occupied by fewer than
-                // 25% of rows (and the region has > 5 rows), the structure is
-                // likely a single text column with occasional indented spans,
-                // not a real table.
-                if Self::is_sparse_misdetection(&table_rows, &table_columns) {
-                    log::debug!("TableDetector: skipping region — sparse column occupancy");
                     continue;
                 }
 
@@ -449,6 +380,105 @@ impl TableDetector {
             .collect();
 
         (detected_tables, unused_spans)
+    }
+
+    /// Why the region `rows` is no table; `None` when nothing speaks against it.
+    ///
+    /// Judged at `columns` and, where there are more of them, at every place its words line up:
+    /// what refuses the region there -- its columns flow as prose -- is no less true once an
+    /// edge that parts nothing is dropped.
+    fn refuses(
+        &self,
+        rows: &[TableRowData],
+        columns: &[f32],
+        wrapped: &Option<Vec<usize>>,
+        local: bool,
+        right_x: f32,
+    ) -> Option<&'static str> {
+        self.refuses_at(rows, columns, wrapped, local, right_x)
+            .or_else(|| {
+                let aligned = self.aligned_columns(rows);
+                if aligned.len() > columns.len() {
+                    self.refuses_at(rows, &aligned, wrapped, local, right_x)
+                } else {
+                    None
+                }
+            })
+    }
+
+    /// Why the region `rows`, cut at `columns`, is no table; `None` when nothing speaks against it.
+    /// `local`: it was found as a run of multi-span rows, with no page-wide alignment behind it.
+    fn refuses_at(
+        &self,
+        rows: &[TableRowData],
+        columns: &[f32],
+        wrapped: &Option<Vec<usize>>,
+        local: bool,
+        right_x: f32,
+    ) -> Option<&'static str> {
+        // Reject tables with too many columns (likely word-level splitting)
+        if columns.len() > self.config.max_columns {
+            return Some("too many columns");
+        }
+
+        // Check if this is actually a list pattern, not a real table
+        if self.is_list_pattern(rows, columns) {
+            return Some("detected as list pattern");
+        }
+
+        // Reject 2-column page layouts that look like tables.
+        // A 2-column document layout has many rows and each row's text
+        // approaches the full column width, whereas a 2-column table
+        // has shorter cell content.
+        if wrapped.is_none() && Self::is_multicolumn_layout(rows, columns, right_x) {
+            return Some("looks like 2-column page layout");
+        }
+
+        // Reject text columns set side by side: their lines run on into
+        // the next row, which a table cell does not do.
+        let cells = Self::column_texts(rows, columns);
+
+        // A table puts values side by side: its rows hold two cells or more.
+        // Lines that each fill one column — the staggered lines of two text
+        // columns, whose heights never pair up — make a region of one-cell rows.
+        if Self::rows_with_several_cells(&cells) < self.config.min_rows {
+            return Some("no row holds two cells");
+        }
+
+        // A region found only as a run of multi-span rows has no page-wide
+        // alignment behind it, so it must look like a grid on its own.
+        if local && !Self::reads_as_grid(&cells) {
+            return Some("not grid-like");
+        }
+
+        if Self::columns_read_as_prose(&cells) {
+            return Some("columns flow as prose");
+        }
+
+        // One column of the region is running text with something set beside it
+        // (a sidebar of short entries): the other column's complete cells hide it
+        // from the pairwise count above. A table whose cells wrap is one grid, and
+        // its wrapped cells fill their measure the same way.
+        if wrapped.is_none()
+            && (0..columns.len()).any(|col| Self::column_is_a_text_flow(rows, columns, col))
+        {
+            return Some("a column is a flow of text");
+        }
+
+        // Reject a table of contents: entries against page numbers that
+        // never go down.
+        if Self::is_table_of_contents(&cells) {
+            return Some("table of contents");
+        }
+
+        // Reject sparse tables: if any column is occupied by fewer than
+        // 25% of rows (and the region has > 5 rows), the structure is
+        // likely a single text column with occasional indented spans,
+        // not a real table.
+        if Self::is_sparse_misdetection(rows, columns) {
+            return Some("sparse column occupancy");
+        }
+        None
     }
 
     /// `rows` without the lines of running text at their head (see
@@ -560,6 +590,15 @@ impl TableDetector {
     /// 2. Find X positions that align across multiple rows
     /// 3. Additionally, detect columns by looking at per-row span count consistency
     fn detect_columns(&self, rows: &[TableRowData]) -> Vec<f32> {
+        self.columns_where(rows, |edge| !Self::only_word_spaces_part(rows, edge))
+    }
+
+    /// Every place the rows' text lines up, a word space before it or more.
+    fn aligned_columns(&self, rows: &[TableRowData]) -> Vec<f32> {
+        self.columns_where(rows, |_| true)
+    }
+
+    fn columns_where(&self, rows: &[TableRowData], parts: impl Fn(f32) -> bool) -> Vec<f32> {
         if rows.is_empty() {
             return vec![];
         }
@@ -575,7 +614,7 @@ impl TableDetector {
 
         if multi_span_rows.len() < self.config.min_rows {
             // Not enough multi-span rows, fall back to simpler detection
-            return self.detect_columns_simple(rows);
+            return self.detect_columns_simple(rows, parts);
         }
 
         // Collect all left edges from multi-span rows
@@ -623,7 +662,7 @@ impl TableDetector {
                 .iter()
                 .any(|&(start, _, right)| edge > start + BUCKET_SLACK && edge <= right)
         });
-        column_edges.retain(|&edge| !Self::only_word_spaces_part(rows, edge));
+        column_edges.retain(|&edge| parts(edge));
         column_edges.extend(right_aligned.iter().map(|&(start, _, _)| start));
         column_edges.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -645,7 +684,11 @@ impl TableDetector {
     }
 
     /// Simpler column detection for when few rows have multiple spans.
-    fn detect_columns_simple(&self, rows: &[TableRowData]) -> Vec<f32> {
+    fn detect_columns_simple(
+        &self,
+        rows: &[TableRowData],
+        parts: impl Fn(f32) -> bool,
+    ) -> Vec<f32> {
         if rows.is_empty() {
             return vec![];
         }
@@ -667,7 +710,7 @@ impl TableDetector {
             .iter()
             .filter(|(_, count)| **count >= min_occurrences)
             .map(|(bucket, _)| *bucket as f32 * bucket_size)
-            .filter(|&edge| !Self::only_word_spaces_part(rows, edge))
+            .filter(|&edge| parts(edge))
             .collect();
 
         column_edges.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -2712,6 +2755,43 @@ mod tests {
         assert!(TableDetector::only_word_spaces_part(&rows(3.0), 110.0));
         assert!(!TableDetector::only_word_spaces_part(&rows(9.0), 110.0));
         assert!(!TableDetector::only_word_spaces_part(&rows(3.0), 75.0));
+    }
+
+    /// Lines of prose whose words line up at three places, one of them parted by a wide space.
+    /// Cut at the wide space alone the halves do not run on often enough to read as prose; cut
+    /// at every place the words line up, they do.
+    #[test]
+    fn prose_is_not_a_table_because_one_of_its_word_spaces_is_wide() {
+        let lines = [
+            ("Rates", "that follow", "from the first"),
+            ("Terms", "which hold", "until the next"),
+            ("Costs", "they bear", "when the owner"),
+            ("Goods", "are moved", "before the sale"),
+        ];
+        let spans: Vec<TextSpan> = lines
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &(a, b, c))| {
+                let y = 700.0 - i as f32 * 14.0;
+                [
+                    measured(a, 76.0, y, 31.0),
+                    measured(b, 110.0, y, 60.0),
+                    measured(c, 190.0, y, 84.0),
+                ]
+            })
+            .collect();
+        let detector = TableDetector::new();
+        let rows = detector.group_into_rows(&spans);
+        let columns = detector.detect_columns(&rows);
+        assert_eq!(columns.len(), 2);
+        assert_eq!(
+            detector.refuses_at(&rows, &columns, &None, false, 274.0),
+            None
+        );
+        assert_eq!(
+            detector.refuses(&rows, &columns, &None, false, 274.0),
+            Some("columns flow as prose")
+        );
     }
 
     #[test]
