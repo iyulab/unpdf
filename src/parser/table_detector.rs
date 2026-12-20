@@ -623,6 +623,7 @@ impl TableDetector {
                 .iter()
                 .any(|&(start, _, right)| edge > start + BUCKET_SLACK && edge <= right)
         });
+        column_edges.retain(|&edge| !Self::only_word_spaces_part(rows, edge));
         column_edges.extend(right_aligned.iter().map(|&(start, _, _)| start));
         column_edges.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -666,6 +667,7 @@ impl TableDetector {
             .iter()
             .filter(|(_, count)| **count >= min_occurrences)
             .map(|(bucket, _)| *bucket as f32 * bucket_size)
+            .filter(|&edge| !Self::only_word_spaces_part(rows, edge))
             .collect();
 
         column_edges.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -685,6 +687,46 @@ impl TableDetector {
         }
 
         Self::keep_whitespace_channels(rows, merged_edges)
+    }
+
+    /// Whether every row with text on both sides of `edge` leaves no more than a word space
+    /// there ([`CELL_GAP_EM`]).
+    ///
+    /// Text drawn word by word starts a span at each word, and words of the same length line up
+    /// from one line to the next -- in Hangul, where every syllable is as wide as the next, two
+    /// lines whose words have as many syllables line up exactly. What parts two columns is room
+    /// beyond a word space, on one row at least. An edge no row has text before (the left margin)
+    /// is not judged, nor is a row whose widths are estimates.
+    fn only_word_spaces_part(rows: &[TableRowData], edge: f32) -> bool {
+        // Half an edge bucket and a little: see `keep_whitespace_channels`.
+        const MARGIN: f32 = 3.0;
+        let mut judged = false;
+        for row in rows {
+            let (before, after): (Vec<&TextSpan>, Vec<&TextSpan>) =
+                row.spans.iter().partition(|s| s.x < edge - MARGIN);
+            let Some(next) = after.iter().min_by(|a, b| a.x.total_cmp(&b.x)) else {
+                continue;
+            };
+            let Some(previous) = before
+                .iter()
+                .max_by(|a, b| (a.x + a.width).total_cmp(&(b.x + b.width)))
+            else {
+                continue;
+            };
+            if !previous.width_measured {
+                return false;
+            }
+            let end = previous.x + previous.width;
+            if end > edge + MARGIN {
+                // The row's text runs across the edge: it parts nothing here.
+                continue;
+            }
+            if next.x - end > next.font_size * CELL_GAP_EM {
+                return false;
+            }
+            judged = true;
+        }
+        judged
     }
 
     /// Keep only the edges no row's text runs across.
@@ -2649,6 +2691,27 @@ mod tests {
             ink_width: None,
             ..make_span_w(text, x, y, 12.0)
         }
+    }
+
+    /// Two columns parted by no more than a word space on every row are words; the same columns
+    /// with room between them on one row are cells.
+    #[test]
+    fn a_column_needs_more_than_a_word_space_before_it_on_some_row() {
+        let rows = |gap: f32| -> Vec<TableRowData> {
+            (0..4)
+                .map(|i| {
+                    let y = 700.0 - i as f32 * 33.0;
+                    let first = if i == 1 { 34.0 - gap } else { 31.0 };
+                    row_of(vec![
+                        measured("word", 76.0, y, first),
+                        measured("word", 110.0, y, 31.0),
+                    ])
+                })
+                .collect()
+        };
+        assert!(TableDetector::only_word_spaces_part(&rows(3.0), 110.0));
+        assert!(!TableDetector::only_word_spaces_part(&rows(9.0), 110.0));
+        assert!(!TableDetector::only_word_spaces_part(&rows(3.0), 75.0));
     }
 
     #[test]
