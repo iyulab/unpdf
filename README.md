@@ -119,8 +119,11 @@ unpdf version
 | Platform | Architecture | File |
 |----------|--------------|------|
 | Windows | x64 | `unpdf-windows-x86_64-{version}.zip` |
+| Windows | ARM64 | `unpdf-windows-aarch64-{version}.zip` |
 | Linux | x64 | `unpdf-linux-x86_64-{version}.tar.gz` |
 | Linux | x64 (musl) | `unpdf-linux-x86_64-musl-{version}.tar.gz` |
+| Linux | ARM64 | `unpdf-linux-aarch64-{version}.tar.gz` |
+| Linux | ARM64 (musl) | `unpdf-linux-aarch64-musl-{version}.tar.gz` |
 | macOS | Intel | `unpdf-macos-x86_64-{version}.tar.gz` |
 | macOS | Apple Silicon | `unpdf-macos-aarch64-{version}.tar.gz` |
 
@@ -1024,8 +1027,11 @@ Alternatively, download from [GitHub Releases](https://github.com/iyulab/unpdf/r
 | Platform | Archive | Library |
 |----------|---------|---------|
 | Windows x64 | `libunpdf-windows-x86_64-v<version>.zip` | `unpdf.dll` |
+| Windows arm64 | `libunpdf-windows-aarch64-v<version>.zip` | `unpdf.dll` |
 | Linux x64 (glibc) | `libunpdf-linux-x86_64-v<version>.tar.gz` | `libunpdf.so` |
 | Linux x64 (musl) | `libunpdf-linux-x86_64-musl-v<version>.tar.gz` | `libunpdf.so` |
+| Linux arm64 (glibc) | `libunpdf-linux-aarch64-v<version>.tar.gz` | `libunpdf.so` |
+| Linux arm64 (musl) | `libunpdf-linux-aarch64-musl-v<version>.tar.gz` | `libunpdf.so` |
 | macOS x64 | `libunpdf-macos-x86_64-v<version>.tar.gz` | `libunpdf.dylib` |
 | macOS arm64 | `libunpdf-macos-aarch64-v<version>.tar.gz` | `libunpdf.dylib` |
 

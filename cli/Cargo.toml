@@ -20,6 +20,12 @@ pkg-url = "{ repo }/releases/download/v{ version }/unpdf-linux-x86_64-v{ version
 [package.metadata.binstall.overrides.x86_64-unknown-linux-musl]
 pkg-url = "{ repo }/releases/download/v{ version }/unpdf-linux-x86_64-musl-v{ version }.tar.gz"
 
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/unpdf-linux-aarch64-v{ version }.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-musl]
+pkg-url = "{ repo }/releases/download/v{ version }/unpdf-linux-aarch64-musl-v{ version }.tar.gz"
+
 [package.metadata.binstall.overrides.x86_64-apple-darwin]
 pkg-url = "{ repo }/releases/download/v{ version }/unpdf-macos-x86_64-v{ version }.tar.gz"
 
@@ -28,6 +34,10 @@ pkg-url = "{ repo }/releases/download/v{ version }/unpdf-macos-aarch64-v{ versio
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-url = "{ repo }/releases/download/v{ version }/unpdf-windows-x86_64-v{ version }.zip"
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/unpdf-windows-aarch64-v{ version }.zip"
 pkg-fmt = "zip"
 
 [[bin]]

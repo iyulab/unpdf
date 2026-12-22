@@ -80,7 +80,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The arm64 machines run what the release ships for them (linux-arm64, win-arm64).
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest]
         rust: [stable]
 
     steps:
@@ -100,9 +101,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Build
         run: cargo build --release --all-features
@@ -191,6 +192,9 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             lib: unpdf.dll
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            lib: libunpdf.so
           - os: macos-latest
             target: x86_64-apple-darwin
             lib: libunpdf.dylib

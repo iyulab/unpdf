@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Linux on arm64 and Windows on arm64.** The NuGet and PyPI packages carry native libraries for `linux-arm64`,
+  `linux-musl-arm64` and `win-arm64` -- the first is what a container on an Apple Silicon machine runs, where loading
+  the library failed -- and each release has a command-line binary and a C-ABI library for them. The Linux (glibc)
+  library asks for glibc 2.35, as the x64 one does.
+
 ## 0.59.3 — 2026-12-24
 
 ### Fixed

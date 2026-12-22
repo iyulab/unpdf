@@ -38,15 +38,17 @@ def _is_musl() -> bool:
 
 def _get_linux_runtime_id(machine: str) -> str:
     """Get the runtime ID for Linux, detecting musl vs glibc."""
-    if machine == "x86_64":
-        return "linux-musl-x64" if _is_musl() else "linux-x64"
-    raise OSError(f"Unsupported Linux architecture: {machine}")
+    arch = {"x86_64": "x64", "aarch64": "arm64"}.get(machine)
+    if arch is None:
+        raise OSError(f"Unsupported Linux architecture: {machine}")
+    return f"linux-musl-{arch}" if _is_musl() else f"linux-{arch}"
 
 
 # Runtime identifier
 _RUNTIME_IDS = {
     ("Windows", "AMD64"): "win-x64",
     ("Windows", "x86_64"): "win-x64",
+    ("Windows", "ARM64"): "win-arm64",
     ("Darwin", "x86_64"): "osx-x64",
     ("Darwin", "arm64"): "osx-arm64",
 }

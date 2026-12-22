@@ -13,7 +13,7 @@ on:
 
 jobs:
   release:
-    uses: iyulab/unparser-shared/.github/workflows/release-reusable.yml@dc1e00162595b3e5b82f042563c29691298a3c12 # main
+    uses: iyulab/unparser-shared/.github/workflows/release-reusable.yml@28d81986f9dd2b5d282214bb70912cb9e86b52f7 # main
     with:
       package-name: unpdf
       npm-readme: bindings/wasm/README.md
@@ -22,7 +22,9 @@ jobs:
       nuget-test-matrix: |
         [
           {"os":"ubuntu-latest","artifact":"native-linux-x64","runtime":"linux-x64"},
+          {"os":"ubuntu-24.04-arm","artifact":"native-linux-arm64","runtime":"linux-arm64"},
           {"os":"windows-latest","artifact":"native-win-x64","runtime":"win-x64"},
+          {"os":"windows-11-arm","artifact":"native-win-arm64","runtime":"win-arm64"},
           {"os":"macos-latest","artifact":"native-osx-arm64","runtime":"osx-arm64"}
         ]
       validate-packed-nuget: true
