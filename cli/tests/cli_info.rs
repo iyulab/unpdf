@@ -107,7 +107,7 @@ fn quiet_info(name: &str, pdf: &[u8]) -> String {
 fn info_reports_an_undecodable_content_stream_even_when_quiet() {
     let stdout = quiet_info("undecodable.pdf", &undecodable_content_pdf());
     assert!(stdout.contains("Content streams"), "{stdout}");
-    assert!(stdout.contains("1 undecodable, left out"), "{stdout}");
+    assert!(stdout.contains("1 could not be decoded whole"), "{stdout}");
 }
 
 #[test]

@@ -377,10 +377,11 @@ def get_extraction_quality(
         not characters, because the discarded text was never decoded.
 
         ``undecodable_content_streams`` counts page content streams that could
-        not be decoded. Lenient parsing (the default) leaves them out and keeps
-        the rest of the page — an empty page when it was the page's only stream
-        — so any non-zero value means content is missing. Strict parsing fails
-        instead.
+        not be decoded whole. Lenient parsing (the default) keeps what can be
+        read — nothing of a stream that does not decode (an empty page when it
+        was the page's only one), and the decoded part of one whose compressed
+        data stops before its end or fails its checksum — so any non-zero value
+        means content is missing or wrong. Strict parsing fails instead.
 
         ``unresolved_page_nodes`` counts unreadable page-tree *nodes*, not lost
         pages — one unreadable node can cost a whole subtree. Treat any non-zero

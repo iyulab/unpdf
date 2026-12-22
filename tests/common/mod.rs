@@ -1003,6 +1003,22 @@ pub fn undecodable_content_pdf() -> Vec<u8> {
     assemble(objects)
 }
 
+/// One text page (`/F1` is Helvetica) whose content stream is `data`, said to be Flate.
+pub fn flate_content_pdf(data: &[u8]) -> Vec<u8> {
+    assemble(vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]\
+          /Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>"
+            .to_vec(),
+        stream_object(
+            &format!("<</Length {}/Filter/FlateDecode>>", data.len()),
+            data,
+        ),
+        HELVETICA.to_vec(),
+    ])
+}
+
 /// One page whose only font is an Identity-H composite font with no `ToUnicode` map and no
 /// embedded cmap: the decoder cannot turn its CIDs into text, so the run is discarded.
 pub fn suppressed_text_run_pdf() -> Vec<u8> {

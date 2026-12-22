@@ -347,18 +347,20 @@ pub(crate) fn parse_single_page(
         page.column_count = facts.column_count;
         page.ambiguous_layout_regions = facts.ambiguous_layout_regions;
 
-        // A content stream that could not be decoded is content this page lost. Lenient
-        // keeps what the other streams hold; strict fails the page, exactly as it does
+        // A content stream that could not be decoded whole is content this page lost. Lenient
+        // keeps what could be read; strict fails the page, exactly as it does
         // when the page's only content stream cannot be decoded.
         let undecodable = analyzer.undecodable_content_streams();
         page.undecodable_content_streams = undecodable;
         if undecodable > 0 {
             if options.error_mode == ErrorMode::Strict {
                 return Err(Error::PdfParse(format!(
-                    "page {page_num}: {undecodable} content stream(s) could not be decoded"
+                    "page {page_num}: {undecodable} content stream(s) could not be decoded whole"
                 )));
             }
-            log::warn!("page {page_num}: left out {undecodable} undecodable content stream(s)");
+            log::warn!(
+                "page {page_num}: {undecodable} content stream(s) could not be decoded whole"
+            );
         }
     }
 

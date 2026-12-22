@@ -3,7 +3,7 @@
 use super::tokenizer::{dict_get, PdfDict, PdfObject, PdfStream};
 use crate::error::{Error, Result};
 use std::io::{self, Read};
-use unparser_shared::inflate::{is_inflation_limit, InflateGuard, InflateLimits};
+use unparser_shared::inflate::{InflateGuard, InflateLimits};
 
 /// How far one filter's output may grow from its input before the stream is taken for a
 /// decompression bomb — MuPDF's rule (`fz_read_best`): past 100 MiB, at most 200 times the
@@ -55,6 +55,9 @@ pub struct Decoded {
     /// filter is the last in a chain: its output is an image, not bytes another filter
     /// reads.
     pub codec: Option<&'static str>,
+    /// Whether a Flate stage was damaged: its data stopped before its end or failed its
+    /// checksum. `data` is then what could be read, which may be short or wrong.
+    pub damaged: bool,
 }
 
 /// Decode a stream completely, every filter in its chain applied in order.
@@ -129,6 +132,7 @@ fn decode_up_to(stream: &PdfStream, floor: u64, prefix: Option<u64>) -> Result<D
     }
 
     let mut data = stream.raw_data.clone();
+    let mut damaged = false;
     for (index, (&name, parms)) in filters.iter().zip(&parms).enumerate() {
         if let Some(codec) = image_codec(name) {
             if index + 1 != filters.len() {
@@ -139,6 +143,7 @@ fn decode_up_to(stream: &PdfStream, floor: u64, prefix: Option<u64>) -> Result<D
             return Ok(Decoded {
                 data,
                 codec: Some(codec),
+                damaged,
             });
         }
         let cap = match prefix {
@@ -155,9 +160,13 @@ fn decode_up_to(stream: &PdfStream, floor: u64, prefix: Option<u64>) -> Result<D
             }
             Some(_) => u64::MAX,
         };
-        data = decode_stage(name, &data, *parms, floor, cap)?;
+        data = decode_stage(name, &data, *parms, floor, cap, &mut damaged)?;
     }
-    Ok(Decoded { data, codec: None })
+    Ok(Decoded {
+        data,
+        codec: None,
+        damaged,
+    })
 }
 
 /// The image codec the filter chain of `dict` ends in, by its full name; nothing is decoded.
@@ -212,20 +221,25 @@ fn image_codec(name: &[u8]) -> Option<&'static str> {
 }
 
 /// Apply one lossless filter, with its predictor where the filter takes one; a filter that
-/// expands its input gives at most `cap` bytes.
+/// expands its input gives at most `cap` bytes. Sets `damaged` when the data was not whole.
 fn decode_stage(
     name: &[u8],
     data: &[u8],
     parms: Option<&PdfDict>,
     floor: u64,
     cap: u64,
+    damaged: &mut bool,
 ) -> Result<Vec<u8>> {
     let predicted = |decoded: Vec<u8>| match parms {
         Some(parms) => apply_predictor(parms, &decoded),
         None => Ok(decoded),
     };
     match name {
-        b"FlateDecode" | b"Fl" => predicted(decompress_flate(data, floor, cap)?),
+        b"FlateDecode" | b"Fl" => {
+            let (output, whole) = decompress_flate(data, floor, cap)?;
+            *damaged |= !whole;
+            predicted(output)
+        }
         b"LZWDecode" | b"LZW" => {
             let early_change = parms
                 .and_then(|p| dict_get(p, b"EarlyChange"))
@@ -404,48 +418,124 @@ fn decode_lzw(data: &[u8], early_change: bool, floor: u64, cap: u64) -> Result<V
     }
 }
 
-fn decompress_flate(data: &[u8], floor: u64, cap: u64) -> Result<Vec<u8>> {
+/// Inflate `data`, and say whether it was whole: read to its end, and to the checksum where it
+/// carries one. Data that is not whole gives what could be read of it, as MuPDF and pdf.js do;
+/// data nothing can be read of is an error.
+fn decompress_flate(data: &[u8], floor: u64, cap: u64) -> Result<(Vec<u8>, bool)> {
+    if data.is_empty() {
+        return Ok((Vec::new(), true));
+    }
     // zlib first (what the specification writes), then raw deflate (some producers omit the
     // zlib header). Past its limits a stream is a bomb in any reading of it: no fallback runs.
-    for zlib in [true, false] {
-        match read_flate(data, zlib, floor, cap) {
-            (Ok(()), output) => return Ok(output),
-            (Err(e), _) if is_inflation_limit(&e) => return Err(bomb(e)),
-            (Err(_), _) => {}
+    let (end, zlib) = read_flate(data, true, floor, cap)?;
+    if end == FlateEnd::Whole {
+        return Ok((zlib, true));
+    }
+    // Cut off inside the checksum (a wrong /Length), the data itself is all there.
+    if end == FlateEnd::RanOut && data.len() > ZLIB_HEADER {
+        let (end, bare) = read_flate(&data[ZLIB_HEADER..], false, floor, cap)?;
+        if end == FlateEnd::Whole {
+            return Ok((bare, true));
         }
     }
-
-    // Lenient fallback: read as much as we can from partial/corrupt streams.
-    // Some PDFs have trailing garbage, wrong /Length values, or minor stream
-    // corruption. We try both zlib and raw deflate and return whatever partial
-    // data was successfully decompressed.
-    match decompress_flate_partial(data, floor, cap)? {
-        Some(partial) => Ok(partial),
-        None => Err(Error::PdfParse(
-            "decompression failed: corrupt deflate stream".to_string(),
-        )),
+    let (end, raw) = read_flate(data, false, floor, cap)?;
+    if end == FlateEnd::Whole {
+        return Ok((raw, true));
     }
+    let best = if raw.len() > zlib.len() { raw } else { zlib };
+    if best.is_empty() {
+        return Err(Error::PdfParse(
+            "decompression failed: corrupt deflate stream".to_string(),
+        ));
+    }
+    Ok((best, false))
+}
+
+/// The bytes a zlib stream puts before its deflate data.
+const ZLIB_HEADER: usize = 2;
+
+/// How the reading of deflate data ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlateEnd {
+    /// At its last block, its checksum matched if it has one; or at the cap, short of the end
+    /// by the reader's choice.
+    Whole,
+    /// The input ran out first.
+    RanOut,
+    /// At an error in it, a checksum that does not match included.
+    Corrupt,
 }
 
 /// Inflate `data` as zlib or as raw deflate under [`FLATE_LIMITS`], stopping at `cap` bytes: how
-/// the reading ended, and the output — all of it, or what was decoded before the error.
-fn read_flate(data: &[u8], zlib: bool, floor: u64, cap: u64) -> (io::Result<()>, Vec<u8>) {
-    let decoder: Box<dyn Read + '_> = if zlib {
-        Box::new(flate2::read::ZlibDecoder::new(data))
-    } else {
-        Box::new(flate2::read::DeflateDecoder::new(data))
+/// the reading ended, and the output, all of it or what was decoded before the end. Data that
+/// passes the limits is an error.
+fn read_flate(data: &[u8], zlib: bool, floor: u64, cap: u64) -> Result<(FlateEnd, Vec<u8>)> {
+    let mut inflate = Inflate {
+        state: flate2::Decompress::new(zlib),
+        input: data,
+        end: None,
     };
-    let mut reader =
-        InflateGuard::with_limits(decoder, data.len() as u64, with_floor(FLATE_LIMITS, floor))
-            .take(cap);
     let mut output = Vec::new();
-    let result = read_chunks(&mut reader, &mut output);
-    (result, output)
+    let guarded = InflateGuard::with_limits(
+        &mut inflate,
+        data.len() as u64,
+        with_floor(FLATE_LIMITS, floor),
+    );
+    read_chunks(&mut guarded.take(cap), &mut output).map_err(bomb)?;
+    let end = match inflate.end {
+        _ if output.len() as u64 >= cap => FlateEnd::Whole,
+        Some(end) => end,
+        None => FlateEnd::RanOut,
+    };
+    Ok((end, output))
 }
+
+/// A reader of deflate data that keeps how the data ended. `flate2`'s own readers give the end
+/// of a stream cut short as the end of a whole one, and drop what an error's call had decoded.
+struct Inflate<'a> {
+    state: flate2::Decompress,
+    input: &'a [u8],
+    /// How the data ended, once it has.
+    end: Option<FlateEnd>,
+}
+
+impl Read for Inflate<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use flate2::{FlushDecompress, Status};
+        while self.end.is_none() && !buf.is_empty() {
+            let (read, written) = (self.state.total_in(), self.state.total_out());
+            let flush = if self.input.is_empty() {
+                FlushDecompress::Finish
+            } else {
+                FlushDecompress::None
+            };
+            let status = self.state.decompress(self.input, buf, flush);
+            let read = (self.state.total_in() - read) as usize;
+            let written = (self.state.total_out() - written) as usize;
+            self.input = &self.input[read..];
+            match status {
+                Ok(Status::StreamEnd) => self.end = Some(FlateEnd::Whole),
+                Err(_) => self.end = Some(FlateEnd::Corrupt),
+                Ok(Status::Ok | Status::BufError) if read == 0 && written == 0 => {
+                    self.end = Some(FlateEnd::RanOut);
+                }
+                Ok(Status::Ok | Status::BufError) => {}
+            }
+            if written > 0 {
+                return Ok(written);
+            }
+        }
+        Ok(0)
+    }
+}
+
+/// Deflate's window. A decoder that meets an error gives back at most one buffer of what it had
+/// decoded and not yet given, up to a window of it: a smaller buffer would lose the rest.
+const INFLATE_WINDOW: usize = 32 * 1024;
 
 /// Read `reader` to its end in chunks, keeping in `output` what was read before an error.
 fn read_chunks<R: Read>(reader: &mut R, output: &mut Vec<u8>) -> io::Result<()> {
-    let mut buf = [0u8; 8192];
+    let mut buf = vec![0u8; INFLATE_WINDOW];
     loop {
         match reader.read(&mut buf) {
             Ok(0) => return Ok(()),
@@ -454,30 +544,6 @@ fn read_chunks<R: Read>(reader: &mut R, output: &mut Vec<u8>) -> io::Result<()> 
             Err(e) => return Err(e),
         }
     }
-}
-
-/// Attempt to decompress as much data as possible from a potentially corrupt or truncated
-/// flate stream: `Some(data)` with the longest output any reading of it produced before an
-/// error, `None` when none produced any — and an error when a reading passed the limits.
-fn decompress_flate_partial(data: &[u8], floor: u64, cap: u64) -> Result<Option<Vec<u8>>> {
-    let mut best = Vec::new();
-    // Both encodings, whole and with up to 8 trailing bytes stripped (some PDFs append extra
-    // zeros or garbage).
-    for trim in 0..=std::cmp::min(8, data.len().saturating_sub(1)) {
-        let trimmed = &data[..data.len() - trim];
-        for zlib in [true, false] {
-            let (result, output) = read_flate(trimmed, zlib, floor, cap);
-            if let Err(e) = result {
-                if is_inflation_limit(&e) {
-                    return Err(bomb(e));
-                }
-            }
-            if output.len() > best.len() {
-                best = output;
-            }
-        }
-    }
-    Ok((!best.is_empty()).then_some(best))
 }
 
 /// Apply predictor decoding as specified by DecodeParms.
@@ -734,6 +800,66 @@ mod tests {
         };
         let result = decompress(&stream).unwrap();
         assert_eq!(result, b"Hello Compressed");
+    }
+
+    /// Text long enough to compress into several blocks' worth of codes.
+    fn long_text() -> Vec<u8> {
+        (0..4000u32)
+            .flat_map(|i| format!("({}) Tj ", i.wrapping_mul(2_654_435_761)).into_bytes())
+            .collect()
+    }
+
+    fn flate(raw_data: Vec<u8>) -> Result<Decoded> {
+        decode(&filtered(b"FlateDecode", raw_data))
+    }
+
+    #[test]
+    fn whole_flate_data_is_not_damaged() {
+        let text = long_text();
+        let whole = zlib(&text);
+        let mut trailing = whole.clone();
+        trailing.extend_from_slice(b"\r\n\0\0garbage");
+        let headerless = whole[ZLIB_HEADER..].to_vec();
+        for (name, data) in [
+            ("whole", whole.clone()),
+            ("bytes after its end", trailing),
+            ("no zlib header", headerless),
+            ("no checksum", whole[..whole.len() - 4].to_vec()),
+            ("half a checksum", whole[..whole.len() - 2].to_vec()),
+        ] {
+            let decoded = flate(data).unwrap();
+            assert!(!decoded.damaged, "{name}");
+            assert_eq!(decoded.data, text, "{name}");
+        }
+        assert!(!flate(Vec::new()).unwrap().damaged);
+    }
+
+    #[test]
+    fn damaged_flate_data_gives_what_can_be_read_and_says_so() {
+        let text = long_text();
+        let whole = zlib(&text);
+        // Cut short: a prefix of the text, which a reader that takes the end of the input for the
+        // end of the data returns without a word.
+        let cut = flate(whole[..whole.len() / 2].to_vec()).unwrap();
+        assert!(cut.damaged);
+        assert!(cut.data.len() > text.len() / 4 && text.starts_with(&cut.data));
+        // Bytes changed inside it: the checksum tells, whether or not the codes still decode.
+        for at in [whole.len() / 3, whole.len() / 2, whole.len() - 40] {
+            let mut flipped = whole.clone();
+            flipped[at..at + 16].iter_mut().for_each(|b| *b ^= 0x5A);
+            assert!(flate(flipped).map_or(true, |d| d.damaged), "at {at}");
+        }
+        let mut checksum = whole.clone();
+        *checksum.last_mut().unwrap() ^= 1;
+        let decoded = flate(checksum).unwrap();
+        assert!(decoded.damaged);
+        assert_eq!(decoded.data, text);
+    }
+
+    #[test]
+    fn a_prefix_read_is_not_damage() {
+        let stream = filtered(b"FlateDecode", zlib(&long_text()));
+        assert!(!decode_up_to(&stream, 0, Some(100)).unwrap().damaged);
     }
 
     #[test]

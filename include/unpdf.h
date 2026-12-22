@@ -286,9 +286,10 @@ char* unpdf_get_author(const UnpdfDocument* doc);
  * but dropped because their color space or bit depth isn't extractable —
  * distinguishes "no image" from "image present but couldn't be extracted".
  * undecodable_content_streams counts page content streams that could not be
- * decoded; lenient parsing leaves them out and keeps the rest of the page (an
- * empty page when it was the only one), so any non-zero value means content is
- * missing from an otherwise successful extraction.
+ * decoded whole; lenient parsing keeps what can be read (nothing of a stream
+ * that does not decode, the decoded part of one whose compressed data stops
+ * before its end or fails its checksum), so any non-zero value means content
+ * is missing or wrong in an otherwise successful extraction.
  *
  * Fields are only ever added here, never removed or renamed; a consumer that
  * parses this JSON should ignore unknown fields.

@@ -121,8 +121,8 @@ pub struct RasterGaps {
     /// past three deep (what follows is painted unmasked), or its `/TR` transfer function,
     /// which this does not apply, was set (the mask is applied without it).
     pub soft_masks: u32,
-    /// Content streams of the page that could not be decoded, and Form XObjects nested more
-    /// than 32 deep; whatever they held is missing.
+    /// Content streams of the page that could not be decoded whole, and Form XObjects nested more
+    /// than 32 deep; what could not be read of them is missing.
     pub undecodable_content_streams: u32,
     /// Fills and strokes (each path a Type 3 glyph paints among them), runs of text in other
     /// fonts and stencil masks painted in a color this does not convert: a color space it does
@@ -1998,6 +1998,9 @@ impl Painter<'_> {
             self.gaps.undecodable_content_streams += 1;
             return None;
         };
+        if pattern.damaged {
+            self.gaps.undecodable_content_streams += 1;
+        }
         let (x_step, y_step) = (pattern.x_step.abs(), pattern.y_step.abs());
         if !(x_step.is_finite() && y_step.is_finite() && x_step > 0.0 && y_step > 0.0) {
             return None;
@@ -2333,7 +2336,7 @@ impl Painter<'_> {
             mask.group,
             &mut |op| sub.paint_op(&op),
         );
-        sub.gaps.undecodable_content_streams += undecodable as u32;
+        sub.gaps.undecodable_content_streams += undecodable as u32 + u32::from(!group.is_whole());
         sub.end_groups();
         self.cut |= sub.cut;
         if sub.stopped {

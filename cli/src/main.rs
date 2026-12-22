@@ -1059,13 +1059,17 @@ fn cmd_info(input: &Path, quiet: bool) -> Result<bool, Box<dyn std::error::Error
             .yellow()
         );
     }
-    // Same reasoning again: a content stream that could not be decoded is content missing
+    // Same reasoning again: a content stream that could not be decoded whole is content missing
     // from the output, and a page whose only stream failed looks blank otherwise.
     if q.undecodable_content_streams > 0 {
         println!(
             "{}: {}",
             "Content streams".bold(),
-            format!("{} undecodable, left out", q.undecodable_content_streams).yellow()
+            format!(
+                "{} could not be decoded whole",
+                q.undecodable_content_streams
+            )
+            .yellow()
         );
     }
     println!(

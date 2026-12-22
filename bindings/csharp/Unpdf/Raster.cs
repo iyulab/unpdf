@@ -96,7 +96,7 @@ public sealed class RenderGaps
     [JsonPropertyName("soft_masks")]
     public uint SoftMasks { get; init; }
 
-    /// <summary>Content streams of the page that could not be decoded, and Form XObjects nested
+    /// <summary>Content streams of the page that could not be decoded whole, and Form XObjects nested
     /// more than 32 deep, which are not painted.</summary>
     [JsonPropertyName("undecodable_content_streams")]
     public uint UndecodableContentStreams { get; init; }

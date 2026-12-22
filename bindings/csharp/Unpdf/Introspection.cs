@@ -60,12 +60,13 @@ public sealed class ExtractionQuality
     public long SuppressedTextRuns { get; init; }
 
     /// <summary>
-    /// Page content streams that could not be decoded.
+    /// Page content streams that could not be decoded whole.
     /// <para>
-    /// Lenient parsing (the default) leaves such a stream out and keeps the rest of the
-    /// page — an empty page when it was the page's only stream, which otherwise reads
-    /// exactly like a blank page. Any non-zero value means content is missing from an
-    /// otherwise successful extraction. Strict parsing fails instead.
+    /// Lenient parsing (the default) keeps what can be read: nothing of a stream that does
+    /// not decode — an empty page when it was the page's only stream, which otherwise reads
+    /// exactly like a blank page — and the decoded part of one whose compressed data stops
+    /// before its end or fails its checksum. Any non-zero value means content is missing or
+    /// wrong in an otherwise successful extraction. Strict parsing fails instead.
     /// </para>
     /// </summary>
     [JsonPropertyName("undecodable_content_streams")]
@@ -237,7 +238,7 @@ public sealed class PageStats
     public uint UndecodedTextCodes { get; init; }
 
     /// <summary>
-    /// Content streams of this page that could not be decoded. This page's share of
+    /// Content streams of this page that could not be decoded whole. This page's share of
     /// <see cref="ExtractionQuality.UndecodableContentStreams"/>.
     /// </summary>
     [JsonPropertyName("undecodable_content_streams")]

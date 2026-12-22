@@ -184,6 +184,8 @@ pub struct FormXObject {
     pub bbox: Option<PageBox>,
     /// The decoded content stream, or `None` when it could not be decoded.
     pub content: Option<Vec<u8>>,
+    /// Whether the content stream was damaged: `content` is what could be read of it.
+    pub damaged: bool,
     /// Whether the form is a transparency group (`/Group` with `/S /Transparency`, ISO 32000-1
     /// §11.6.6): its content is composited as a whole, and the alpha in effect where it is
     /// painted applies to that whole rather than to each thing inside it.
@@ -519,6 +521,8 @@ pub struct TilingPattern {
     pub matrix: [f32; 6],
     /// The cell's operations, `None` when its content stream could not be decoded.
     pub ops: Option<Vec<ContentOp>>,
+    /// Whether that stream was damaged: `ops` is what could be read of it.
+    pub damaged: bool,
 }
 
 /// The format of an embedded font program.
@@ -677,7 +681,8 @@ pub struct ExtGState {
 pub struct PageContent {
     /// The decoded content of every stream that could be decoded, in order.
     pub data: Vec<u8>,
-    /// Content streams of the page that could not be decoded and were left out of `data`.
+    /// Content streams of the page that could not be decoded whole: left out of `data`, or in it
+    /// as far as they could be read.
     pub undecodable_streams: usize,
 }
 
@@ -690,11 +695,17 @@ impl PageContent {
         }
     }
 
-    /// A page's single content stream, which could not be decoded.
-    fn one_undecodable_stream() -> Self {
-        Self {
-            data: Vec::new(),
-            undecodable_streams: 1,
+    /// One content stream of a page.
+    fn of_stream(stream: &super::raw::tokenizer::PdfStream) -> Self {
+        match raw_stream::decode(stream) {
+            Ok(decoded) if decoded.codec.is_none() => Self {
+                data: decoded.data,
+                undecodable_streams: usize::from(decoded.damaged),
+            },
+            _ => Self {
+                data: Vec::new(),
+                undecodable_streams: 1,
+            },
         }
     }
 }
@@ -1400,17 +1411,11 @@ impl PdfBackend for RawBackend {
                     .ok_or_else(|| Error::PdfParse("Content stream not found".to_string()))?;
                 let resolved = self.doc.resolve(obj);
                 if let Some(stream) = resolved.as_stream() {
-                    return Ok(raw_stream::decompress(stream).map_or_else(
-                        |_| PageContent::one_undecodable_stream(),
-                        PageContent::complete,
-                    ));
+                    return Ok(PageContent::of_stream(stream));
                 }
                 Err(Error::PdfParse("Invalid content stream".to_string()))
             }
-            RawPdfObject::Stream(stream) => Ok(raw_stream::decompress(stream).map_or_else(
-                |_| PageContent::one_undecodable_stream(),
-                PageContent::complete,
-            )),
+            RawPdfObject::Stream(stream) => Ok(PageContent::of_stream(stream)),
             RawPdfObject::Array(arr) => {
                 let mut content = Vec::new();
                 let mut undecodable_streams = 0;
@@ -1433,13 +1438,11 @@ impl PdfBackend for RawBackend {
                     };
                     // A part that cannot be decoded is left out and counted, not hidden:
                     // the other parts still carry content, but the page is incomplete.
-                    match raw_stream::decompress(stream_obj) {
-                        Ok(data) => {
-                            content.extend_from_slice(&data);
-                            content.push(b' ');
-                        }
-                        Err(_) => undecodable_streams += 1,
-                    }
+                    // One that is damaged is counted too, and kept as far as it can be read.
+                    let part = PageContent::of_stream(stream_obj);
+                    undecodable_streams += part.undecodable_streams;
+                    content.extend_from_slice(&part.data);
+                    content.push(b' ');
                 }
                 Ok(PageContent {
                     data: content,
@@ -1850,6 +1853,9 @@ impl PdfBackend for RawBackend {
         if int(b"PatternType") != Some(1) {
             return None;
         }
+        let decoded = raw_stream::decode(stream)
+            .ok()
+            .filter(|d| d.codec.is_none());
         Some(TilingPattern {
             id,
             uncolored: int(b"PaintType") == Some(2),
@@ -1859,9 +1865,9 @@ impl PdfBackend for RawBackend {
             matrix: raw_dict_get(dict, b"Matrix")
                 .and_then(|m| matrix_from(&self.doc, m))
                 .unwrap_or(IDENTITY_MATRIX),
-            ops: raw_stream::decompress(stream)
-                .ok()
-                .and_then(|data| self.decode_content(&data).ok())
+            damaged: decoded.as_ref().is_some_and(|d| d.damaged),
+            ops: decoded
+                .and_then(|d| self.decode_content(&d.data).ok())
                 .map(|mut ops| {
                     for op in &mut ops {
                         op.form = Some(id);
@@ -2565,11 +2571,15 @@ fn form_of(
     id: ObjectId,
     stream: &super::raw::tokenizer::PdfStream,
 ) -> FormXObject {
+    let decoded = raw_stream::decode(stream)
+        .ok()
+        .filter(|d| d.codec.is_none());
     FormXObject {
         id,
         matrix: form_matrix(doc, stream),
         bbox: raw_dict_get(&stream.dict, b"BBox").and_then(|b| page_box_from_array(doc, b)),
-        content: raw_stream::decompress(stream).ok(),
+        damaged: decoded.as_ref().is_some_and(|d| d.damaged),
+        content: decoded.map(|d| d.data),
         transparency_group: raw_dict_get(&stream.dict, b"Group")
             .and_then(|g| raw_resolve_dict(doc, g))
             .and_then(|g| raw_dict_get(g, b"S"))

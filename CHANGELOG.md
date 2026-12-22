@@ -11,6 +11,11 @@
   are read. A numbered heading (`3.1`) stands as many levels below its chapter as its number is deep.
   `for_each_page`, which never holds the whole document, ranks a heading among the pages delivered so far; the
   two differ on the pages before a document's largest title.
+- **`undecodable_content_streams` counts damaged streams too.** Compressed content that stops before its end or
+  fails its checksum was read as far as it went and reported as if nothing had happened. What can be read is
+  still kept, and the stream is counted, in a page, in a form and in a tiling pattern. Strict parsing fails the
+  page, as it does for a stream that does not decode at all. Data that lacks only its checksum or its zlib
+  header, or is followed by other bytes, is whole.
 
 ### Fixed
 
@@ -18,6 +23,7 @@
 - **A section title set a little larger than the body, in a face with no bold, is a heading**: a few words
   that are no sentence, alone in their size over body text that starts at the same place. Entries of a contents
   page are not.
+- **Damaged compressed data gives all of what was decoded before the damage.** Up to 32 KB of it was dropped.
 
 ## 0.58.0 — 2026-12-20
 

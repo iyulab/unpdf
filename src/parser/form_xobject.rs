@@ -50,13 +50,13 @@ pub(crate) struct PageOperations {
     pub ops: Vec<ContentOp>,
     /// Form XObjects painted -- each `Do` of a form that was interpreted.
     pub forms_painted: u32,
-    /// Content streams that could not be decoded: the page's own, and those of the forms it
-    /// paints. Each is content the page lost.
+    /// Content streams that could not be decoded whole: the page's own, and those of the forms
+    /// it paints. Each is content the page lost.
     pub undecodable_streams: usize,
 }
 
 /// The Form XObjects read for a page: each is read and decoded once, however often and from
-/// wherever it is painted, and one whose stream does not decode is counted once. Clones share
+/// wherever it is painted, and one whose stream does not decode whole is counted once. Clones share
 /// them.
 #[derive(Clone, Default)]
 pub(crate) struct Forms(Rc<RefCell<PageForms>>);
@@ -78,9 +78,9 @@ impl Forms {
             .content
             .as_deref()
             .and_then(|data| backend.decode_content(data).ok());
-        if ops.is_none() {
+        if ops.is_none() || read.damaged {
             log::warn!(
-                "page {:?}: form {:?} has a content stream that could not be decoded",
+                "page {:?}: form {:?} has a content stream that could not be decoded whole",
                 page,
                 read.id
             );
@@ -93,6 +93,7 @@ impl Forms {
                 .transparency_group
                 .then(|| backend.group_attributes(read.id)),
             ops,
+            damaged: read.damaged,
         });
         self.0
             .borrow_mut()
@@ -128,7 +129,7 @@ impl Forms {
             .unwrap_or_else(|| self.decode(backend, page, group))
     }
 
-    /// Whether `id` is counted as a stream that does not decode for the first time.
+    /// Whether `id` is counted as a stream that does not decode whole for the first time.
     fn newly_undecodable(&self, id: ObjectId) -> bool {
         self.0.borrow_mut().undecodable.insert(id)
     }
@@ -287,13 +288,22 @@ impl<'a> Appearances<'a> {
 }
 
 /// A Form XObject as painted: where it goes, the transparency group it is if any, and its
-/// operators -- `None` when its stream could not be decoded.
+/// operators -- `None` when its stream could not be decoded, what could be read of it when it was
+/// damaged.
 pub(crate) struct Form {
     id: ObjectId,
     pub(crate) matrix: [f32; 6],
     pub(crate) bbox: Option<PageBox>,
     pub(crate) group: Option<GroupAttributes>,
     pub(crate) ops: Option<Vec<ContentOp>>,
+    damaged: bool,
+}
+
+impl Form {
+    /// Whether the form's stream was decoded whole: some or all of its content is lost if not.
+    pub(crate) fn is_whole(&self) -> bool {
+        self.ops.is_some() && !self.damaged
+    }
 }
 
 /// The form a `Do` paints: found by its object id without reading it, or read to find out.
@@ -400,7 +410,7 @@ impl<'a> Expander<'a> {
                 self.forms.decode(self.backend, self.page, &read)
             }
         };
-        if form.ops.is_none() && self.forms.newly_undecodable(id) {
+        if !form.is_whole() && self.forms.newly_undecodable(id) {
             self.undecodable_streams += 1;
         }
         self.paint_form(&form, outer, emit)

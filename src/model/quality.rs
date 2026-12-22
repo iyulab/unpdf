@@ -46,13 +46,14 @@ pub struct ExtractionQuality {
     #[serde(default)]
     pub suppressed_text_runs: usize,
 
-    /// Page content streams that could not be decoded.
+    /// Page content streams that could not be decoded whole.
     ///
     /// A page's content can be one stream or several. Lenient parsing (the default)
     /// leaves out a stream it cannot decode and keeps the rest of the page — an empty
-    /// page when that stream was the page's only one. The output then carries no trace
-    /// of what the stream held, so the count is reported: any non-zero value means
-    /// content is missing. Strict parsing fails instead of counting.
+    /// page when that stream was the page's only one. Of a damaged stream (compressed
+    /// data that stops before its end or fails its checksum) it keeps what was decoded.
+    /// The output carries no trace of what was lost, so the count is reported: any
+    /// non-zero value means content is missing or wrong. Strict parsing fails instead of counting.
     #[serde(default)]
     pub undecodable_content_streams: usize,
 
@@ -194,8 +195,8 @@ impl ExtractionQuality {
         // is an observation. A lost stream is also the coarser of the two losses.
         if self.undecodable_content_streams > 0 {
             return Some(format!(
-                "Left out {} content stream(s) that could not be decoded. Extracted \
-                 content is incomplete.",
+                "{} content stream(s) could not be decoded whole. Extracted content is \
+                 incomplete, and may hold wrong characters.",
                 self.undecodable_content_streams
             ));
         }

@@ -83,11 +83,13 @@ pub struct Page {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub suppressed_text_codes: u32,
 
-    /// Content streams of this page that could not be decoded.
+    /// Content streams of this page that could not be decoded whole, those of the Form XObjects
+    /// it paints among them.
     ///
-    /// Lenient parsing leaves them out and keeps whatever the page's other streams hold —
-    /// an empty page when the undecodable stream was its only one, which otherwise reads
-    /// exactly like a blank page. Non-zero means the page is missing content. Strict
+    /// Lenient parsing keeps what can be read: nothing of a stream that does not decode — an
+    /// empty page when it was the page's only one, which otherwise reads exactly like a blank
+    /// page — and of a damaged one (compressed data that stops before its end or fails its
+    /// checksum) what was decoded, which may be short or hold wrong characters. Non-zero means the page is missing content. Strict
     /// parsing fails the page instead, so this is only ever non-zero under lenient.
     #[serde(default)]
     pub undecodable_content_streams: usize,
