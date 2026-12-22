@@ -13,6 +13,7 @@ use crate::model::{
 };
 
 use super::backend::{CodecParms, PdfBackend, RawBackend, RawXObject};
+use super::heading_levels::{HeadingLevels, HeadingMark};
 use super::options::{ErrorMode, ParseOptions};
 
 /// PDF document parser.
@@ -138,14 +139,18 @@ impl PdfParser {
     pub fn parse(&self) -> Result<Document> {
         use std::ops::ControlFlow;
 
-        use super::stream::{run_stream, PageStreamOptions, ParseEvent};
+        use super::stream::{run_marked, PageStreamOptions, ParseEvent};
 
         let opts: PageStreamOptions = (&self.options).into();
 
         let mut document = Document::new();
         let mut err_out: Option<Error> = None;
 
-        let quality = run_stream(&*self.backend, &opts, |ev| match ev {
+        // The level of a heading is its rank in the document, known once every page is read.
+        let mut levels = HeadingLevels::default();
+        let mut marks: Vec<Vec<Option<HeadingMark>>> = Vec::new();
+
+        let quality = run_marked(&*self.backend, &opts, |ev, page_marks| match ev {
             ParseEvent::DocumentStart {
                 metadata,
                 outline,
@@ -159,6 +164,8 @@ impl PdfParser {
             }
             ParseEvent::PageParsed(page) => {
                 document.add_page(page);
+                levels.note(&page_marks);
+                marks.push(page_marks);
                 ControlFlow::Continue(())
             }
             ParseEvent::PageFailed { page, error } => {
@@ -176,6 +183,10 @@ impl PdfParser {
 
         if let Some(e) = err_out {
             return Err(e);
+        }
+
+        for (page, marks) in document.pages.iter_mut().zip(&marks) {
+            levels.settle(page, marks);
         }
 
         let mut final_q = quality;
@@ -232,6 +243,10 @@ impl PdfParser {
     /// drains them — unlike [`PdfParser::parse`], the whole document is never
     /// materialized. Intended for very large PDFs.
     ///
+    /// A heading's level is the rank of its size among the headings of the pages delivered so
+    /// far, its own included. [`PdfParser::parse`] ranks it among those of the whole document,
+    /// so the two differ on the pages before a document's largest title.
+    ///
     /// # Example
     ///
     /// ```no_run
@@ -265,11 +280,15 @@ impl PdfParser {
 
 /// Parse a single page without requiring `&PdfParser`. Enables per-page
 /// parallel invocation in `run_stream`.
+///
+/// Beside the page come its headings, one entry per leading element of the page: their levels
+/// are the document's to settle ([`HeadingLevels`]).
 pub(crate) fn parse_single_page(
     backend: &dyn PdfBackend,
     page_num: u32,
     options: &ParseOptions,
-) -> Result<Page> {
+) -> Result<(Page, Vec<Option<HeadingMark>>)> {
+    let mut marks = Vec::new();
     let (width, height) = get_page_dimensions_fn(backend, page_num)?;
     let mut page = Page::new(page_num, width, height);
     if let Some(page_id) = backend.pages().get(&page_num) {
@@ -285,8 +304,9 @@ pub(crate) fn parse_single_page(
 
         match extract_page_with_tables_fn(&mut analyzer, page_num) {
             Ok(blocks) if !blocks.is_empty() => {
-                for block in blocks {
+                for (block, mark) in blocks {
                     page.add_block(block);
+                    marks.push(mark);
                 }
             }
             _ => {
@@ -378,7 +398,7 @@ pub(crate) fn parse_single_page(
         }
     }
 
-    Ok(page)
+    Ok((page, marks))
 }
 
 /// Free-function version of `PdfParser::convert_xobject` so `parse_single_page`
@@ -673,6 +693,8 @@ fn strip_prefix_bytes(content: &mut Vec<InlineContent>, mut n: usize) {
 /// A block of the page on its way out: its height (a text block's first baseline, a
 /// table's top) and whether it is a single line.
 struct Element {
+    /// What the page knows of it as a heading, if it is one.
+    heading: Option<HeadingMark>,
     y: f32,
     single_line: bool,
     block: Block,
@@ -732,6 +754,7 @@ fn table_elements(top: f32, table: crate::model::Table) -> Vec<Element> {
             // are merged back into one line (`merge_same_row_paragraphs`).
             single_line: false,
             block: Block::Paragraph(crate::model::Paragraph::with_text(text)),
+            heading: None,
         })
         .collect()
 }
@@ -742,6 +765,7 @@ impl Element {
             y: top,
             single_line: true,
             block: Block::Table(table),
+            heading: None,
         }
     }
 }
@@ -846,6 +870,7 @@ fn merge_same_row_paragraphs(elements: Vec<Element>) -> Vec<Element> {
             y,
             single_line,
             block,
+            heading,
         } = element;
         // Only plain single-line paragraphs (not headings or list items) are merge candidates.
         let para = match block {
@@ -861,6 +886,7 @@ fn merge_same_row_paragraphs(elements: Vec<Element>) -> Vec<Element> {
                     y,
                     single_line,
                     block: other,
+                    heading,
                 });
                 continue;
             }
@@ -870,6 +896,7 @@ fn merge_same_row_paragraphs(elements: Vec<Element>) -> Vec<Element> {
             y: prev_y,
             single_line: true,
             block: Block::Paragraph(prev_p),
+            ..
         }) = out.last_mut()
         {
             if prev_p.style.heading_level.is_none()
@@ -897,6 +924,7 @@ fn merge_same_row_paragraphs(elements: Vec<Element>) -> Vec<Element> {
             y,
             single_line,
             block: Block::Paragraph(para),
+            heading,
         });
     }
     out
@@ -972,7 +1000,7 @@ fn body_text_sizes(
 fn extract_page_with_tables_fn(
     analyzer: &mut super::layout::LayoutAnalyzer,
     page_num: u32,
-) -> Result<Vec<Block>> {
+) -> Result<Vec<(Block, Option<HeadingMark>)>> {
     let (mut spans, rulings) = analyzer.extract_page_spans_and_lattice_grids(page_num)?;
 
     // Apply header/footer filter before table detection so page numbers
@@ -1046,7 +1074,7 @@ fn extract_page_with_tables_fn(
     let table_detector = super::table_detector::TableDetector::new();
     let (detected_tables, remaining_spans) = table_detector.detect(spans.clone());
 
-    let mut blocks: Vec<Block> = Vec::new();
+    let mut blocks: Vec<(Block, Option<HeadingMark>)> = Vec::new();
 
     if !lattice_tables.is_empty() || !detected_tables.is_empty() {
         log::debug!(
@@ -1093,6 +1121,7 @@ fn extract_page_with_tables_fn(
                         y,
                         single_line: true,
                         block: Block::Paragraph(super::inline::paragraph(text)),
+                        heading: None,
                     })
                     .collect();
                 if !rows.is_empty() {
@@ -1148,6 +1177,7 @@ fn extract_page_with_tables_fn(
                             y: baseline,
                             single_line: block.lines.len() == 1,
                             block: para_block,
+                            heading: block.heading_mark(),
                         },
                     ));
                 }
@@ -1156,7 +1186,7 @@ fn extract_page_with_tables_fn(
 
         let elements = place_tables_in_reading_order(text, tables);
         let merged = merge_same_row_paragraphs(elements);
-        blocks = merged.into_iter().map(|e| e.block).collect();
+        blocks = merged.into_iter().map(|e| (e.block, e.heading)).collect();
     } else {
         let text_blocks = analyzer.extract_page_blocks(page_num)?;
         for block in text_blocks {
@@ -1174,6 +1204,7 @@ fn extract_page_with_tables_fn(
                         t
                     }
                 );
+                let mark = block.heading_mark();
                 let para_block = match block.block_type {
                     super::layout::BlockType::Heading => {
                         let level = block.heading_level.clamp(1, 6);
@@ -1187,7 +1218,7 @@ fn extract_page_with_tables_fn(
                         Block::Paragraph(list_item_paragraph(&block))
                     }
                 };
-                blocks.push(para_block);
+                blocks.push((para_block, mark));
             }
         }
     }

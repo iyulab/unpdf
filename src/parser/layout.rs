@@ -11,6 +11,7 @@ use super::backend::{
     TextSuppression,
 };
 use super::clip::{Bounds, ClipTracker};
+use super::heading_levels::{HeadingMark, HeadingSign};
 use super::link::{LinkAnnotations, LinkArea, LinkSpanStyle, PageLinks, TextLink};
 use super::page_turn::PageTurn;
 use super::text_ranges::{copy_ranges, push_range};
@@ -178,8 +179,11 @@ pub struct TextLine {
     pub font_size: f32,
     /// Whether this line appears to be a heading
     pub is_heading: bool,
-    /// Detected heading level (1-6, or 0 for non-heading)
+    /// Detected heading level (1-6, or 0 for non-heading), as far as the page alone can say:
+    /// the rank of a size among a document's headings is not known here.
     pub heading_level: u8,
+    /// What made this line a heading, and the size it stands for as one.
+    pub(crate) heading_mark: Option<HeadingMark>,
 }
 
 /// Whether every run of `line` with text in it is set in a fixed-pitch font
@@ -339,6 +343,7 @@ impl TextLine {
                 font_size: 0.0,
                 is_heading: false,
                 heading_level: 0,
+                heading_mark: None,
             };
         }
 
@@ -370,6 +375,7 @@ impl TextLine {
             font_size,
             is_heading: false,
             heading_level: 0,
+            heading_mark: None,
         }
     }
 
@@ -541,6 +547,28 @@ impl TextBlock {
             list_marker_len: 0,
             list_marker_text: None,
         }
+    }
+
+    /// What the page knows of this block as a heading.
+    pub(crate) fn heading_mark(&self) -> Option<HeadingMark> {
+        if self.block_type != BlockType::Heading {
+            return None;
+        }
+        let marks = self.lines.iter().filter_map(|l| l.heading_mark);
+        marks
+            .clone()
+            .filter(|m| m.sign == HeadingSign::Size)
+            .max_by(|a, b| a.size.total_cmp(&b.size))
+            .or_else(|| marks.clone().next())
+            .or_else(|| {
+                // A line of bold capitals on its own ([`LayoutAnalyzer::finish_block`]).
+                let size = self.lines.iter().map(|l| l.font_size).fold(0.0, f32::max);
+                Some(HeadingMark {
+                    size,
+                    sign: HeadingSign::Style,
+                    number: 0,
+                })
+            })
     }
 
     /// The block's lines joined as [`line_join`] says: by one space where the break is a
@@ -1019,11 +1047,91 @@ fn is_bold_run_in_title(line: &TextLine, text: &str, body_size: f32) -> bool {
 
 /// Whether the line after `i` is plain text of the body's size, mostly not bold — what a
 /// title stands over.
-fn lines_follow_as_body(sizes: &[f32], has_bold: &[bool], i: usize, body_size: f32) -> bool {
+///
+/// What the last line of a page stands over is on the next page. Its size has to speak for it
+/// there: a bold line of the body's own size at the foot of a page is as likely a signature or
+/// a note as a title. And it has to read as one: a page's number and a link back to the contents
+/// are set there too.
+fn lines_follow_as_body(
+    texts: &[impl AsRef<str>],
+    sizes: &[f32],
+    has_bold: &[bool],
+    i: usize,
+    body_size: f32,
+) -> bool {
     match (sizes.get(i + 1), has_bold.get(i + 1)) {
         (Some(&size), Some(&bold)) => !bold && (size - body_size).abs() <= 1.0,
-        _ => false,
+        _ => {
+            let text = texts[i].as_ref().trim();
+            sizes[i] >= body_size + TITLE_STEP
+                && !text.starts_with(char::is_lowercase)
+                && !counts_pages(text)
+        }
     }
+}
+
+/// Whether `text` says which page of how many it is on: `6 / 12`, whatever word stands before it.
+fn counts_pages(text: &str) -> bool {
+    is_page_number_pattern(text.trim_start_matches(|c: char| !c.is_ascii_digit()))
+}
+
+/// How much larger than the body a line is set for its size to say it is no part of it, where
+/// something else says so too. Less than that is one size written twice.
+const TITLE_STEP: f32 = 0.7;
+
+/// Whether `line`, set a little larger than the body in a face with no bold, titles the lines
+/// after it. A line that size is a heading by size alone only from
+/// [`FontStatistics::get_heading_level`]'s threshold up; below it, the line has to be set in one
+/// size throughout, stand alone in that size, be a few words that are no sentence, leave the
+/// rest of its line empty, and have plain body text start under its own first word.
+fn is_plain_title(
+    line: &TextLine,
+    text: &str,
+    visible_chars: usize,
+    (above, below): (Option<&LineSetting>, Option<&LineSetting>),
+    body_size: f32,
+) -> bool {
+    let text = text.trim_end();
+    let size = line.font_size;
+    let one_size = || {
+        line.spans
+            .iter()
+            .filter(|s| !s.text.trim().is_empty())
+            .all(|s| (s.font_size - size).abs() < 0.3)
+    };
+    let is_body = |l: &LineSetting| {
+        (l.size - body_size).abs() < 0.3 && !l.bold && (l.left - line.x).abs() <= size
+    };
+    size >= body_size + TITLE_STEP
+        && visible_chars <= 40
+        && text.split_whitespace().count() <= 12
+        && !text.ends_with(['.', '!', '?', ',', ';', ':', '。', '，', '、'])
+        && !text.starts_with(char::is_lowercase)
+        && !counts_pages(text)
+        && text.chars().any(char::is_alphabetic)
+        && one_size()
+        && above.is_none_or(|l| (l.size - size).abs() >= 0.5)
+        && match (above, below) {
+            (_, Some(l)) => is_body(l) && l.right > line.ink_right() + size,
+            // At the foot of a page what it stands over is on the next one: the body text it
+            // follows has to say where the body's lines start.
+            (Some(l), None) => is_body(l),
+            (None, None) => false,
+        }
+}
+
+/// Whether `text` ends in a number of its own, as an entry of a contents page does.
+fn ends_in_a_page_number(text: &str) -> bool {
+    text.rsplit_once(char::is_whitespace)
+        .is_some_and(|(_, last)| !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// How a line of a page is set, for telling its neighbours apart.
+struct LineSetting {
+    size: f32,
+    bold: bool,
+    left: f32,
+    right: f32,
 }
 
 /// Whether `text` opens with a list item's glyph — a bullet or an enclosed enumeration —
@@ -2440,6 +2548,16 @@ impl<'a> LayoutAnalyzer<'a> {
         let texts: Vec<String> = lines.iter().map(|l| l.text().trim().to_string()).collect();
         let ys: Vec<f32> = lines.iter().map(|l| l.y).collect();
         let places: Vec<LinePlace> = lines.iter().map(LinePlace::of).collect();
+        let settings: Vec<LineSetting> = lines
+            .iter()
+            .map(|l| LineSetting {
+                size: l.font_size,
+                bold: l.is_bold(),
+                left: l.x,
+                right: l.ink_right(),
+            })
+            .collect();
+        let lists_contents = texts.iter().any(|t| names_a_contents_page(t));
         let body_size = font_stats.body_size;
         // Whether each line, once reached, was made a heading: a bold line under a larger heading
         // is a heading's heading-chain, not a bold neighbour.
@@ -2479,17 +2597,17 @@ impl<'a> LayoutAnalyzer<'a> {
             // never reaches the size thresholds. Mixed-case bold lines (job titles,
             // names-in-bold) are deliberately excluded by the uppercase test so they
             // stay body text. These get a fixed level rather than a size tier.
-            let (level, from_size) = if size_level > 0 {
-                (size_level, true)
+            let (level, sign) = if size_level > 0 {
+                (size_level, HeadingSign::Size)
             } else if line.is_bold() && line.is_uppercase() && visible_chars <= 40 {
-                (2, false)
+                (2, HeadingSign::Style)
             } else if line.is_all_bold()
                 && line.font_size >= body_size - 0.5
                 && names_a_contents_page(trimmed)
             {
                 // The title of a contents page. Its entries are set in the same bold, so the
                 // bold-neighbour rules below would read it as one of them; the words say what it is.
-                (2, false)
+                (2, HeadingSign::Style)
             } else if let Some(depth) =
                 (line.is_all_bold() && line.font_size >= body_size - 0.5 && visible_chars <= 100)
                     .then(|| section_number_depth(trimmed))
@@ -2499,21 +2617,36 @@ impl<'a> LayoutAnalyzer<'a> {
                 // "3.1. Status of operations") carries no size signal at all; the section
                 // number on a line that is bold throughout does the work. The number's
                 // depth gives the level, below a size-tier title.
-                ((depth + 1).min(4) as u8, false)
+                ((depth + 1).min(4) as u8, HeadingSign::Number)
             } else if is_bold_run_in_title(line, trimmed, body_size)
                 && (i == 0
                     || !has_bold[i - 1]
                     // The line above is a bold title set larger (a chapter title over its first
                     // section title): the one is not a sibling of the other.
                     || (titled[i - 1] && sizes[i - 1] >= line.font_size + 2.0))
-                && lines_follow_as_body(&sizes, &has_bold, i, body_size)
+                && lines_follow_as_body(&texts, &sizes, &has_bold, i, body_size)
             {
                 // A short line in the body face's bold, standing between plain lines and
                 // followed by plain body text, titles what follows ("Procedure:",
                 // "Steps for Using the Microscope"). A bold line next to lines mostly in bold
                 // (a list of names, a bold paragraph, a contents page's bold entries) or one
                 // ending a sentence does not.
-                (3, false)
+                (3, HeadingSign::RunIn)
+            } else if !has_bold[i]
+                // On a contents page it is a part's name over the entries of its sections.
+                && !lists_contents
+                && !texts.get(i + 1).is_some_and(|t| ends_in_a_page_number(t))
+                && is_plain_title(
+                line,
+                trimmed,
+                visible_chars,
+                (
+                    i.checked_sub(1).and_then(|j| settings.get(j)),
+                    settings.get(i + 1),
+                ),
+                body_size,
+            ) {
+                (3, HeadingSign::RunIn)
             } else {
                 continue;
             };
@@ -2529,7 +2662,7 @@ impl<'a> LayoutAnalyzer<'a> {
             // of its own beside or above its title ("3." | "RECOLLECTION OF …"), and the other
             // half of a title wrapped over two lines ("… balance of wood pellets and" |
             // "structure in Japan").
-            if from_size {
+            if sign == HeadingSign::Size {
                 let same = |a: f32, b: f32| (a - b).abs() < 0.5;
                 // A neighbour in the list is not a sibling across a table taken out of the text
                 // between them: the titles above and below it are next to each other only in
@@ -2553,6 +2686,11 @@ impl<'a> LayoutAnalyzer<'a> {
 
             line.is_heading = true;
             line.heading_level = level;
+            line.heading_mark = Some(HeadingMark {
+                size: line.font_size,
+                sign,
+                number: section_number_depth(trimmed).unwrap_or(0) as u8,
+            });
             titled[i] = true;
         }
 
@@ -2586,6 +2724,16 @@ impl<'a> LayoutAnalyzer<'a> {
                 number.heading_level = match own {
                     0 => title.heading_level,
                     own => own.min(title.heading_level),
+                };
+                let size = title.heading_mark.map_or(0.0, |m| m.size);
+                number.heading_mark = if own > 0 && number.font_size > size {
+                    Some(HeadingMark {
+                        size: number.font_size,
+                        sign: HeadingSign::Size,
+                        number: 1,
+                    })
+                } else {
+                    title.heading_mark
                 };
             }
         }

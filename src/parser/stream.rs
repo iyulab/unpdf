@@ -7,6 +7,7 @@ use crate::error::Error;
 use crate::model::{ExtractionQuality, FormField, Metadata, Outline, Page};
 use crate::render::PageSelection;
 
+use super::heading_levels::{HeadingLevels, HeadingMark};
 use super::options::{ErrorMode, ParseOptions};
 
 /// 페이지 단위 스트리밍 파싱 이벤트.
@@ -39,6 +40,9 @@ pub enum ParseEvent {
         quality: ExtractionQuality,
     },
 }
+
+/// A parsed page and what it knows of its headings.
+type MarkedPage = (Page, Vec<Option<HeadingMark>>);
 
 /// 스트리밍 파싱 옵션.
 #[derive(Debug, Clone)]
@@ -311,6 +315,8 @@ fn detect_scan_pdf(
 
 /// 페이지를 page_num ASC 순서로 스트리밍. 콜백이 `Break`를 반환하면 조기 종료.
 /// 반환값은 누적된 `ExtractionQuality`.
+///
+/// Heading levels are settled page by page, among the headings read so far.
 pub(crate) fn run_stream<F>(
     backend: &(dyn PdfBackend + Sync),
     opts: &PageStreamOptions,
@@ -318,6 +324,26 @@ pub(crate) fn run_stream<F>(
 ) -> crate::error::Result<ExtractionQuality>
 where
     F: FnMut(ParseEvent) -> ControlFlow<()>,
+{
+    let mut levels = HeadingLevels::default();
+    run_marked(backend, opts, |mut event, marks| {
+        if let ParseEvent::PageParsed(page) = &mut event {
+            levels.note(&marks);
+            levels.settle(page, &marks);
+        }
+        on_event(event)
+    })
+}
+
+/// [`run_stream`] with the levels of the headings left open: each parsed page comes with what
+/// it knows of its headings (empty for every other event).
+pub(crate) fn run_marked<F>(
+    backend: &(dyn PdfBackend + Sync),
+    opts: &PageStreamOptions,
+    mut on_event: F,
+) -> crate::error::Result<ExtractionQuality>
+where
+    F: FnMut(ParseEvent, Vec<Option<HeadingMark>>) -> ControlFlow<()>,
 {
     use crate::model::QualityAccumulator;
 
@@ -355,12 +381,15 @@ where
         });
     let form_fields = backend.acroform_fields();
 
-    if let ControlFlow::Break(_) = on_event(ParseEvent::DocumentStart {
-        metadata: metadata.clone(),
-        page_count: total,
-        outline: outline.clone(),
-        form_fields: form_fields.clone(),
-    }) {
+    if let ControlFlow::Break(_) = on_event(
+        ParseEvent::DocumentStart {
+            metadata: metadata.clone(),
+            page_count: total,
+            outline: outline.clone(),
+            form_fields: form_fields.clone(),
+        },
+        Vec::new(),
+    ) {
         return Ok(ExtractionQuality::default());
     }
 
@@ -399,21 +428,22 @@ where
     // 3. 실행
     let mut quality = QualityAccumulator::new();
     let mut progress = ProgressCounter::new(targets.len() as u32, opts.emit_progress_every);
-    let mut reorder: ReorderBuffer<crate::error::Result<Page>> = ReorderBuffer::new(first_expected);
+    let mut reorder: ReorderBuffer<crate::error::Result<MarkedPage>> =
+        ReorderBuffer::new(first_expected);
 
     // flush_ready: 준비된 페이지를 consumer 에 전달한다.
     fn flush_ready<F2>(
-        reorder: &mut ReorderBuffer<crate::error::Result<Page>>,
+        reorder: &mut ReorderBuffer<crate::error::Result<MarkedPage>>,
         quality: &mut QualityAccumulator,
         progress: &mut ProgressCounter,
         on_event: &mut F2,
     ) -> ControlFlow<()>
     where
-        F2: FnMut(ParseEvent) -> ControlFlow<()>,
+        F2: FnMut(ParseEvent, Vec<Option<HeadingMark>>) -> ControlFlow<()>,
     {
         while let Some((n, item)) = reorder.try_pop_next() {
             match item {
-                Ok(page) => {
+                Ok((page, marks)) => {
                     if page.ocr_text_suppressed {
                         quality.note_suppressed_ocr_page();
                     }
@@ -426,21 +456,26 @@ where
                         quality.accumulate(&buf);
                         quality.accumulate("\n");
                     }
-                    if let ControlFlow::Break(_) = on_event(ParseEvent::PageParsed(page)) {
+                    if let ControlFlow::Break(_) = on_event(ParseEvent::PageParsed(page), marks) {
                         return ControlFlow::Break(());
                     }
                 }
                 Err(err) => {
-                    if let ControlFlow::Break(_) = on_event(ParseEvent::PageFailed {
-                        page: n,
-                        error: err,
-                    }) {
+                    if let ControlFlow::Break(_) = on_event(
+                        ParseEvent::PageFailed {
+                            page: n,
+                            error: err,
+                        },
+                        Vec::new(),
+                    ) {
                         return ControlFlow::Break(());
                     }
                 }
             }
             if let Some((done, tot)) = progress.tick() {
-                if let ControlFlow::Break(_) = on_event(ParseEvent::Progress { done, total: tot }) {
+                if let ControlFlow::Break(_) =
+                    on_event(ParseEvent::Progress { done, total: tot }, Vec::new())
+                {
                     return ControlFlow::Break(());
                 }
             }
@@ -540,9 +575,12 @@ where
     final_q.skipped_object_count = integrity.skipped_object_count;
     final_q.xref_reconstructed = integrity.xref_reconstructed;
 
-    let _ = on_event(ParseEvent::DocumentEnd {
-        quality: final_q.clone(),
-    });
+    let _ = on_event(
+        ParseEvent::DocumentEnd {
+            quality: final_q.clone(),
+        },
+        Vec::new(),
+    );
 
     Ok(final_q)
 }

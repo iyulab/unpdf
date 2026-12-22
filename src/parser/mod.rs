@@ -27,6 +27,7 @@ pub(crate) mod font;
 mod form_xobject;
 mod function;
 pub(crate) mod glyph_metrics;
+mod heading_levels;
 mod inline;
 mod jbig2;
 #[cfg(feature = "raster")]

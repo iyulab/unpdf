@@ -1,0 +1,240 @@
+//! Heading levels, settled over a document.
+//!
+//! A page can say which of its lines are headings, but not how deep they stand: a chapter title
+//! is the largest thing on a page that does not hold the document's title, and by that page
+//! alone it would be the top of the document. So a page reports the size each heading was found
+//! by, and the level is the rank of that size among all the headings of the document.
+
+use std::cmp::Ordering;
+
+use crate::model::{Block, Page};
+
+/// What a page knows of one of its headings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HeadingMark {
+    /// The size it is set in.
+    pub size: f32,
+    /// What made it a heading.
+    pub sign: HeadingSign,
+    /// How many numbers deep the section number it opens with is (`3.1.` is 2), 0 for none.
+    pub number: u8,
+}
+
+/// What made a line a heading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeadingSign {
+    /// Its size.
+    Size,
+    /// The section number it opens with.
+    Number,
+    /// Bold capitals, or the words of a contents page's title.
+    Style,
+    /// A short line set apart from the plain text under it.
+    RunIn,
+}
+
+/// Sizes less than this apart are one tier: a producer drifts by a point within one level.
+const TIER_GAP: f32 = 2.0;
+
+/// Sizes this close are the same size, measured twice.
+const SAME_SIZE: f32 = 0.5;
+
+/// The deepest level a size gives.
+const DEEPEST: u8 = 6;
+
+/// The sizes the headings of a document are set in, as far as it has been read.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HeadingLevels {
+    /// Largest first, no two the same to a tenth of a point.
+    sizes: Vec<f32>,
+    /// The headings among them that open with a section number: size and depth of the number.
+    numbered: Vec<(f32, u8)>,
+    /// Whether any heading was found by its section number or style.
+    styled: bool,
+}
+
+impl HeadingLevels {
+    /// Take note of the headings of a page: `marks` runs beside the page's elements.
+    pub fn note(&mut self, marks: &[Option<HeadingMark>]) {
+        for mark in marks.iter().flatten() {
+            if mark.sign != HeadingSign::Size {
+                self.styled |= mark.sign != HeadingSign::RunIn;
+                continue;
+            }
+            if mark.number > 0 && !self.numbered.contains(&(mark.size, mark.number)) {
+                self.numbered.push((mark.size, mark.number));
+            }
+            let size = (mark.size * 10.0).round() / 10.0;
+            if let Err(at) = self.sizes.binary_search_by(|s| size.total_cmp(s)) {
+                self.sizes.insert(at, size);
+            }
+        }
+    }
+
+    /// How many tiers the sizes for which `within` holds make up.
+    fn tiers(&self, within: impl Fn(f32) -> bool) -> u8 {
+        let mut tiers = 0u8;
+        let mut top_of_tier = f32::INFINITY;
+        for &size in self.sizes.iter().take_while(|&&s| within(s)) {
+            if top_of_tier - size >= TIER_GAP {
+                tiers = tiers.saturating_add(1);
+                top_of_tier = size;
+            }
+        }
+        tiers
+    }
+
+    /// The level of a heading among the sizes noted so far.
+    ///
+    /// One found by its size stands at the rank of that size. One found otherwise stands below
+    /// every larger heading, and no higher than its style alone would put it: a section title in
+    /// the body's own size under the title of a paper, under the chapter titles of a report.
+    fn level(&self, mark: HeadingMark) -> u8 {
+        let HeadingMark { size, sign, number } = mark;
+        let rank = |size: f32| self.tiers(|s| s >= size - SAME_SIZE);
+        let above = self.tiers(|s| s > size + SAME_SIZE);
+        let level = match sign {
+            HeadingSign::Size => rank(size),
+            HeadingSign::Number => {
+                // The section it is part of may be set large enough to be found by its size:
+                // `4.2` is one level below the size `4` is set in.
+                let part_of = self
+                    .numbered
+                    .iter()
+                    .filter(|(s, depth)| *s > size + SAME_SIZE && *depth < number)
+                    .max_by(|a, b| {
+                        (a.1, a.0)
+                            .partial_cmp(&(b.1, b.0))
+                            .unwrap_or(Ordering::Equal)
+                    });
+                match part_of {
+                    Some((s, depth)) => (rank(*s) + number - depth).max(above + 1),
+                    None => above.max(1) + number,
+                }
+            }
+            HeadingSign::Style => above.max(1) + 1,
+            // It may be set like a heading its size made one elsewhere; the two are one level.
+            HeadingSign::RunIn if self.sizes.iter().any(|s| (s - size).abs() < SAME_SIZE) => {
+                rank(size)
+            }
+            HeadingSign::RunIn => (above + 1 + u8::from(self.styled)).max(3),
+        };
+        level.clamp(1, DEEPEST)
+    }
+
+    /// Give the headings of a page their level among the sizes noted so far.
+    pub fn settle(&self, page: &mut Page, marks: &[Option<HeadingMark>]) {
+        for (block, mark) in page.elements.iter_mut().zip(marks) {
+            if let (Block::Paragraph(paragraph), Some(mark)) = (block, mark) {
+                paragraph.style.heading_level = Some(self.level(*mark));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Paragraph;
+    use HeadingSign::{RunIn, Size, Style};
+
+    /// A heading as a test names it: size, sign, and the depth of its section number.
+    type Heading = (f32, HeadingSign, u8);
+
+    /// The levels the headings of `pages` get.
+    fn levels_of(pages: &[&[Heading]]) -> Vec<Vec<Option<u8>>> {
+        let marks: Vec<Vec<Option<HeadingMark>>> = pages
+            .iter()
+            .map(|page| {
+                page.iter()
+                    .map(|&(size, sign, number)| Some(HeadingMark { size, sign, number }))
+                    .collect()
+            })
+            .collect();
+        let mut levels = HeadingLevels::default();
+        marks.iter().for_each(|m| levels.note(m));
+        marks
+            .iter()
+            .map(|marks| {
+                let mut page = Page::new(1, 600.0, 800.0);
+                for _ in marks {
+                    page.add_paragraph(Paragraph::heading("title", 1));
+                }
+                levels.settle(&mut page, marks);
+                page.elements
+                    .iter()
+                    .map(|b| match b {
+                        Block::Paragraph(p) => p.heading_level(),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_size_is_one_level_on_every_page() {
+        let got = levels_of(&[&[(20.0, Size, 0), (15.0, Size, 0)], &[(14.998, Size, 0)]]);
+        assert_eq!(got, [vec![Some(1), Some(2)], vec![Some(2)]]);
+    }
+
+    #[test]
+    fn a_larger_title_on_a_later_page_pushes_the_earlier_ones_down() {
+        let got = levels_of(&[&[(15.0, Size, 0)], &[(24.0, Size, 0)]]);
+        assert_eq!(got, [[Some(2)], [Some(1)]]);
+    }
+
+    #[test]
+    fn sizes_less_than_a_tier_apart_are_one_level() {
+        let got = levels_of(&[&[(20.0, Size, 0)], &[(18.5, Size, 0)], &[(17.0, Size, 0)]]);
+        assert_eq!(got, [[Some(1)], [Some(1)], [Some(2)]]);
+    }
+
+    #[test]
+    fn a_heading_found_by_its_style_stands_below_every_larger_one() {
+        let small = [
+            (11.0, HeadingSign::Number, 1),
+            (11.0, HeadingSign::Number, 2),
+            (11.0, Style, 0),
+            (11.0, RunIn, 0),
+        ];
+        // Under one title they keep the level their style gives.
+        let got = levels_of(&[&[(24.0, Size, 0)], &small]);
+        assert_eq!(got[1], [Some(2), Some(3), Some(2), Some(3)]);
+        // Under a cover, a part and a chapter title they go below all three.
+        let got = levels_of(&[&[(36.0, Size, 0), (24.0, Size, 0), (16.0, Size, 0)], &small]);
+        assert_eq!(got[1], [Some(4), Some(5), Some(4), Some(5)]);
+    }
+
+    #[test]
+    fn a_run_in_title_set_like_a_heading_elsewhere_is_on_its_level() {
+        let got = levels_of(&[&[(24.0, Size, 0), (13.0, Size, 0)], &[(13.0, RunIn, 0)]]);
+        assert_eq!(got[1], [Some(2)]);
+    }
+
+    /// A section number says how deep the title stands even where a title without one has made
+    /// its size a tier: `References` beside `2 Background` and `2.1 Build Systems`.
+    #[test]
+    fn a_section_number_outweighs_the_rank_of_its_size() {
+        let got = levels_of(&[
+            &[
+                (17.0, Size, 0),
+                (11.0, HeadingSign::Number, 1),
+                (11.0, HeadingSign::Number, 2),
+            ],
+            &[(11.0, Size, 0)],
+        ]);
+        assert_eq!(got, [vec![Some(1), Some(2), Some(3)], vec![Some(2)]]);
+    }
+    /// `4.2` in the body's size under `4` set larger is one level below it, not two.
+    #[test]
+    fn a_section_number_counts_from_the_section_it_is_part_of() {
+        let got = levels_of(&[&[
+            (24.0, Size, 0),
+            (14.0, Size, 1),
+            (11.0, HeadingSign::Number, 2),
+            (11.0, HeadingSign::Number, 3),
+        ]]);
+        assert_eq!(got[0], [Some(1), Some(2), Some(3), Some(4)]);
+    }
+}

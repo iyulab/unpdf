@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **A heading's level is its place among the headings of the whole document**, not of its page. The largest
+  line of a page was a level-1 heading whatever the document's title was, so a chapter that opened its own page
+  stood beside the title of page one instead of below it, and the outline of the Markdown was flat or upside
+  down. The pages now report the size each heading was found by, and the levels are given when all of them
+  are read. A numbered heading (`3.1`) stands as many levels below its chapter as its number is deep.
+  `for_each_page`, which never holds the whole document, ranks a heading among the pages delivered so far; the
+  two differ on the pages before a document's largest title.
+
+### Fixed
+
+- **A title on the last line of a page is a heading** when its size says so; it had no text under it to judge by.
+- **A section title set a little larger than the body, in a face with no bold, is a heading**: a few words
+  that are no sentence, alone in their size over body text that starts at the same place. Entries of a contents
+  page are not.
+
 ## 0.58.0 — 2026-12-20
 
 ### Added
