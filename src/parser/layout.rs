@@ -1813,6 +1813,7 @@ impl<'a> LayoutAnalyzer<'a> {
         let (mut spans, signals, grids) = self.parse_operations(&painted.ops, *page_id)?;
         settle_page_pitch(&mut spans);
         super::overprint::drop_overprinted_runs(&mut spans);
+        let spans = join_rtl_marks(spans);
 
         if self.suppress_low_confidence_ocr && signals.is_ocr_layer_over_scan() {
             let text = spans
@@ -4995,6 +4996,38 @@ pub(crate) fn script_shift(
     } else {
         ScriptShift::Level
     })
+}
+
+/// Joins right-to-left marks to the letter they are drawn over. Word sets some pairs of Arabic
+/// letters as a joined shape and dots: a glyph without a width, moved off the baseline and named as the
+/// second letter (`في` is a feh, and the dots of the yeh). It sets vowel signs the same way. On a
+/// baseline of their own, they would make a line of their own.
+///
+/// The mark is drawn right before its letter, which is its place in visual order.
+fn join_rtl_marks(spans: Vec<TextSpan>) -> Vec<TextSpan> {
+    let mut joined: Vec<TextSpan> = Vec::with_capacity(spans.len());
+    for mut span in spans.into_iter().rev() {
+        let is_mark =
+            span.width_measured && span.width == 0.0 && super::bidi::contains_rtl(&span.text);
+        let letter = joined.last_mut().filter(|letter| {
+            is_mark
+                && !span.is_rotated()
+                && !letter.is_rotated()
+                && super::bidi::contains_rtl(&letter.text)
+                && (letter.x..=letter.x + letter.width).contains(&span.x)
+                && (span.y - letter.y).abs() < letter.font_size
+        });
+        match letter {
+            Some(letter) => {
+                span.append_span_text(letter);
+                letter.text = span.text;
+                letter.links = span.links;
+            }
+            None => joined.push(span),
+        }
+    }
+    joined.reverse();
+    joined
 }
 
 /// Whether every span of `line` reads as a script of `owner`: set clearly smaller,
