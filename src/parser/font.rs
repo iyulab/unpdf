@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use super::bidi::contains_rtl;
 use super::decoded_run::{append, SourceText};
 use super::encoding::EncodingMap;
 
@@ -47,7 +48,8 @@ pub fn decode_text_simple(bytes: &[u8]) -> String {
 pub(crate) struct ToUnicodeMap {
     /// Bytes per character code (1 or 2). Determined from codespace range.
     pub(crate) code_width: usize,
-    /// Character code → Unicode string mapping (BTreeMap for deterministic key order).
+    /// Character code → Unicode string mapping (BTreeMap for deterministic key order). The
+    /// letters of a right-to-left ligature stand in visual order, as the glyphs around it do.
     pub(crate) mappings: BTreeMap<u32, String>,
 }
 
@@ -338,6 +340,15 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<ToUnicodeMap> {
 
     if mappings.is_empty() {
         return None;
+    }
+
+    // A glyph that stands for several right-to-left letters (lam-alef, a letter and its points)
+    // names them in reading order. The glyphs of a line stand in visual order, and the line is
+    // reversed as a whole, letter by letter.
+    for text in mappings.values_mut() {
+        if text.chars().nth(1).is_some() && contains_rtl(text) {
+            *text = text.chars().rev().collect();
+        }
     }
 
     // Auto-correct code_width based on actual mapping keys.
