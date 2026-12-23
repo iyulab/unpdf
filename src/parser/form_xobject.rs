@@ -42,6 +42,13 @@ pub(crate) const FORM_TOO_DEEP: &str = "{deep";
 /// page.
 pub(crate) const FORM_DO: &str = "{do";
 
+/// The most operators a page's forms may add by being painted again: the first painting of each
+/// form is as long as the file makes it, but forms that paint one another several times over
+/// multiply, and a few of them nested in a file of 2 KB are more work than can be done. A form
+/// whose painting would pass this is left out. A plot that stamps its marks with a form repaints
+/// some 150 000 operators (the most of 1 600 pages measured).
+const MAX_REPAINTED_OPS: usize = 1_000_000;
+
 /// Takes each operator as it is interpreted, until it breaks.
 pub(crate) type Emit<'e> = dyn FnMut(ContentOp) -> ControlFlow<()> + 'e;
 
@@ -51,8 +58,11 @@ pub(crate) struct PageOperations {
     /// Form XObjects painted -- each `Do` of a form that was interpreted.
     pub forms_painted: u32,
     /// Content streams that could not be decoded whole: the page's own, and those of the forms
-    /// it paints. Each is content the page lost.
+    /// it paints, a form left out for being painted too often ([`MAX_REPAINTED_OPS`]) among them.
+    /// Each is content the page lost.
     pub undecodable_streams: usize,
+    /// Forms left out for nesting past [`MAX_FORM_DEPTH`].
+    pub too_deep_forms: usize,
 }
 
 /// The Form XObjects read for a page: each is read and decoded once, however often and from
@@ -65,6 +75,10 @@ pub(crate) struct Forms(Rc<RefCell<PageForms>>);
 struct PageForms {
     decoded: HashMap<ObjectId, Rc<Form>>,
     undecodable: HashSet<ObjectId>,
+    /// The forms painted at least once.
+    painted: HashSet<ObjectId>,
+    /// Operators of the forms painted again.
+    repainted_ops: usize,
 }
 
 impl Forms {
@@ -129,6 +143,22 @@ impl Forms {
             .unwrap_or_else(|| self.decode(backend, page, group))
     }
 
+    /// Whether the page may paint `form` now: once in any case, and again while what is painted
+    /// again stays within [`MAX_REPAINTED_OPS`].
+    fn admit(&self, form: &Form) -> bool {
+        let mut forms = self.0.borrow_mut();
+        if forms.painted.insert(form.id) {
+            return true;
+        }
+        // Painting a form takes a few operators of its own, an empty one too.
+        let work = form.ops.as_ref().map_or(0, Vec::len) + 8;
+        let within = forms.repainted_ops + work <= MAX_REPAINTED_OPS;
+        if within {
+            forms.repainted_ops += work;
+        }
+        within
+    }
+
     /// Whether `id` is counted as a stream that does not decode whole for the first time.
     fn newly_undecodable(&self, id: ObjectId) -> bool {
         self.0.borrow_mut().undecodable.insert(id)
@@ -152,7 +182,9 @@ pub(crate) fn page_operations_with(
     let mut expander = Expander::new(backend, page, forms, Vec::new());
     expander.undecodable_streams = content.undecodable_streams;
     let mut out = Vec::with_capacity(ops.len());
+    let mut too_deep_forms = 0;
     let _ = expander.paint(&ops, None, &mut |op| {
+        too_deep_forms += usize::from(op.operator == FORM_TOO_DEEP);
         if op.operator != FORM_DO {
             out.push(op);
         }
@@ -163,6 +195,7 @@ pub(crate) fn page_operations_with(
         ops: out,
         forms_painted: expander.forms_painted,
         undecodable_streams: expander.undecodable_streams,
+        too_deep_forms,
     })
 }
 
@@ -410,8 +443,19 @@ impl<'a> Expander<'a> {
                 self.forms.decode(self.backend, self.page, &read)
             }
         };
-        if !form.is_whole() && self.forms.newly_undecodable(id) {
+        let admitted = self.forms.admit(&form);
+        if !(admitted && form.is_whole()) && self.forms.newly_undecodable(id) {
             self.undecodable_streams += 1;
+            if !admitted {
+                log::warn!(
+                    "page {:?}: form {:?} is painted too often; leaving it out from here on",
+                    self.page,
+                    id
+                );
+            }
+        }
+        if !admitted {
+            return ControlFlow::Continue(());
         }
         self.paint_form(&form, outer, emit)
     }

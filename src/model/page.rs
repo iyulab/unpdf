@@ -84,7 +84,8 @@ pub struct Page {
     pub suppressed_text_codes: u32,
 
     /// Content streams of this page that could not be decoded whole, those of the Form XObjects
-    /// it paints among them.
+    /// it paints among them, and forms left out: nested more than 32 deep, or painted again past
+    /// a million operators in all.
     ///
     /// Lenient parsing keeps what can be read: nothing of a stream that does not decode — an
     /// empty page when it was the page's only one, which otherwise reads exactly like a blank

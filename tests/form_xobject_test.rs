@@ -151,3 +151,81 @@ fn strict_mode_fails_a_page_whose_form_cannot_be_decoded() {
         "strict must not present the page as complete"
     );
 }
+
+/// A page that paints a chain of `levels` forms, each painting the next `times` over, the last one
+/// showing `a`; the page itself shows `before` and `after` around it.
+fn multiplying_forms_pdf(levels: usize, times: usize) -> Vec<u8> {
+    const FORM: &str = "/Type/XObject/Subtype/Form/BBox[0 0 612 792]";
+    let stream = |dict: &str, data: &str| {
+        common::stream_object(
+            &format!("<<{dict}/Length {}>>", data.len()),
+            data.as_bytes(),
+        )
+    };
+    let font = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>";
+    let mut objects = vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+        format!(
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]\
+             /Resources<<{font}/XObject<</X 5 0 R>>>>/Contents 4 0 R>>"
+        )
+        .into_bytes(),
+        stream(
+            "",
+            "BT /F 9 Tf 72 700 Td (before) Tj ET /X Do BT /F 9 Tf 72 100 Td (after) Tj ET",
+        ),
+    ];
+    for i in 0..levels {
+        objects.push(stream(
+            &format!("{FORM}/Resources<</XObject<</X {} 0 R>>>>", 6 + i),
+            &"/X Do ".repeat(times),
+        ));
+    }
+    objects.push(stream(
+        &format!("{FORM}/Resources<<{font}>>"),
+        "BT /F 9 Tf 10 400 Td (a) Tj ET",
+    ));
+    common::assemble(objects)
+}
+
+/// Twelve levels would be 10^12 paintings: the page is cut off, says so, and is read to its end.
+#[test]
+fn forms_that_multiply_are_cut_off_and_reported() {
+    // The innermost form shows nothing, so that what is timed is the painting.
+    let bytes = String::from_utf8(multiplying_forms_pdf(12, 10))
+        .unwrap()
+        .replace("(a) Tj", "      ")
+        .into_bytes();
+    let doc = parse_bytes(&bytes).unwrap();
+
+    let text = doc.plain_text();
+    assert!(text.contains("before") && text.contains("after"));
+    assert!(doc.pages[0].undecodable_content_streams > 0);
+
+    let strict = ParseOptions::default().with_error_mode(ErrorMode::Strict);
+    assert!(parse_bytes_with_options(&bytes, strict).is_err());
+}
+
+/// A symbol drawn a thousand times is what forms are for.
+#[test]
+fn a_form_painted_many_times_is_painted_every_time() {
+    let doc = parse_bytes(&multiplying_forms_pdf(3, 10)).unwrap();
+    let page = &doc.pages[0];
+
+    assert_eq!(page.text_op_count, 1000 + 2);
+    assert_eq!(page.undecodable_content_streams, 0);
+}
+
+/// What is nested too deep to be painted is content the page lost.
+#[test]
+fn a_form_nested_too_deep_is_reported() {
+    let page = |levels| {
+        parse_bytes(&multiplying_forms_pdf(levels, 1))
+            .unwrap()
+            .pages
+            .remove(0)
+    };
+    assert_eq!(page(20).undecodable_content_streams, 0);
+    assert_eq!(page(40).undecodable_content_streams, 1);
+}

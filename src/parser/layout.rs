@@ -1717,7 +1717,7 @@ impl<'a> LayoutAnalyzer<'a> {
 
         let painted = super::form_xobject::page_operations(self.backend, *page_id)?;
         self.undecodable_content_streams
-            .set(painted.undecodable_streams);
+            .set(painted.undecodable_streams + painted.too_deep_forms);
         self.form_op_count.set(painted.forms_painted);
         let (mut spans, signals, grids) = self.parse_operations(&painted.ops, *page_id)?;
         settle_page_pitch(&mut spans);
