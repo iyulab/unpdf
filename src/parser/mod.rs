@@ -41,6 +41,8 @@ mod optional_content;
 mod options;
 mod overprint;
 mod page_turn;
+#[cfg(feature = "raster")]
+mod paint_space;
 mod pdf_parser;
 pub(crate) mod png_encode;
 mod postscript;
