@@ -241,7 +241,8 @@ impl TableDetector {
         table_regions.sort_unstable();
         log::debug!("TableDetector: found {} table regions", table_regions.len());
 
-        if table_regions.is_empty() {
+        let grids = placed_grids(&rows);
+        if table_regions.is_empty() && grids.is_empty() {
             log::debug!("TableDetector: no table regions found");
             return (vec![], spans);
         }
@@ -338,6 +339,7 @@ impl TableDetector {
                 let (table_rows, table_columns) =
                     self.set_aside_text_head(table_rows, table_columns);
                 let table_rows = self.set_aside_text_tail(table_rows, &rows);
+                let table_rows = self.set_aside_wider_ends(table_rows);
                 let (top_y, bottom_y, left_x, right_x) = region_bounds(&table_rows);
 
                 // Compute confidence before marking spans as used
@@ -371,6 +373,15 @@ impl TableDetector {
             }
         }
 
+        for (range, starts) in grids {
+            self.read_placed_grid(
+                &rows[range],
+                starts,
+                &mut detected_tables,
+                &mut used_span_indices,
+            );
+        }
+
         // Return unused spans
         let unused_spans: Vec<TextSpan> = spans
             .into_iter()
@@ -380,6 +391,69 @@ impl TableDetector {
             .collect();
 
         (detected_tables, unused_spans)
+    }
+
+    /// Take the rows of a placed grid (see [`placed_grids`]) for a table where the search by
+    /// column gaps found none, or fewer of its rows or columns.
+    fn read_placed_grid(
+        &self,
+        rows: &[TableRowData],
+        columns: Vec<f32>,
+        tables: &mut Vec<DetectedTable>,
+        used: &mut std::collections::HashSet<usize>,
+    ) {
+        let cells = Self::column_texts(rows, &columns);
+        if columns.len() > self.config.max_columns
+            || self.is_list_pattern(rows, &columns)
+            || !Self::reads_as_grid(&cells)
+            || Self::columns_read_as_prose(&cells)
+            || Self::is_table_of_contents(&cells)
+        {
+            return;
+        }
+        let own: std::collections::HashSet<usize> = rows
+            .iter()
+            .flat_map(|r| r.sources.iter().copied())
+            .collect();
+        let is_own = |row: &TableRowData| row.sources.iter().any(|i| own.contains(i));
+        let (found, others): (Vec<DetectedTable>, Vec<DetectedTable>) = std::mem::take(tables)
+            .into_iter()
+            .partition(|t| t.rows.iter().any(is_own));
+        *tables = others;
+        // What was found stands when it is as good, or knows rows of cells the grid does not.
+        let stands = match found.as_slice() {
+            [] => false,
+            [table] => {
+                let own_rows = table.rows.iter().filter(|r| is_own(r)).count();
+                (own_rows >= rows.len() && table.columns.len() >= columns.len())
+                    || table.columns.len() > columns.len()
+                    || table
+                        .rows
+                        .iter()
+                        .any(|r| !is_own(r) && separated_runs(r) > 1)
+            }
+            _ => true,
+        };
+        if stands {
+            tables.extend(found);
+            return;
+        }
+        for table in &found {
+            for i in table.rows.iter().flat_map(|r| &r.sources) {
+                used.remove(i);
+            }
+        }
+        used.extend(own);
+        let (top_y, bottom_y, left_x, right_x) = region_bounds(rows);
+        tables.push(DetectedTable {
+            top_y,
+            bottom_y,
+            left_x,
+            right_x,
+            confidence: Self::table_confidence(rows, columns.len()),
+            columns,
+            rows: rows.to_vec(),
+        });
     }
 
     /// Why the region `rows` is no table; `None` when nothing speaks against it.
@@ -550,6 +624,41 @@ impl TableDetector {
                 break;
             }
             rows.pop();
+        }
+        rows
+    }
+
+    /// `rows` without the lines at either end that are wider than the table: a paragraph set
+    /// against a table starts where its first column does, and so passes for rows of one cell. A
+    /// line that runs on past the last column is none, nor is what stands beyond it.
+    fn set_aside_wider_ends(&self, mut rows: Vec<TableRowData>) -> Vec<TableRowData> {
+        let right = |row: &TableRowData| {
+            let ends = row.spans.iter().map(|s| s.ink_extent().1);
+            ends.fold(f32::MIN, f32::max)
+        };
+        let is_line = |row: &TableRowData| separated_runs(row) == 1;
+        let table = rows.iter().filter(|r| !is_line(r));
+        let edge = table.map(right).fold(f32::MIN, f32::max);
+        let is_wider = |row: &TableRowData| {
+            is_line(row) && row.spans.iter().all(|s| right(row) > edge + s.font_size)
+        };
+        let head = rows.iter().take_while(|r| is_line(r)).count();
+        let foot = rows.iter().rev().take_while(|r| is_line(r)).count();
+        if head == rows.len() {
+            return rows;
+        }
+        // Above the table the paragraph's last line stands between, however short it is.
+        let start = if rows[..head].iter().any(is_wider) {
+            head
+        } else {
+            0
+        };
+        let end = (rows.len() - foot..rows.len())
+            .find(|&i| is_wider(&rows[i]))
+            .unwrap_or(rows.len());
+        if end - start >= self.config.min_rows {
+            rows.truncate(end);
+            rows.drain(..start);
         }
         rows
     }
@@ -1532,6 +1641,74 @@ impl TableDetector {
 
         false
     }
+}
+
+/// The runs of rows whose text was put at its columns rather than let flow there, with where the
+/// columns start.
+///
+/// In a line of text a word starts a word space after the one before it ends. Where three rows
+/// or more start every one of their runs at the same places and yet the runs before them end at
+/// different ones, the places were given: the rows are cells, however narrow the columns and
+/// however small the room between them -- a table without rules or padding leaves none beside its
+/// widest cell. Three columns at least: a term and the text beside it start at two places too.
+fn placed_grids(rows: &[TableRowData]) -> Vec<(std::ops::Range<usize>, Vec<f32>)> {
+    const MIN_ROWS: usize = 3;
+    const MIN_COLUMNS: usize = 3;
+    // The widest a column's cells may be on average, in ems: a column of text is wider.
+    const CELL_MAX_EMS: f32 = 8.0;
+    // How far apart the ends before a column must lie, in ems.
+    const ENDS_SPREAD_EM: f32 = 0.5;
+
+    let readable = |row: &TableRowData| {
+        row.spans.len() >= MIN_COLUMNS
+            && row
+                .spans
+                .iter()
+                .all(|s| s.width_measured && !s.is_rotated() && !s.is_monospace)
+    };
+    let same_starts = |a: &TableRowData, b: &TableRowData| {
+        a.spans.len() == b.spans.len()
+            && a.spans
+                .iter()
+                .zip(&b.spans)
+                .all(|(a, b)| (a.x - b.x).abs() <= SAME_EDGE)
+    };
+    let is_placed = |grid: &[TableRowData]| {
+        let size = grid[0].spans[0].font_size;
+        let columns = grid[0].spans.len();
+        let mut placed = false;
+        for c in 0..columns {
+            let widths = grid.iter().map(|r| r.spans[c].ink_extent());
+            let mean = widths.clone().map(|(l, r)| r - l).sum::<f32>() / grid.len() as f32;
+            if mean > size * CELL_MAX_EMS {
+                return false;
+            }
+            if c + 1 < columns {
+                let (low, high) = widths
+                    .map(|(_, r)| r)
+                    .fold((f32::MAX, f32::MIN), |(l, h), r| (l.min(r), h.max(r)));
+                placed |= high - low > size * ENDS_SPREAD_EM;
+            }
+        }
+        placed
+    };
+    let mut grids = Vec::new();
+    let mut start = 0;
+    while start < rows.len() {
+        let mut end = start + 1;
+        if readable(&rows[start]) {
+            while end < rows.len() && readable(&rows[end]) && same_starts(&rows[start], &rows[end])
+            {
+                end += 1;
+            }
+            if end - start >= MIN_ROWS && is_placed(&rows[start..end]) {
+                let starts = rows[start].spans.iter().map(|s| s.x).collect();
+                grids.push((start..end, starts));
+            }
+        }
+        start = end;
+    }
+    grids
 }
 
 /// Whether `text` could name a group of rows: four words at most, one of them a word of
@@ -2734,6 +2911,139 @@ mod tests {
             ink_width: None,
             ..make_span_w(text, x, y, 12.0)
         }
+    }
+
+    /// Rows of `cells` of `(text, x, width)`, 12 apart, at 10pt.
+    fn cell_rows(rows: &[&[(&str, f32, f32)]]) -> Vec<TextSpan> {
+        let at = |i: usize| 700.0 - 12.0 * i as f32;
+        rows.iter()
+            .enumerate()
+            .flat_map(|(i, row)| row.iter().map(move |&(t, x, w)| measured(t, x, at(i), w)))
+            .collect()
+    }
+
+    fn texts_of<'a>(table: &'a DetectedTable) -> Vec<Vec<&'a str>> {
+        let texts = |r: &'a TableRowData| r.spans.iter().map(|s| s.text.as_str()).collect();
+        table.rows.iter().map(texts).collect()
+    }
+
+    #[test]
+    fn columns_narrower_than_the_least_gap_are_columns_where_their_places_were_given() {
+        let rows: [&[(&str, f32, f32)]; 4] = [
+            &[
+                ("밸브", 72.0, 20.0),
+                ("횟수", 95.0, 20.0),
+                ("상태", 118.0, 20.0),
+            ],
+            &[
+                ("주관", 72.0, 20.0),
+                ("4", 95.0, 5.5),
+                ("열림", 118.0, 20.0),
+            ],
+            &[
+                ("배수", 72.0, 20.0),
+                ("18", 95.0, 11.0),
+                ("닫힘", 118.0, 20.0),
+            ],
+            &[
+                ("비상", 72.0, 20.0),
+                ("5", 95.0, 5.5),
+                ("닫힘", 118.0, 20.0),
+            ],
+        ];
+        let mut spans = cell_rows(&rows);
+        spans.push(measured("아래 표를 본다.", 72.0, 712.0, 68.0));
+        spans.push(measured(
+            "표에 없는 것은 위원회가 정한다.",
+            72.0,
+            652.0,
+            150.0,
+        ));
+        let (tables, rest) = TableDetector::new().detect(spans);
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].columns.len(), 3);
+        assert_eq!(texts_of(&tables[0])[2], ["배수", "18", "닫힘"]);
+        assert_eq!(tables[0].rows.len(), 4);
+        assert_eq!(rest.len(), 2);
+    }
+
+    #[test]
+    fn cells_of_two_words_evenly_apart_are_not_a_line_of_text() {
+        let rows: [&[(&str, f32, f32)]; 4] = [
+            &[
+                ("항목", 72.0, 20.0),
+                ("담당", 121.0, 20.0),
+                ("기한", 160.0, 20.0),
+            ],
+            &[
+                ("온도 기록", 72.0, 43.0),
+                ("설비팀", 121.0, 30.0),
+                ("매달 말", 160.0, 33.0),
+            ],
+            &[
+                ("압력 시험", 72.0, 43.0),
+                ("안전팀", 121.0, 30.0),
+                ("분기 말", 160.0, 33.0),
+            ],
+            &[
+                ("밸브 점검", 72.0, 43.0),
+                ("운영팀", 121.0, 30.0),
+                ("매주 월", 160.0, 33.0),
+            ],
+        ];
+        let (tables, rest) = TableDetector::new().detect(cell_rows(&rows));
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].columns.len(), 3);
+        assert!(rest.is_empty());
+    }
+
+    /// Words that line up because each line's words are as long as the next's end where the
+    /// others end too: nothing gave them their places.
+    #[test]
+    fn lines_of_equal_words_are_not_a_grid() {
+        let line: &[(&str, f32, f32)] = &[
+            ("기록은", 72.0, 30.0),
+            ("삼년", 105.0, 20.0),
+            ("동안", 128.0, 20.0),
+            ("보관한다", 151.0, 40.0),
+        ];
+        let (tables, _) = TableDetector::new().detect(cell_rows(&[line, line, line, line]));
+        assert!(tables.is_empty());
+    }
+
+    #[test]
+    fn three_columns_of_running_text_are_not_a_grid() {
+        let line = |a: f32| {
+            [
+                ("El trabajo aqui presentado", 72.0, 118.0 - a),
+                ("O trabalho aqui apresentado", 200.0, 122.0 - a),
+                ("The objective of this work", 328.0, 116.0 - a),
+            ]
+        };
+        let rows = [line(0.0), line(9.0), line(3.0), line(12.0)];
+        assert!(placed_grids(&group_into_rows(
+            &cell_rows(&rows.each_ref().map(|r| r.as_slice())),
+            0.4
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn a_paragraph_wider_than_the_table_is_not_its_rows() {
+        let rows: [&[(&str, f32, f32)]; 7] = [
+            &[("The crew looks at every valve once a quarter.", 72.0, 230.0)],
+            &[("It notes the day.", 72.0, 80.0)],
+            &[("Main", 72.0, 22.0), ("open", 140.0, 22.0)],
+            &[("Drain", 72.0, 25.0), ("closed", 140.0, 30.0)],
+            &[("Spare", 72.0, 26.0), ("closed", 140.0, 30.0)],
+            &[("What is left out is settled by the board.", 72.0, 210.0)],
+            &[("It may wait.", 72.0, 55.0)],
+        ];
+        let (tables, rest) = TableDetector::new().detect(cell_rows(&rows));
+        assert_eq!(tables.len(), 1);
+        assert_eq!(texts_of(&tables[0])[0], ["Main", "open"]);
+        assert_eq!(tables[0].rows.len(), 3);
+        assert_eq!(rest.len(), 4);
     }
 
     /// Two columns parted by no more than a word space on every row are words; the same columns

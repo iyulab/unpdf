@@ -23,6 +23,11 @@
 
 ### Fixed
 
+- **Tables without rules whose columns are narrow or close together.** Columns had to start 20 points apart, and rows
+  whose cells hold several words with even room between them passed for lines of text. Rows that start their cells at the
+  same places after cells that end at different ones are a table now, whatever the room.
+- **A paragraph set against a table without rules is not its rows.** It starts where the first column does, and its
+  lines became rows of one cell; a line that runs on past the table's last column ends the table.
 - **Characters missing from files printed on macOS, and from ligatures.** A `ToUnicode` map may write one glyph's several
   characters with a space between them (`<0066 0069>`), as macOS does for ligatures and for Thai letters with their
   marks; white space inside a hex string is no part of it (ISO 32000-1 §7.3.4.3). `ภาษาไทยเป็นภาษา` read
