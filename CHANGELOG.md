@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Lines that open with the same words are not taken for columns.** Where the word spaces of three lines or more fell at
+  one place, as in a list of items alike, the space was read as the gutter between two columns when it was about 0.4 em
+  wide or the line's words were spaced evenly: each line was cut there, and its first words were read before the rest of
+  every line.
+- **A ruled table row that stands alone is read whole.** What a page break left of a table, when it was one row, was no
+  table and no line either, and its cells were read among the text under it. It is a line of text now, its cells in
+  order, two spaces between them; so is a title band drawn as one row of cells.
+- **A number in a table at the foot of the page is not a page number.** In a ruled row with text in another column it is
+  the table's, and is kept.
+- **Two columns with a ruled table each are read one after the other.** The tables were taken out before the page was
+  divided, and the blank left where they stood at one height cut the page across both columns. A table that breaks at the
+  foot of one column now goes on before the text of the next.
+
 ## 0.59.2 — 2026-12-23
 
 ### Fixed

@@ -224,3 +224,35 @@ fn batch_and_streaming_keep_each_pages_omission_count() {
         .unwrap();
     assert_eq!(streamed, [(1, 2), (2, 0), (3, 3)]);
 }
+
+/// A number in the last row of a ruled table is the table's, however low on the page it stands.
+#[test]
+fn a_number_in_a_ruled_row_at_the_foot_of_the_page_is_kept() {
+    let page = parse_page(&format!(
+        "{BODY}0.5 w 72 62 m 372 62 l S 72 42 m 372 42 l S 72 22 m 372 22 l S \
+         72 22 m 72 62 l S 172 22 m 172 62 l S 272 22 m 272 62 l S 372 22 m 372 62 l S \
+         BT /F1 10 Tf 78 48 Td (Outlet) Tj ET BT /F1 10 Tf 178 48 Td (18) Tj ET \
+         BT /F1 10 Tf 278 48 Td (closed) Tj ET BT /F1 10 Tf 78 28 Td (Bypass) Tj ET \
+         BT /F1 10 Tf 178 28 Td (6) Tj ET BT /F1 10 Tf 278 28 Td (open) Tj ET"
+    ));
+    let table = page
+        .elements
+        .iter()
+        .find_map(|b| match b {
+            Block::Table(t) => Some(t.plain_text()),
+            _ => None,
+        })
+        .expect("a table");
+    assert!(table.contains("18") && table.contains('6'), "{table}");
+    assert_eq!(page.omitted_page_number_chars, 0);
+}
+
+/// A frame drawn round the page has the folio in one of its cells, alone in its row.
+#[test]
+fn a_folio_alone_in_a_row_of_the_pages_frame_is_left_out() {
+    let page = parse_page(&format!(
+        "{BODY}0.5 w 40 20 532 740 re S 40 50 m 572 50 l S 300 20 m 300 50 l S \
+         BT /F1 10 Tf 420 30 Td (17) Tj ET"
+    ));
+    assert_eq!(page.omitted_page_number_chars, 2);
+}

@@ -108,6 +108,44 @@ pub fn infer_grids(lines: &[GraphicsLine], config: &LatticeConfig) -> Vec<Lattic
     grids
 }
 
+/// The grids of one row: a row of ruled cells that meets no other row.
+///
+/// A table broken across pages or columns can leave one there, and a form or a title band is
+/// drawn as one. It is less evidence of a table than a grid of rows is -- a figure's boxes are
+/// drawn alike -- so it is kept apart from [`infer_grids`] and used only with text in every cell.
+pub(crate) fn infer_strips(lines: &[GraphicsLine]) -> Vec<LatticeGrid> {
+    let config = LatticeConfig {
+        min_rows: 1,
+        ..LatticeConfig::default()
+    };
+    let mut strips = infer_grids(lines, &config);
+    strips.retain(|g| g.row_count() == 1 && g.column_count() >= 2);
+    strips
+}
+
+/// The spans that stand in a cell of a row of `grids` with text in another column.
+pub(crate) fn cells_of_ruled_rows(grids: &[&LatticeGrid], spans: &[TextSpan]) -> Vec<TextSpan> {
+    let mut cells = Vec::new();
+    for grid in grids {
+        let place = |s: &TextSpan| {
+            let row = bin_index(&grid.row_bounds, letters_middle(s))?;
+            Some((row, bin_index(&grid.col_bounds, s.x)?))
+        };
+        let placed: Vec<((usize, usize), &TextSpan)> = spans
+            .iter()
+            .filter(|s| !s.text.trim().is_empty())
+            .filter_map(|s| Some((place(s)?, s)))
+            .collect();
+        cells.extend(
+            placed
+                .iter()
+                .filter(|((r, c), _)| placed.iter().any(|((q, d), _)| q == r && d != c))
+                .map(|(_, s)| (*s).clone()),
+        );
+    }
+    cells
+}
+
 /// Build a grid from one connected cluster of ruling lines, or `None` if the
 /// cluster is too sparse to describe a table (e.g. a single frame rectangle).
 fn grid_from_component(component: &[AxisSegment], config: &LatticeConfig) -> Option<LatticeGrid> {

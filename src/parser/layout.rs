@@ -1632,6 +1632,20 @@ impl<'a> LayoutAnalyzer<'a> {
         self.group_spans_into_lines(spans)
     }
 
+    /// [`group_spans_into_lines_pub`](Self::group_spans_into_lines_pub) on a page whose tables
+    /// were taken out of `spans`, each row of one a block of `table_rows`.
+    ///
+    /// The rows hold the tables' places while the page is divided. Without them a table leaves
+    /// a blank band behind, and two columns with a table each at about one height are cut across
+    /// there: the right column's upper half was read before the left column's lower one.
+    pub(crate) fn group_spans_into_lines_around(
+        &self,
+        spans: Vec<TextSpan>,
+        table_rows: &[super::xycut::Block],
+    ) -> Vec<TextLine> {
+        self.group_spans_with(spans, table_rows)
+    }
+
     /// Public wrapper for detect_headings.
     pub fn detect_headings_pub(&self, lines: Vec<TextLine>) -> Vec<TextLine> {
         Self::detect_headings(&self.font_stats, lines)
@@ -1681,6 +1695,34 @@ impl<'a> LayoutAnalyzer<'a> {
                 facts.omitted_page_number_chars.saturating_add(omitted);
             self.page_facts.set(facts);
         }
+    }
+
+    /// [`filter_spans_for_page`](Self::filter_spans_for_page) on a page with ruled `grids`: a
+    /// number in a cell of a ruled row is the table's, wherever on the page the row stands.
+    ///
+    /// A cell counts as one only with text in another column of its row. A page's folio can stand
+    /// inside a frame drawn round the page, and stands alone there.
+    pub(crate) fn filter_spans_around_grids(
+        &self,
+        spans: &mut Vec<TextSpan>,
+        page_num: u32,
+        grids: &[&super::lattice::LatticeGrid],
+    ) {
+        let cells = super::lattice::cells_of_ruled_rows(grids, spans);
+        self.filter_spans_for_page(spans, page_num);
+        let mut returned = 0;
+        for cell in cells {
+            let there = |s: &TextSpan| s.x == cell.x && s.y == cell.y && s.text == cell.text;
+            if !spans.iter().any(there) {
+                returned += cell.text.chars().filter(|c| !c.is_whitespace()).count();
+                spans.push(cell);
+            }
+        }
+        let mut facts = self.page_facts.get();
+        facts.omitted_page_number_chars = facts
+            .omitted_page_number_chars
+            .saturating_sub(u32::try_from(returned).unwrap_or(u32::MAX));
+        self.page_facts.set(facts);
     }
 
     /// Extract text spans from a page with position and font information.
@@ -1785,6 +1827,7 @@ impl<'a> LayoutAnalyzer<'a> {
         let ruling_lines = super::vector_graphics::extract_lines(operations, turn.shown, turn.ctm);
         let lattice_grids =
             super::lattice::infer_grids(&ruling_lines, &super::lattice::LatticeConfig::default());
+        let ruled_strips = super::lattice::infer_strips(&ruling_lines);
         let rule_stacks = super::ruled_rows::rule_stacks(&ruling_lines);
         log::debug!(
             "page has {} painted vector line segments; {} lattice grid(s) inferred",
@@ -2378,6 +2421,7 @@ impl<'a> LayoutAnalyzer<'a> {
             signals,
             PageRulings {
                 grids: lattice_grids,
+                strips: ruled_strips,
                 rule_stacks,
             },
         ))
@@ -2389,14 +2433,27 @@ impl<'a> LayoutAnalyzer<'a> {
     /// other complex structures. Each segmented region is processed independently
     /// as a single-column block.
     fn group_spans_into_lines(&self, spans: Vec<TextSpan>) -> Vec<TextLine> {
+        self.group_spans_with(spans, &[])
+    }
+
+    fn group_spans_with(
+        &self,
+        spans: Vec<TextSpan>,
+        table_rows: &[super::xycut::Block],
+    ) -> Vec<TextLine> {
         if spans.is_empty() {
             return vec![];
         }
 
         // Convert spans to XY-cut blocks
-        let blocks = xycut_blocks(&spans);
+        let mut blocks = xycut_blocks(&spans);
+        blocks.extend_from_slice(table_rows);
         let config = xycut_config(&spans);
-        let segmentation = super::xycut::xycut_partition(&blocks, &config);
+        let mut segmentation = super::xycut::xycut_partition(&blocks, &config);
+        for group in &mut segmentation.groups {
+            group.retain(|&i| i < spans.len());
+        }
+        segmentation.groups.retain(|group| !group.is_empty());
 
         log::debug!(
             "XY-Cut segmented {} spans into {} groups, {} ambiguous ({:?})",
@@ -6895,5 +6952,7 @@ mod tests {
 #[derive(Debug, Default)]
 pub(crate) struct PageRulings {
     pub grids: Vec<super::lattice::LatticeGrid>,
+    /// Rows of ruled cells that meet no other row.
+    pub strips: Vec<super::lattice::LatticeGrid>,
     pub rule_stacks: Vec<super::ruled_rows::RuleStack>,
 }

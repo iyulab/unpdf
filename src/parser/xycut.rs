@@ -785,6 +785,9 @@ fn find_best_vertical_gap(
         let center = (gap_left + gap_right) / 2.0;
         let (left, right): (Vec<Block>, Vec<Block>) =
             blocks.iter().partition(|b| b.x + b.width / 2.0 < center);
+        if is_word_space(blocks, center, config) {
+            return false;
+        }
         // Each side is already one side of the channel, so its runs on one baseline are one
         // line however far apart. `column_band` counts lines of a region not yet split, where
         // joining without a limit would merge the columns, so it keeps its half-em join.
@@ -832,6 +835,57 @@ fn find_best_vertical_gap(
 
     widest_qualifying_gap(&profile, resolution, min_x, qualifies)
 }
+
+/// Whether the channel at `center` is the space between two words that happens to fall at one
+/// place on every line, as in a list whose items open with the same words.
+///
+/// On most of the lines that run on across it, the room it leaves is no gutter's -- the profile
+/// that found it is read in bins, up to two of them wider than the room itself -- or is the room
+/// between the line's other words. Only a line of several short pieces shows its word spaces: the
+/// other gaps of a line drawn a column at a time are gutters.
+fn is_word_space(blocks: &[Block], center: f32, config: &XyCutConfig) -> bool {
+    let narrowest = config.min_gutter * (1.0 - GUTTER_EDGE_SLACK);
+    let (mut across, mut spaces) = (0, 0);
+    for line in lines_of(blocks, f32::INFINITY) {
+        // The line's words, a producer that places every letter by itself drawing them in letters.
+        let letters: Vec<Block> = line.members.iter().map(|&i| blocks[i]).collect();
+        let words = lines_of(&letters, config.min_gutter * LETTER_JOIN_GUTTERS);
+        let gaps: Vec<f32> = words
+            .windows(2)
+            .map(|w| w[1].extent.x - w[0].extent.right())
+            .collect();
+        let Some(at) = words
+            .windows(2)
+            .position(|w| w[0].extent.right() <= center && w[1].extent.x >= center)
+        else {
+            continue;
+        };
+        across += 1;
+        let mut others = gaps.clone();
+        let room = others.remove(at);
+        others.sort_by(f32::total_cmp);
+        let drawn_in_words = others.len() >= 2
+            && words.iter().map(|w| w.extent.width).sum::<f32>()
+                <= line.extent.height * WORD_MAX_EMS * words.len() as f32;
+        if room < narrowest
+            || (drawn_in_words && room <= others[others.len() / 2] * WORD_SPACE_EVENNESS)
+        {
+            spaces += 1;
+        }
+    }
+    spaces * 2 > across
+}
+
+/// The mean length of a line's pieces, in multiples of the line's height, up to which they are
+/// its words (see [`is_word_space`]).
+const WORD_MAX_EMS: f32 = 5.0;
+
+/// How far apart, in multiples of [`XyCutConfig::min_gutter`], two blocks of a line may stand and
+/// still be letters of one word (see [`is_word_space`]): a seventh of an em.
+const LETTER_JOIN_GUTTERS: f32 = 0.3;
+
+/// How much wider than a line's middle word space another of its word spaces may be.
+const WORD_SPACE_EVENNESS: f32 = 1.2;
 
 /// The widest run of empty bins that `qualifies(start_bin, len_bins)` accepts, as
 /// `(center, width)`.

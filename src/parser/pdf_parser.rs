@@ -772,6 +772,52 @@ impl Element {
     }
 }
 
+/// The one row of `table` as a line of text, its cells in order.
+///
+/// Such a row is a title band (`Table 2 | title`), a form's line or what a page break left of a
+/// table; none of them has a header over values, which is what a table says.
+fn row_as_text(top: f32, table: crate::model::Table) -> Element {
+    let mut line = crate::model::Paragraph::new();
+    for cell in table.rows.into_iter().flat_map(|row| row.cells) {
+        if !line.content.is_empty() {
+            line.content.push(InlineContent::Text(TextRun::new("  ")));
+        }
+        line.content
+            .extend(cell.content.into_iter().flat_map(|p| p.content));
+    }
+    Element {
+        y: top,
+        // Whole as it is: a line of the text level with it is not part of it.
+        single_line: false,
+        block: Block::Paragraph(line),
+        heading: None,
+    }
+}
+
+/// The rows of `grid` as blocks of the page.
+fn rows_as_blocks(
+    grid: &super::lattice::LatticeGrid,
+) -> impl Iterator<Item = super::xycut::Block> + '_ {
+    grid.row_bounds.windows(2).map(|w| super::xycut::Block {
+        x: grid.left_x,
+        y: w[0],
+        width: grid.right_x - grid.left_x,
+        height: w[0] - w[1],
+    })
+}
+
+/// Whether text stands beside `grid`, level with it and outside its columns: the table is in a
+/// column of the page, not across it.
+fn has_text_beside(grid: &super::lattice::LatticeGrid, spans: &[super::layout::TextSpan]) -> bool {
+    spans.iter().any(|s| {
+        let (left, right) = s.ink_extent();
+        s.y < grid.top_y
+            && s.y > grid.bottom_y
+            && (right <= grid.left_x || left >= grid.right_x)
+            && !s.text.trim().is_empty()
+    })
+}
+
 /// Where an element of a page sits: its top edge and horizontal span, in page space.
 #[derive(Debug, Clone, Copy)]
 struct Extent {
@@ -821,8 +867,17 @@ fn place_tables_in_reading_order(
     text: Vec<(Extent, Element)>,
     mut tables: Vec<(Extent, Vec<Element>)>,
 ) -> Vec<Element> {
-    // Taller tables first, so tables bound for the same place keep their top-down order.
+    // Top-down, so that tables bound for the same place are read in order -- and a table before
+    // one in a column to its right, however high that one starts: the end of a table that broke
+    // at the foot of the left column stands at the head of the right one.
     tables.sort_by(|a, b| b.0.top.total_cmp(&a.0.top));
+    for i in 1..tables.len() {
+        let mut at = i;
+        while at > 0 && tables[at].0.right <= tables[at - 1].0.left {
+            tables.swap(at, at - 1);
+            at -= 1;
+        }
+    }
     let starts_below = |block: &Extent, table: &Extent| block.top <= table.top + 1.0;
     let position = |table: &Extent| -> usize {
         text.iter()
@@ -839,7 +894,7 @@ fn place_tables_in_reading_order(
         .into_iter()
         .map(|(extent, unit)| (position(&extent), unit))
         .collect();
-    // Stable: units bound for the same place stay top-down.
+    // Stable: units bound for the same place stay in the order of `tables`.
     placed.sort_by_key(|(at, _)| *at);
 
     let mut out = Vec::new();
@@ -1007,7 +1062,8 @@ fn extract_page_with_tables_fn(
 
     // Apply header/footer filter before table detection so page numbers
     // in margins don't end up as spurious table rows or body paragraphs.
-    analyzer.filter_spans_for_page(&mut spans, page_num);
+    let drawn: Vec<_> = rulings.grids.iter().chain(&rulings.strips).collect();
+    analyzer.filter_spans_around_grids(&mut spans, page_num, &drawn);
 
     if spans.is_empty() {
         return Ok(vec![]);
@@ -1024,11 +1080,17 @@ fn extract_page_with_tables_fn(
     // Tables ruled across but not down: the rules bound them, the text's columns divide them.
     // Built after the spans are final, the same way a ruled grid's cells are filled.
     let mut lattice_grids = rulings.grids;
-    lattice_grids.extend(super::ruled_rows::grids(
-        &rulings.rule_stacks,
-        &spans,
-        &lattice_grids,
-    ));
+    let across_only =
+        super::ruled_rows::grids(&rulings.rule_stacks, &spans, &lattice_grids).into_iter();
+    // The lines of a wrapped cell are not rows: a row ruled down as well as across is one row.
+    lattice_grids.extend(across_only.filter(|g| {
+        !rulings.strips.iter().any(|strip| {
+            g.top_y <= strip.top_y + 1.0
+                && g.bottom_y >= strip.bottom_y - 1.0
+                && g.left_x < strip.right_x
+                && g.right_x > strip.left_x
+        })
+    }));
 
     // Lattice mode first: explicit ruling lines are direct structural
     // evidence, so a confirmed grid is accepted outright — it doesn't need
@@ -1038,6 +1100,8 @@ fn extract_page_with_tables_fn(
     // detection runs, so the same content isn't extracted twice.
     let mut lattice_tables: Vec<(Extent, crate::model::Table)> = Vec::new();
     let mut lattice_consumed = std::collections::HashSet::new();
+    // Every row of a ruled table as a block, for the segmentation of the text round it.
+    let mut table_rows: Vec<super::xycut::Block> = Vec::new();
     for grid in &lattice_grids {
         let grid = &super::lattice::with_header_above(grid, &spans);
         let grid = &super::lattice::with_unruled_rows(grid, &spans);
@@ -1059,6 +1123,30 @@ fn extract_page_with_tables_fn(
             };
             lattice_tables.push((extent, table));
             lattice_consumed.extend(consumed);
+            if has_text_beside(grid, &spans) {
+                table_rows.extend(rows_as_blocks(grid));
+            }
+        }
+    }
+    let mut ruled_lines: Vec<(Extent, Element)> = Vec::new();
+    for strip in &rulings.strips {
+        let Some((table, consumed)) = super::lattice::build_table(strip, &spans) else {
+            continue;
+        };
+        let taken = consumed.iter().any(|i| lattice_consumed.contains(i));
+        let filled = table.rows.iter().flat_map(|row| &row.cells);
+        if taken || table.rows[0].cells.len() < 2 || filled.clone().any(|cell| cell.is_empty()) {
+            continue;
+        }
+        let extent = Extent {
+            top: strip.top_y,
+            left: strip.left_x,
+            right: strip.right_x,
+        };
+        ruled_lines.push((extent, row_as_text(strip.top_y, table)));
+        lattice_consumed.extend(consumed);
+        if has_text_beside(strip, &spans) {
+            table_rows.extend(rows_as_blocks(strip));
         }
     }
     analyzer.note_ruled_tables(lattice_tables.len());
@@ -1078,7 +1166,7 @@ fn extract_page_with_tables_fn(
 
     let mut blocks: Vec<(Block, Option<HeadingMark>)> = Vec::new();
 
-    if !lattice_tables.is_empty() || !detected_tables.is_empty() {
+    if !lattice_tables.is_empty() || !ruled_lines.is_empty() || !detected_tables.is_empty() {
         log::debug!(
             "Detected {} lattice + {} stream tables on page {}",
             lattice_tables.len(),
@@ -1097,6 +1185,7 @@ fn extract_page_with_tables_fn(
             .map(|(extent, _)| extent.taken_table())
             .collect();
 
+        tables.extend(ruled_lines.into_iter().map(|(at, line)| (at, vec![line])));
         for (extent, table) in lattice_tables {
             tables.push((extent, table_elements(extent.top, table)));
         }
@@ -1152,7 +1241,17 @@ fn extract_page_with_tables_fn(
         analyzer.font_stats_mut().analyze();
         if !remaining_spans.is_empty() {
             let a = &mut *analyzer;
-            let lines = a.group_spans_into_lines_pub(remaining_spans);
+            // A box set over the gutter -- a pull quote -- is in no column, and would close it.
+            let gutter = (!table_rows.is_empty())
+                .then(|| {
+                    super::xycut::text_column_gutter(
+                        &super::layout::xycut_blocks(&remaining_spans),
+                        super::layout::xycut_config(&remaining_spans).min_gutter,
+                    )
+                })
+                .flatten();
+            table_rows.retain(|row| !gutter.is_some_and(|at| row.x < at && at < row.right()));
+            let lines = a.group_spans_into_lines_around(remaining_spans, &table_rows);
             let lines = a.detect_headings_around_pub(lines, &ruled);
             let text_blocks = a.group_lines_into_blocks_around_pub(lines, &taken);
 
