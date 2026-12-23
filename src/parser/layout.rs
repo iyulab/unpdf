@@ -3225,11 +3225,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 .spans
                 .windows(2)
                 .all(|s| s[1].x - (s[0].x + s[0].width) <= prev_line.font_size * SPACE_WITHIN_EM);
-        if (prev_line.x - curr_line.x).abs() > 40.0 && !first_line_indent {
-            return true;
-        }
-
-        false
+        (prev_line.x - curr_line.x).abs() > 40.0 && !first_line_indent
     }
 }
 
