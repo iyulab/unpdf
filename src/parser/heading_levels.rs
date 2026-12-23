@@ -6,6 +6,7 @@
 //! by, and the level is the rank of that size among all the headings of the document.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use crate::model::{Block, Page};
 
@@ -39,6 +40,12 @@ const TIER_GAP: f32 = 2.0;
 /// Sizes this close are the same size, measured twice.
 const SAME_SIZE: f32 = 0.5;
 
+/// On how many pages a line set apart at a page's edge is its running head and not a title.
+const RUNNING_HEAD_PAGES: u32 = 3;
+
+/// How many of a page's blocks at its top, and at its foot, a running head can be among.
+const EDGE_BLOCKS: usize = 2;
+
 /// The deepest level a size gives.
 const DEEPEST: u8 = 6;
 
@@ -51,11 +58,21 @@ pub(crate) struct HeadingLevels {
     numbered: Vec<(f32, u8)>,
     /// Whether any heading was found by its section number or style.
     styled: bool,
+    /// On how many pages each run-in title stands at the page's edge, by its letters.
+    at_edge: HashMap<String, u32>,
 }
 
 impl HeadingLevels {
     /// Take note of the headings of a page: `marks` runs beside the page's elements.
-    pub fn note(&mut self, marks: &[Option<HeadingMark>]) {
+    pub fn note(&mut self, page: &Page, marks: &[Option<HeadingMark>]) {
+        let mut at_edge: Vec<String> = (0..marks.len())
+            .filter_map(|i| edge_title(page, marks, i))
+            .collect();
+        at_edge.sort_unstable();
+        at_edge.dedup();
+        for title in at_edge {
+            *self.at_edge.entry(title).or_default() += 1;
+        }
         for mark in marks.iter().flatten() {
             if mark.sign != HeadingSign::Size {
                 self.styled |= mark.sign != HeadingSign::RunIn;
@@ -123,13 +140,39 @@ impl HeadingLevels {
     }
 
     /// Give the headings of a page their level among the sizes noted so far.
+    ///
+    /// A running head is short and set apart from the text under it, as a run-in title is; that
+    /// it stands at the edge of page after page is what tells them apart, and it is no heading.
     pub fn settle(&self, page: &mut Page, marks: &[Option<HeadingMark>]) {
-        for (block, mark) in page.elements.iter_mut().zip(marks) {
+        let running: Vec<bool> = (0..marks.len())
+            .map(|i| {
+                edge_title(page, marks, i)
+                    .and_then(|title| self.at_edge.get(&title))
+                    .is_some_and(|pages| *pages >= RUNNING_HEAD_PAGES)
+            })
+            .collect();
+        for ((block, mark), running) in page.elements.iter_mut().zip(marks).zip(running) {
             if let (Block::Paragraph(paragraph), Some(mark)) = (block, mark) {
-                paragraph.style.heading_level = Some(self.level(*mark));
+                paragraph.style.heading_level = (!running).then(|| self.level(*mark));
             }
         }
     }
+}
+
+/// The letters of the run-in title at `at`, where it is one of the first or last blocks of
+/// `page`. A page number beside it is no part of them.
+fn edge_title(page: &Page, marks: &[Option<HeadingMark>], at: usize) -> Option<String> {
+    let mark = marks.get(at)?.as_ref()?;
+    let inner = EDGE_BLOCKS..marks.len().saturating_sub(EDGE_BLOCKS);
+    if mark.sign != HeadingSign::RunIn || inner.contains(&at) {
+        return None;
+    }
+    let Block::Paragraph(paragraph) = page.elements.get(at)? else {
+        return None;
+    };
+    let mut letters = paragraph.plain_text();
+    letters.retain(char::is_alphabetic);
+    (!letters.is_empty()).then_some(letters)
 }
 
 #[cfg(test)]
@@ -152,14 +195,18 @@ mod tests {
             })
             .collect();
         let mut levels = HeadingLevels::default();
-        marks.iter().for_each(|m| levels.note(m));
+        let page_of = |marks: &[Option<HeadingMark>]| {
+            let mut page = Page::new(1, 600.0, 800.0);
+            for _ in marks {
+                page.add_paragraph(Paragraph::heading("title", 1));
+            }
+            page
+        };
+        marks.iter().for_each(|m| levels.note(&page_of(m), m));
         marks
             .iter()
             .map(|marks| {
-                let mut page = Page::new(1, 600.0, 800.0);
-                for _ in marks {
-                    page.add_paragraph(Paragraph::heading("title", 1));
-                }
+                let mut page = page_of(marks);
                 levels.settle(&mut page, marks);
                 page.elements
                     .iter()
@@ -170,6 +217,38 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_run_in_title_at_the_edge_of_page_after_page_is_a_running_head() {
+        let page = |head: &str, inside: &str| {
+            let mut page = Page::new(1, 600.0, 800.0);
+            for text in [head, "text", "text", inside, "text", "text"] {
+                page.add_paragraph(Paragraph::heading(text, 1));
+            }
+            page
+        };
+        let mark = Some(HeadingMark {
+            size: 10.0,
+            sign: RunIn,
+            number: 0,
+        });
+        let marks = [mark, None, None, mark, None, None];
+        let read = |pages: &[Page]| {
+            let mut levels = HeadingLevels::default();
+            pages.iter().for_each(|p| levels.note(p, &marks));
+            let mut page = pages[0].clone();
+            levels.settle(&mut page, &marks);
+            [0, 3].map(|i| match &page.elements[i] {
+                Block::Paragraph(p) => p.is_heading(),
+                _ => false,
+            })
+        };
+        let pages: Vec<Page> = (4..7)
+            .map(|n| page(&format!("{n} Annual Report"), "Findings"))
+            .collect();
+        assert_eq!(read(&pages[..2]), [true, true]);
+        assert_eq!(read(&pages), [false, true]);
     }
 
     #[test]

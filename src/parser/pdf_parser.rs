@@ -163,8 +163,8 @@ impl PdfParser {
                 ControlFlow::Continue(())
             }
             ParseEvent::PageParsed(page) => {
+                levels.note(&page, &page_marks);
                 document.add_page(page);
-                levels.note(&page_marks);
                 marks.push(page_marks);
                 ControlFlow::Continue(())
             }

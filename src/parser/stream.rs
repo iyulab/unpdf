@@ -328,7 +328,7 @@ where
     let mut levels = HeadingLevels::default();
     run_marked(backend, opts, |mut event, marks| {
         if let ParseEvent::PageParsed(page) = &mut event {
-            levels.note(&marks);
+            levels.note(page, &marks);
             levels.settle(page, &marks);
         }
         on_event(event)

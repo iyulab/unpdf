@@ -33,6 +33,8 @@
 - **Paragraphs of one line each are kept apart.** Where every paragraph of a page is a single line, the space between
   them passed for its line spacing and they were joined into one. A line set off by more than 1.8 times the type size, on
   which the next word would still have fitted, ends its paragraph; the full lines of double-spaced text do not.
+- **A running head is not a heading.** A short line set apart from the text under it is one, and so was the title a report
+  prints at the top of every page. On its third page at the top or foot it is text; `omit_running_heads` leaves it out.
 - **A first line indented by more than 40 points stays with its paragraph**, where it runs on to the edge.
 - **A paragraph set against a table without rules is not its rows.** It starts where the first column does, and its
   lines became rows of one cell; a line that runs on past the table's last column ends the table.
