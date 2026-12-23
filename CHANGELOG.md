@@ -21,6 +21,13 @@
   default configuration decides (ISO 32000-1 §8.11): its group states, `/AS` usage for viewing, membership dictionaries
   and visibility expressions; marked content, Form XObjects, images and annotations follow it.
 
+### Fixed
+
+- **Fewer Korean words are cut by a space where their line broke.** A browser draws no space at a line's end, whether a
+  word ends there or not, so `기준금리` over `를` read `기준금리 를`. A particle or a sentence ending that starts the next line
+  now joins the word above, and so do the halves of a word that the page writes whole elsewhere, in paragraphs and in
+  the cells of ruled tables. A break that neither shows keeps its space.
+
 ## 0.59.3 — 2026-12-24
 
 ### Fixed

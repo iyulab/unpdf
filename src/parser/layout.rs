@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use super::backend::{
     get_number_from_value, ContentOp, DecodedRun, PdfBackend, PdfValue, ResourceScope,
@@ -12,6 +13,7 @@ use super::backend::{
 };
 use super::clip::{Bounds, ClipTracker};
 use super::heading_levels::{HeadingMark, HeadingSign};
+use super::korean_words::KoreanWords;
 use super::link::{LinkAnnotations, LinkArea, LinkSpanStyle, PageLinks, TextLink};
 use super::page_turn::PageTurn;
 use super::text_ranges::{copy_ranges, push_range};
@@ -521,6 +523,8 @@ pub struct TextBlock {
     list_marker_len: usize,
     /// For `BlockType::ListItem`: the marker as printed (`3)`, `①`, `-`).
     pub(crate) list_marker_text: Option<String>,
+    /// The Korean words the block's page writes whole, which say where a break is inside one.
+    pub(crate) page_words: Arc<KoreanWords>,
 }
 
 /// Type of text block.
@@ -546,6 +550,7 @@ impl TextBlock {
             list_item_number: None,
             list_marker_len: 0,
             list_marker_text: None,
+            page_words: Arc::default(),
         }
     }
 
@@ -605,13 +610,28 @@ impl TextBlock {
     /// - It draws word gaps as moves, so its lines show how full they are
     ///   ([`Self::tight_breaks`]): in a justified column, a line that lacks less of it than
     ///   most of a syllable ends inside a word.
+    ///
+    /// Where neither does, the words can: the next line starts with a particle or an ending, or
+    /// a line too full for its next syllable ends in half a word the page writes whole
+    /// elsewhere (see [`super::korean_words`]).
     pub(crate) fn hangul_breaks_in_words(&self) -> Vec<bool> {
         let breaks = self.lines.len().saturating_sub(1);
         if self.marks_word_boundaries() {
-            vec![true; breaks]
-        } else {
-            self.tight_breaks()
+            return vec![true; breaks];
         }
+        let mut in_word = self.tight_breaks();
+        let right = self
+            .lines
+            .iter()
+            .map(TextLine::ink_right)
+            .fold(f32::MIN, f32::max);
+        for (pair, in_word) in self.lines.windows(2).zip(&mut in_word) {
+            let (above, below) = (&pair[0], &pair[1]);
+            *in_word = *in_word
+                || (right - above.ink_right() < below.leading_unit_width()
+                    && self.page_words.go_on(&above.text(), &below.text()));
+        }
+        in_word
     }
 
     /// Whether the producer writes a space at the line breaks that fall between words: some
@@ -4493,7 +4513,8 @@ fn ctm_y_scale(ctm: &[f32; 6]) -> f32 {
 /// and so does a Hangul syllable after another, or after a digit (a counter or unit written
 /// onto its number, `12월`), when the block shows this break is inside a word
 /// (`hangul_in_word`, from [`TextBlock::hangul_breaks_in_words`]) — Korean may break a line
-/// at any syllable. Anything else keeps the space: a Latin line's producer rarely writes
+/// at any syllable. A particle or an ending at the start of the next line is part of the word
+/// above whatever the block shows. Anything else keeps the space: a Latin line's producer rarely writes
 /// one, and its words never break without a hyphen.
 pub(crate) fn line_join(prev: &str, next: &str, hangul_in_word: bool) -> &'static str {
     if prev.ends_with(char::is_whitespace) || next.starts_with(char::is_whitespace) {
@@ -4506,8 +4527,9 @@ pub(crate) fn line_join(prev: &str, next: &str, hangul_in_word: bool) -> &'stati
         return " ";
     };
     let spaceless = is_spaceless_script_char(a) && is_spaceless_script_char(b);
-    let hangul_word =
-        hangul_in_word && is_hangul_char(b) && (is_hangul_char(a) || a.is_ascii_digit());
+    let hangul_word = is_hangul_char(b)
+        && (hangul_in_word && (is_hangul_char(a) || a.is_ascii_digit())
+            || super::korean_words::starts_with_a_word_part(prev, next));
     if spaceless || hangul_word {
         ""
     } else {
@@ -4521,12 +4543,15 @@ pub(crate) fn line_join(prev: &str, next: &str, hangul_in_word: bool) -> &'stati
 /// A cell lists its items one per line as often as it wraps one item over several -- a label
 /// column of a form reads `관찰하기` over `느낌 표현하기` -- and a full line ending between two
 /// syllables is drawn the same either way: inside a word, or at the end of an item. A number and
-/// its counter or unit (`12` over `월`) are never two items, so that break joins.
-pub(crate) fn cell_line_join(prev: &str, next: &str) -> &'static str {
+/// its counter or unit (`12` over `월`) are never two items, so that break joins; nor is a word
+/// and its particle, or the halves of a word the page writes whole elsewhere (`words`).
+pub(crate) fn cell_line_join(prev: &str, next: &str, words: &KoreanWords) -> &'static str {
     let joined = line_join(prev, next, true);
     let between_syllables = prev.trim_end().chars().last().is_some_and(is_hangul_char)
         && next.trim_start().chars().next().is_some_and(is_hangul_char);
-    if between_syllables {
+    let one_word =
+        super::korean_words::starts_with_a_word_part(prev, next) || words.go_on(prev, next);
+    if between_syllables && !one_word {
         " "
     } else {
         joined
@@ -4534,7 +4559,7 @@ pub(crate) fn cell_line_join(prev: &str, next: &str) -> &'static str {
 }
 
 /// Check if a character is a Hangul (Korean) syllable or jamo.
-fn is_hangul_char(c: char) -> bool {
+pub(crate) fn is_hangul_char(c: char) -> bool {
     let code = c as u32;
     // Hangul Syllables
     (0xAC00..=0xD7AF).contains(&code)

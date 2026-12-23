@@ -32,6 +32,7 @@ mod inline;
 mod jbig2;
 #[cfg(feature = "raster")]
 mod jpx;
+mod korean_words;
 mod lab;
 mod lattice;
 mod layout;

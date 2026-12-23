@@ -633,6 +633,7 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
         }
     }
 
+    let words = super::korean_words::KoreanWords::of(spans);
     let mut table = Table::new();
     table.header_rows = if rows > 1 { 1 } else { 0 };
     for r in 0..rows {
@@ -642,7 +643,8 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
             .map(|(merge, lines)| {
                 // A line of a cell joins the one above it with nothing when that break
                 // falls inside a word: the grid marks its word boundaries, and the line
-                // above is too full to have taken the next syllable. The cell's measure runs
+                // above is too full to have taken the next syllable; or the words themselves
+                // say so. The cell's measure runs
                 // from its rules less the text's inset on each side; the room a line left is
                 // what it leaves of that measure on both sides, so a label centred in its
                 // column -- as far from the left as from the right -- is not full because its
@@ -653,8 +655,16 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
                 let separator = |i: usize| -> &'static str {
                     let (above, below) = (&lines[i - 1], &lines[i]);
                     let room = (right - above.ink_right()) + (above.x - left).max(0.0);
-                    if marks_word_boundaries && room < below.leading_unit_width() {
-                        super::layout::cell_line_join(&above.text(), &below.text())
+                    if room >= below.leading_unit_width() {
+                        return " ";
+                    }
+                    let (above, below) = (above.text(), below.text());
+                    if marks_word_boundaries {
+                        super::layout::cell_line_join(&above, &below, &words)
+                    } else if super::korean_words::starts_with_a_word_part(&above, &below)
+                        || words.go_on(&above, &below)
+                    {
+                        ""
                     } else {
                         " "
                     }
@@ -1704,6 +1714,18 @@ mod tests {
         );
         assert_eq!(cells[1], "정기 완료");
         assert_eq!(cells[0], "점검은 설 12월 점검");
+    }
+
+    /// No break of the grid has a space, as a browser prints them: what the next line starts
+    /// with, and the words other cells hold whole, say which breaks are inside a word.
+    #[test]
+    fn a_full_cell_line_joins_a_particle_and_a_word_written_whole_elsewhere() {
+        let cells = top_cells(
+            &[("감독은 작업 안전담", 90.0), ("당자가 한다", 40.0)],
+            &[("각 안전담당자는 표지", 90.0), ("를 건다", 28.0)],
+        );
+        assert_eq!(cells[0], "감독은 작업 안전담당자가 한다");
+        assert_eq!(cells[1], "각 안전담당자는 표지를 건다");
     }
 
     #[test]

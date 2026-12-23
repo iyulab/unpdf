@@ -1078,6 +1078,7 @@ fn extract_page_with_tables_fn(
     // Both table detectors reason about where text starts and ends, so they must see
     // runs, not the fragments a producer happened to draw them in.
     let spans = super::layout::coalesce_runs(spans);
+    let words = std::sync::Arc::new(super::korean_words::KoreanWords::of(&spans));
 
     // Tables ruled across but not down: the rules bound them, the text's columns divide them.
     // Built after the spans are final, the same way a ruled grid's cells are filled.
@@ -1257,7 +1258,8 @@ fn extract_page_with_tables_fn(
             let lines = a.detect_headings_around_pub(lines, &ruled);
             let text_blocks = a.group_lines_into_blocks_around_pub(lines, &taken);
 
-            for block in text_blocks {
+            for mut block in text_blocks {
+                block.page_words = words.clone();
                 if !block.is_empty() {
                     let extent = Extent::of_block(&block);
                     let baseline = block.lines.first().map(|l| l.y).unwrap_or(0.0);
@@ -1292,7 +1294,8 @@ fn extract_page_with_tables_fn(
         blocks = merged.into_iter().map(|e| (e.block, e.heading)).collect();
     } else {
         let text_blocks = analyzer.extract_page_blocks(page_num)?;
-        for block in text_blocks {
+        for mut block in text_blocks {
+            block.page_words = words.clone();
             if !block.is_empty() {
                 let text = block.text();
                 log::debug!(
@@ -1710,6 +1713,25 @@ mod tests {
                 "화되었다."
             ]),
             "기준금리를 연 3.50%에서 유지하였다. 물가가 둔화되었다."
+        );
+    }
+
+    /// Nothing in the lines' shape says where the words end; the page's own words do.
+    #[test]
+    fn a_korean_word_the_page_writes_whole_elsewhere_is_joined() {
+        use super::super::korean_words::KoreanWords;
+        let mut block = block_of(&["신청은 미리 금융", "위원회에 한다"]);
+        assert_eq!(joined_block(&block), "신청은 미리 금융 위원회에 한다");
+        let page = block_of(&["이 경우 금융위원회는 여부를 정한다"]);
+        block.page_words = std::sync::Arc::new(KoreanWords::of(&page.lines[0].spans));
+        assert_eq!(joined_block(&block), "신청은 미리 금융위원회에 한다");
+    }
+
+    #[test]
+    fn a_particle_joins_the_word_above_it() {
+        assert_eq!(
+            joined(&["현재의 기준금리", "를 유지"]),
+            "현재의 기준금리를 유지"
         );
     }
 
