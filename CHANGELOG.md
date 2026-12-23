@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.59.2 — 2026-12-23
+
+### Fixed
+
+- **An article title that is the last line of its page is a heading.** The number and parenthesized title of a Korean
+  article (`제7조(반출)`), set in the body's own size, was a heading only with its text under it. At the foot of a page
+  or a column the text is on the next one, and the title came out as body text. What stands above it decides there: it
+  is a heading after a chapter title, after a closed sentence, and after a line with room left at its end.
+
 ## 0.59.1 — 2026-12-23
 
 ### Changed

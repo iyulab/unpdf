@@ -2647,13 +2647,19 @@ impl<'a> LayoutAnalyzer<'a> {
                 (0..i).rev().find(|&j| !titled[j]).map(|j| &settings[j]),
                 body_size,
             ) || (!lists_contents
-                && is_clause_title(
-                    trimmed,
-                    line,
-                    settings.get(i + 1),
-                    texts.get(i + 1).map_or("", String::as_str),
-                    body_size,
-                ))
+                && is_clause_title(trimmed, line, body_size)
+                && match i + 1 {
+                    // The line after it in the list is higher on the page: the next column.
+                    j if j < ys.len() && ys[j] <= line.y => {
+                        clause_text_follows(line, &settings[j], &texts[j], body_size)
+                    }
+                    // At the foot of a page or a column, what it stands over is not in reach.
+                    _ => {
+                        i == 0
+                            || titled[i - 1]
+                            || clause_may_start_after(&texts[i - 1], &settings[i - 1], &settings)
+                    }
+                })
             {
                 (3, HeadingSign::RunIn)
             } else {
@@ -3074,29 +3080,51 @@ fn opens_a_clause(text: &str) -> bool {
     CLAUSE.is_match(text)
 }
 
-/// Whether `line` is the title of an article and nothing else -- `제3조(점검)`, `제3조의2 (점검)` --
-/// over text that starts under it and runs further. The number and the parenthesized title are how
-/// Korean regulations head an article, so they say it where the type does not: set in the body's
-/// size in a face with no bold.
-fn is_clause_title(
-    text: &str,
-    line: &TextLine,
-    below: Option<&LineSetting>,
-    text_below: &str,
-    body_size: f32,
-) -> bool {
+/// Whether `text` is the number and title of an article and nothing else: `제3조(점검)`,
+/// `제3조의2 (점검)`.
+fn names_an_article(text: &str) -> bool {
     static TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"^제\s?\d{1,4}\s?조(?:의\s?\d+)?\s?[(（][^()（）]{1,40}[)）]$").unwrap()
     });
-    let size = line.font_size;
     TITLE.is_match(text.trim())
-        && size >= body_size - 0.5
-        && !opens_a_clause(text_below)
-        && below.is_some_and(|l| {
-            (l.size - body_size).abs() <= 1.0
-                && (l.left - line.x).abs() <= size * 2.0
-                && l.right > line.ink_right() + size
-        })
+}
+
+/// Whether `line` can be the title of an article: the number and the parenthesized title are how
+/// Korean regulations head one, so they say it where the type does not, set in the body's size in
+/// a face with no bold. What stands around it has to agree: [`clause_text_follows`], or at the
+/// foot of a page [`clause_may_start_after`].
+fn is_clause_title(text: &str, line: &TextLine, body_size: f32) -> bool {
+    line.font_size >= body_size - 0.5 && names_an_article(text)
+}
+
+/// Whether the line `below` an article's title `line` is the article's text: it starts under the
+/// title, runs further, and is no clause of its own.
+fn clause_text_follows(
+    line: &TextLine,
+    below: &LineSetting,
+    text_below: &str,
+    body_size: f32,
+) -> bool {
+    let size = line.font_size;
+    !opens_a_clause(text_below)
+        && (below.size - body_size).abs() <= 1.0
+        && (below.left - line.x).abs() <= size * 2.0
+        && below.right > line.ink_right() + size
+}
+
+/// Whether an article can start after the line `above`: that line closes its sentence or leaves
+/// room at its end, so what follows is not the rest of it, and it is not itself an article's title
+/// (a list of them). `settings` are the page's lines: a full one ends at the furthest edge of those
+/// over or under it, not at another column's.
+fn clause_may_start_after(text: &str, above: &LineSetting, settings: &[LineSetting]) -> bool {
+    let edge = settings
+        .iter()
+        .filter(|l| l.left < above.right && above.left < l.right)
+        .map(|l| l.right)
+        .fold(f32::MIN, f32::max);
+    !names_an_article(text)
+        && (text.ends_with(['.', '!', '?', '。', '！', '？'])
+            || above.right + above.size * 3.0 < edge)
 }
 
 /// Whether `prev` is the last line of its paragraph, by how it ends: a closed sentence that
@@ -5790,6 +5818,39 @@ mod tests {
             "제4조(반출)의 규정은 준용하지 않는 것으로 한다."
         ));
         assert!(!headed("제3조(점검)", "준용한다."));
+    }
+
+    /// The text of an article whose title is the last line of its page is on the next page.
+    #[test]
+    fn an_article_title_at_the_foot_of_a_page_is_a_heading() {
+        let headed = |above: &str, above_size: f32, title: &str, next_column: bool| {
+            let full = "담당자는 분기마다 장비를 점검하고 그 결과를 빠짐없이 대장에 적는다.";
+            let mut lines = vec![
+                span_line(&[(full, 0.0, 130.0, 11.0)]),
+                span_line(&[(above, 0.0, 100.0, above_size)]),
+                span_line(&[(title, 0.0, 70.0, 11.0)]),
+            ];
+            if next_column {
+                lines.push(span_line(&[(full, 500.0, 130.0, 11.0)]));
+            }
+            LayoutAnalyzer::detect_headings(&body_11pt_stats(), lines)[2].is_heading
+        };
+        let title = "제7조(반출)";
+        for next_column in [false, true] {
+            assert!(headed("제2장 관리", 16.0, title, next_column));
+            assert!(headed("장비는 보관실에 둔다.", 11.0, title, next_column));
+            assert!(headed("2. 그 밖의 사항", 11.0, title, next_column));
+            // The end of a sentence that runs over the line, and a list of articles.
+            let open = "장비를 밖으로 가져갈 때에는 담당자의 승인을 미리 받아야 하며 절차는";
+            assert!(!headed(open, 11.0, title, next_column));
+            assert!(!headed("제6조(보관)", 11.0, title, next_column));
+            assert!(!headed(
+                "장비는 보관실에 둔다.",
+                11.0,
+                "제7조(반출)에 따른다",
+                next_column
+            ));
+        }
     }
 
     fn body_11pt_stats() -> FontStatistics {
