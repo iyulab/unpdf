@@ -26,6 +26,10 @@
 - **Tables without rules whose columns are narrow or close together.** Columns had to start 20 points apart, and rows
   whose cells hold several words with even room between them passed for lines of text. Rows that start their cells at the
   same places after cells that end at different ones are a table now, whatever the room.
+- **Paragraphs of one line each are kept apart.** Where every paragraph of a page is a single line, the space between
+  them passed for its line spacing and they were joined into one. A line set off by more than 1.8 times the type size, on
+  which the next word would still have fitted, ends its paragraph; the full lines of double-spaced text do not.
+- **A first line indented by more than 40 points stays with its paragraph**, where it runs on to the edge.
 - **A paragraph set against a table without rules is not its rows.** It starts where the first column does, and its
   lines became rows of one cell; a line that runs on past the table's last column ends the table.
 - **Characters missing from files printed on macOS, and from ligatures.** A `ToUnicode` map may write one glyph's several

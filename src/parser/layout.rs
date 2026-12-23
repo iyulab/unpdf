@@ -2919,16 +2919,26 @@ impl<'a> LayoutAnalyzer<'a> {
             let parted = tables
                 .iter()
                 .any(|t| t.parts(&LinePlace::of(prev_line), &LinePlace::of(&line)));
+            let full = ends_at_its_columns_edge(&rights, &sizes, i - 1);
             let should_break = parted
-                || ends_a_paragraph(
-                    prev_line,
-                    &line,
-                    column_right,
-                    ends_at_its_columns_edge(&rights, &sizes, i - 1),
-                )
+                || ends_a_paragraph(prev_line, &line, column_right, full)
+                || (!full
+                    && !prev_line.is_heading
+                    && !line.is_heading
+                    && !ends_at_the_regions_edge(&rights, &sizes, i - 1)
+                    && is_set_off_with_room_left(prev_line, &line, column_right))
                 || prev_line.is_rotated()
                 || line.is_rotated()
-                || Self::should_break_block(prev_line, &line, avg_spacing, local_pitch, prev_wraps);
+                || Self::should_break_block(
+                    prev_line,
+                    &line,
+                    avg_spacing,
+                    local_pitch,
+                    prev_wraps,
+                    // Below a full line, a line set further in hangs from it and opens nothing.
+                    current_block_lines.len() == 1
+                        && (i < 2 || column_right - rights[i - 2] >= sizes[i - 2] * FLUSH_EM),
+                );
 
             if should_break {
                 // Create block from current lines
@@ -3078,7 +3088,14 @@ impl<'a> LayoutAnalyzer<'a> {
         avg_spacing: f32,
         local_pitch: Option<f32>,
         prev_wraps: bool,
+        prev_opens_paragraph: bool,
     ) -> bool {
+        /// The deepest indent of a first line, as a share of its length. What is centered or
+        /// ends at the right is set further in.
+        const FIRST_LINE_INDENT: f32 = 0.25;
+        /// The widest space within a line of text, in multiples of the font size. The one before
+        /// the number of an equation is wider.
+        const SPACE_WITHIN_EM: f32 = 2.0;
         // Heading always starts a new block, UNLESS the previous line is
         // also a heading of the same size sitting close by (within ~2x
         // line-height). This merges decorative stacked titles on covers —
@@ -3176,8 +3193,19 @@ impl<'a> LayoutAnalyzer<'a> {
 
         // Significant left margin change (indentation) — raised from 20pt
         // to 40pt so minor indent variation within a Hancom bullet list
-        // doesn't start a new block per line.
-        if (prev_line.x - curr_line.x).abs() > 40.0 {
+        // doesn't start a new block per line. A first line that runs to the edge goes on below,
+        // however deep it is indented; after the lines that hang below one, a line further left
+        // is the next entry.
+        let first_line_indent = prev_opens_paragraph
+            && prev_wraps
+            && prev_line.x - curr_line.x
+                <= (prev_line.ink_right() - prev_line.x) * FIRST_LINE_INDENT
+            && curr_line.x < prev_line.x
+            && prev_line
+                .spans
+                .windows(2)
+                .all(|s| s[1].x - (s[0].x + s[0].width) <= prev_line.font_size * SPACE_WITHIN_EM);
+        if (prev_line.x - curr_line.x).abs() > 40.0 && !first_line_indent {
             return true;
         }
 
@@ -3255,9 +3283,6 @@ fn clause_may_start_after(text: &str, above: &LineSetting, settings: &[LineSetti
 /// A line that opens with a clause number ([`opens_a_clause`]) needs no such room: after a closed
 /// sentence it is the next clause.
 fn ends_a_paragraph(prev: &TextLine, next: &TextLine, column_right: f32, full: bool) -> bool {
-    /// Room beyond the next word, in multiples of the font size: its word space, and slack for
-    /// a width estimated from the characters.
-    const ROOM_TO_SPARE_EM: f32 = 1.0;
     let text = prev.text();
     let end = text.trim_end();
     let closed = end.ends_with(['.', '!', '?', '。', '！', '？']) && !ends_with_an_initial(end);
@@ -3276,9 +3301,44 @@ fn ends_a_paragraph(prev: &TextLine, next: &TextLine, column_right: f32, full: b
     if next_text.trim_start().starts_with(char::is_lowercase) {
         return false;
     }
+    has_room_for_the_next_word(prev, next, column_right)
+}
+
+/// Whether the first word of `next` would have fitted on the line of `prev`, which could run on
+/// to `column_right`.
+fn has_room_for_the_next_word(prev: &TextLine, next: &TextLine, column_right: f32) -> bool {
+    /// Room beyond the next word, in multiples of the font size: its word space, and slack for
+    /// a width estimated from the characters.
+    const ROOM_TO_SPARE_EM: f32 = 1.0;
+    let next_text = next.text();
     let word = next_text.split_whitespace().next().unwrap_or_default();
     let word_width = estimate_text_width(word, next.font_size);
     column_right - prev.ink_right() > word_width + next.font_size * ROOM_TO_SPARE_EM
+}
+
+/// Whether `next` stands further below `prev` than single-spaced lines do, and the first word of
+/// it would have fitted on `prev`.
+///
+/// On a page of one-line paragraphs every space between lines is paragraph spacing, so no pitch
+/// around them says that it is wide. Against the type size it is, as it is between the lines of
+/// double-spaced text -- which are full. That is set at a usual measure, so where the lines around
+/// are all short, the line could have run on to a short measure's edge at least.
+fn is_set_off_with_room_left(prev: &TextLine, next: &TextLine, column_right: f32) -> bool {
+    /// The distance between lines, in multiples of the font size, from which they may be set off.
+    const SET_OFF_EM: f32 = 1.8;
+    /// A short measure, in multiples of the font size: some fifty characters.
+    const SHORT_MEASURE_EM: f32 = 25.0;
+    let size = prev.font_size.max(next.font_size);
+    let measured = |line: &TextLine| line.spans.iter().all(|s| s.width_measured);
+    if prev.y - next.y <= size * SET_OFF_EM || !measured(prev) || !measured(next) {
+        return false;
+    }
+    !next.text().trim_start().starts_with(char::is_lowercase)
+        && has_room_for_the_next_word(
+            prev,
+            next,
+            column_right.max(prev.x + size * SHORT_MEASURE_EM),
+        )
 }
 
 /// Whether line `i` ends where lines around it end -- `rights` are the right ends of a region's
@@ -3293,6 +3353,18 @@ fn ends_at_its_columns_edge(rights: &[f32], sizes: &[f32], i: usize) -> bool {
         .filter(|&j| j != i && (rights[j] - rights[i]).abs() <= sizes[i] * EDGE_EM)
         .count()
         >= 2
+}
+
+/// Whether line `i` ends where other lines of its region end, and few reach further -- the edge its
+/// full lines share, wherever they are: the full line of a two-line paragraph has none beside it.
+fn ends_at_the_regions_edge(rights: &[f32], sizes: &[f32], i: usize) -> bool {
+    /// How far apart two ends at one edge are, in multiples of the font size.
+    const EDGE_EM: f32 = 0.3;
+    let slack = sizes[i] * EDGE_EM;
+    let at_it = rights.iter().filter(|&&r| (r - rights[i]).abs() <= slack);
+    let beyond = rights.iter().filter(|&&r| r > rights[i] + slack).count();
+    // The line itself is one of them.
+    at_it.count() >= 3 && beyond * 4 <= rights.len()
 }
 
 /// Whether `text` ends with a person's initial -- `P. Malini, E.` -- whose period ends no sentence.
@@ -5550,6 +5622,121 @@ mod tests {
             ("and runs on to its own end", 150.0),
         ]));
         assert_eq!(blocks.len(), 1);
+    }
+
+    /// Lines at 10 pt, `pitch` apart: text, left and right end.
+    fn lines_set(pitch: f32, lines: &[(&str, f32, f32)]) -> usize {
+        let lines = lines
+            .iter()
+            .enumerate()
+            .map(|(i, &(text, left, right))| {
+                TextLine::from_spans(vec![TextSpan {
+                    width: right - left,
+                    width_measured: true,
+                    ..TextSpan::new(
+                        text.to_string(),
+                        left,
+                        700.0 - pitch * i as f32,
+                        10.0,
+                        "Helvetica".to_string(),
+                    )
+                }])
+            })
+            .collect();
+        LayoutAnalyzer::group_lines_into_blocks(lines).len()
+    }
+
+    #[test]
+    fn one_line_paragraphs_set_apart_stay_apart() {
+        let paragraphs = [
+            ("First comes the one thing", 0.0, 120.0),
+            ("Then comes another", 0.0, 85.0),
+            ("And one more after these", 0.0, 112.0),
+        ];
+        assert_eq!(lines_set(26.0, &paragraphs), 3);
+        assert_eq!(lines_set(26.0, &paragraphs[..2]), 2);
+        // Set as close as the lines of a paragraph, they are read as one.
+        assert_eq!(lines_set(12.0, &paragraphs), 1);
+    }
+
+    /// Double-spaced text is set apart as far as short paragraphs are; its lines are full.
+    #[test]
+    fn double_spaced_text_is_one_paragraph() {
+        assert_eq!(
+            lines_set(
+                24.0,
+                &[
+                    ("The lines of a manuscript stand far apart and", 0.0, 440.0),
+                    (
+                        "Yet each of them runs on to where the next word",
+                        0.0,
+                        436.0
+                    ),
+                    (
+                        "Would not have fitted, so that they are read on",
+                        0.0,
+                        440.0
+                    ),
+                    ("As one.", 0.0, 60.0),
+                ]
+            ),
+            1
+        );
+        // A narrow column: the one full line of a paragraph ends where those of the others do.
+        assert_eq!(
+            lines_set(
+                24.0,
+                &[
+                    ("A narrow column that", 0.0, 180.0),
+                    ("Goes on.", 0.0, 50.0),
+                    ("A second paragraph of", 0.0, 180.0),
+                    ("Goes on as well.", 0.0, 70.0),
+                    ("The third paragraph is", 0.0, 180.0),
+                    ("No other.", 0.0, 50.0),
+                ]
+            ),
+            3
+        );
+    }
+
+    #[test]
+    fn a_deep_first_line_indent_opens_a_paragraph_and_does_not_end_one() {
+        assert_eq!(
+            lines_set(
+                15.0,
+                &[
+                    ("The first line is indented by six characters", 62.0, 480.0),
+                    ("and the ones below it start at the margin and", 0.0, 480.0),
+                    ("run on.", 0.0, 40.0),
+                ]
+            ),
+            1
+        );
+        // Entries whose lines hang: the full line above the next entry is not a first line.
+        assert_eq!(
+            lines_set(
+                15.0,
+                &[
+                    (
+                        "An entry of a list of references, which runs on",
+                        0.0,
+                        480.0
+                    ),
+                    (
+                        "below its first line to the edge of the column.",
+                        62.0,
+                        480.0
+                    ),
+                    (
+                        "Another entry, which is set below the first one,",
+                        0.0,
+                        480.0
+                    ),
+                    ("and ends.", 62.0, 120.0),
+                ]
+            ),
+            4
+        );
     }
 
     /// "3. RECOLLECTION OF NATIONAL INITIATIVES" as a word processor fakes small caps: the
