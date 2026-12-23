@@ -48,7 +48,13 @@ const STANDARD_SUBTYPES: [&[u8]; 28] = [
 #[derive(Clone, Copy)]
 struct Unpainted;
 
-pub(crate) fn read_appearances(doc: &RawDocument, page: PageId) -> AnnotationAppearances {
+/// The appearances to paint for `page`'s annotations. `hidden` tells whether a dictionary's `/OC`
+/// entry leaves what it describes unpainted (ISO 32000-1 §8.11.3.3).
+pub(crate) fn read_appearances(
+    doc: &RawDocument,
+    page: PageId,
+    hidden: &dyn Fn(&PdfDict) -> bool,
+) -> AnnotationAppearances {
     let mut read = AnnotationAppearances::default();
     let Some(annotations) = doc
         .get_dict(page)
@@ -61,7 +67,7 @@ pub(crate) fn read_appearances(doc: &RawDocument, page: PageId) -> AnnotationApp
     let mut examined = HashMap::new();
     for value in annotations.iter().take(MAX_ANNOTATIONS) {
         let examine = || match doc.resolve(value).as_dict() {
-            Some(annotation) => appearance(doc, annotation),
+            Some(annotation) => appearance(doc, annotation, hidden),
             None => Ok(None),
         };
         let outcome = match value.as_reference() {
@@ -81,6 +87,7 @@ pub(crate) fn read_appearances(doc: &RawDocument, page: PageId) -> AnnotationApp
 fn appearance(
     doc: &RawDocument,
     annotation: &PdfDict,
+    hidden: &dyn Fn(&PdfDict) -> bool,
 ) -> Result<Option<AnnotationAppearance>, Unpainted> {
     let flags = dict_get(annotation, b"F")
         .and_then(|flags| doc.resolve(flags).as_i64())
@@ -91,6 +98,7 @@ fn appearance(
     if flags & (HIDDEN | NO_VIEW) != 0
         || (flags & INVISIBLE != 0 && !standard)
         || subtype == Some(b"Popup".as_slice())
+        || hidden(annotation)
     {
         return Ok(None);
     }
@@ -114,6 +122,9 @@ fn appearance(
     };
     let id = entry.as_reference().ok_or(Unpainted)?;
     let stream = doc.resolve(entry).as_stream().ok_or(Unpainted)?;
+    if hidden(&stream.dict) {
+        return Ok(None);
+    }
     let rect = dict_get(annotation, b"Rect")
         .and_then(|rect| rectangle_from_array(doc, rect))
         .ok_or(Unpainted)?;

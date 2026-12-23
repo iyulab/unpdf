@@ -753,6 +753,8 @@ pub struct PageFacts {
     pub omitted_page_number_chars: u32,
     /// Text runs the clipping path or the page box hides entirely.
     pub clipped_text_runs: u32,
+    /// Non-whitespace characters of text in layers the document leaves off, left out of the text.
+    pub hidden_layer_text_chars: u32,
     /// Text runs whose text is only whitespace.
     pub blank_text_runs: u32,
     /// Path-filling operators: `f`, `F`, `f*`, `B`, `B*`, `b` and `b*`.
@@ -1859,6 +1861,7 @@ impl<'a> LayoutAnalyzer<'a> {
         let mut bilevel_rects: Vec<Bounds> = Vec::new();
         let mut rotated_text_runs = 0u32;
         let mut clipped_text_runs = 0u32;
+        let mut hidden_layer_text_chars = 0usize;
         let mut blank_text_runs = 0u32;
         let mut margin_text_chars = 0usize;
         let mut fill_op_count = 0u32;
@@ -1886,7 +1889,9 @@ impl<'a> LayoutAnalyzer<'a> {
             // 페이지 판별용 오퍼레이터 통계 — 아래 본 match 의 가드 조건과
             // 무관하게 항상 집계한다 (`Do` arm 은 page_area 가드가 있음).
             match op.operator.as_str() {
-                "Tj" | "TJ" | "'" | "\"" => self.text_op_count.set(self.text_op_count.get() + 1),
+                "Tj" | "TJ" | "'" | "\"" if !op.hidden => {
+                    self.text_op_count.set(self.text_op_count.get() + 1)
+                }
                 "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
                     fill_op_count += 1;
                     painted.paint();
@@ -2257,8 +2262,12 @@ impl<'a> LayoutAnalyzer<'a> {
 
                         // A run the clip hides entirely shows nothing — the margin text of a
                         // larger page placed onto a smaller one, a form's content beyond its box.
-                        if !clip.admits(&run_bounds((x, y), end, effective_size)) {
-                            if !text.trim().is_empty() {
+                        // So does one of a layer the document leaves off.
+                        if op.hidden || !clip.admits(&run_bounds((x, y), end, effective_size)) {
+                            if op.hidden {
+                                hidden_layer_text_chars +=
+                                    text.chars().filter(|c| !c.is_whitespace()).count();
+                            } else if !text.trim().is_empty() {
                                 clipped_text_runs += 1;
                             }
                             if let Some(run) = advance {
@@ -2394,6 +2403,7 @@ impl<'a> LayoutAnalyzer<'a> {
         facts.painted_text_chars = (total_chars - invisible_chars) as u32;
         facts.margin_text_chars = margin_text_chars as u32;
         facts.clipped_text_runs = clipped_text_runs;
+        facts.hidden_layer_text_chars = u32::try_from(hidden_layer_text_chars).unwrap_or(u32::MAX);
         facts.blank_text_runs = blank_text_runs;
         facts.fill_op_count = fill_op_count;
         facts.undecoded_text_codes = undecoded_text_codes;

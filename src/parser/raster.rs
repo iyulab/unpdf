@@ -1193,13 +1193,13 @@ impl Painter<'_> {
                     self.clip_in(path.as_ref(), FillRule::Winding, Transform::identity());
                 }
             }
-            "Tj" | "'" => self.show(op.operands.get(..1).unwrap_or(&[])),
+            "Tj" | "'" => self.show(op.operands.get(..1).unwrap_or(&[]), op.hidden),
             "TJ" => {
                 if let Some(PdfValue::Array(items)) = op.operands.first() {
-                    self.show(items);
+                    self.show(items, op.hidden);
                 }
             }
-            "\"" => self.show(op.operands.get(2..3).unwrap_or(&[])),
+            "\"" => self.show(op.operands.get(2..3).unwrap_or(&[]), op.hidden),
             _ => {}
         }
     }
@@ -1262,12 +1262,18 @@ impl Painter<'_> {
 
     /// Paint the strings and position adjustments of a text-showing operator, advancing the
     /// text matrix as text extraction does.
-    fn show(&mut self, items: &[PdfValue]) {
+    /// Show a text run; a `hidden` one (its layer is off) only moves the text position.
+    fn show(&mut self, items: &[PdfValue], hidden: bool) {
         let Some(key) = self.state.text.font.clone() else {
-            self.show_without_font(items);
+            if !hidden {
+                self.show_without_font(items);
+            }
             return;
         };
-        let text = self.state.text.params.clone();
+        let mut text = self.state.text.params.clone();
+        if hidden {
+            text.render_mode = 3;
+        }
         let scope = ResourceScope {
             page: self.page,
             form: key.0,

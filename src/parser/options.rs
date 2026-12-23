@@ -56,6 +56,13 @@ pub struct ParseOptions {
     /// `PageFacts::omitted_page_number_chars`, with the page numbers that are always dropped.
     pub omit_running_heads: bool,
 
+    /// Whether to read the layers (optional content) the document leaves off as if they were on.
+    ///
+    /// `false` by default: their text, images and ruling lines are left out, as a viewer does not
+    /// show them when it opens the file, and `PageFacts::hidden_layer_text_chars` counts the text.
+    /// Rendered pages follow the same setting.
+    pub include_hidden_layers: bool,
+
     /// VLM-based image understanding — text/table scans get structured extraction,
     /// other images get a context-aware description filled into `alt_text`.
     /// `None` (the default) leaves parsing unchanged; the AI endpoint is only
@@ -83,6 +90,12 @@ impl ParseOptions {
     /// Omit or keep a page's running heads and feet (default: keep).
     pub fn with_omit_running_heads(mut self, enabled: bool) -> Self {
         self.omit_running_heads = enabled;
+        self
+    }
+
+    /// Read or leave out the layers the document leaves off (default: leave out).
+    pub fn with_hidden_layers(mut self, include: bool) -> Self {
+        self.include_hidden_layers = include;
         self
     }
 
@@ -175,6 +188,7 @@ impl Default for ParseOptions {
             password: None,
             suppress_low_confidence_ocr: true,
             omit_running_heads: false,
+            include_hidden_layers: false,
             #[cfg(feature = "ai")]
             ai: None,
         }

@@ -301,7 +301,7 @@ fn detect_scan_pdf(
         };
         for op in &painted.ops {
             match op.operator.as_str() {
-                "Tj" | "TJ" | "'" | "\"" => return false, // Text found — not a scan PDF
+                "Tj" | "TJ" | "'" | "\"" if !op.hidden => return false, // Text found — not a scan PDF
                 // An XObject or an inline image (`BI`) — a scan stored either way.
                 "Do" | "BI" => image_ops += 1,
                 _ => {}
@@ -418,6 +418,8 @@ where
         parallel: opts.parallel,
         suppress_low_confidence_ocr: opts.suppress_low_confidence_ocr,
         omit_running_heads: opts.omit_running_heads,
+        // Settled when the document was opened: the backend reads the layers or leaves them out.
+        include_hidden_layers: false,
         // AI post-processing runs once over the assembled `Document` in
         // `PdfParser::parse` (see `ai_wiring`), not per-page here — `extract_resources`
         // above already carries whatever image-byte decoding it forced.

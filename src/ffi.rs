@@ -526,6 +526,7 @@ pub unsafe extern "C" fn unpdf_parse_bytes(data: *const u8, len: usize) -> *mut 
 ///   "password": string,
 ///   "suppress_low_confidence_ocr": bool,
 ///   "omit_running_heads": bool,
+///   "include_hidden_layers": bool,
 ///   "ai_base_url": string,
 ///   "ai_api_key": string,
 ///   "ai_model": string,
@@ -553,6 +554,7 @@ struct FfiParseOptions {
     password: Option<String>,
     suppress_low_confidence_ocr: Option<bool>,
     omit_running_heads: Option<bool>,
+    include_hidden_layers: Option<bool>,
     ai_base_url: Option<String>,
     ai_api_key: Option<String>,
     ai_model: Option<String>,
@@ -630,6 +632,9 @@ impl TryFrom<FfiParseOptions> for ParseOptions {
         }
         if let Some(v) = ffi.omit_running_heads {
             options.omit_running_heads = v;
+        }
+        if let Some(v) = ffi.include_hidden_layers {
+            options.include_hidden_layers = v;
         }
 
         #[cfg(feature = "ai")]
@@ -1104,7 +1109,8 @@ unparser_shared::export_string_getter!(
     /// "undecodable_content_streams":N,"image_coverage":F,"bilevel_image_coverage":F,
     /// "rotated_text_runs":N,
     /// "invisible_text_chars":N,"painted_text_chars":N,"margin_text_chars":N,
-    /// "omitted_page_number_chars":N,"clipped_text_runs":N,"link_annotations_incomplete":bool,
+    /// "omitted_page_number_chars":N,"clipped_text_runs":N,"hidden_layer_text_chars":N,
+    /// "link_annotations_incomplete":bool,
     /// "blank_text_runs":N,"ruled_grids":N,"ruled_tables":N,"reading_regions":N,"column_count":N,
     /// "ambiguous_layout_regions":N}`.
     ///
@@ -1171,6 +1177,8 @@ unparser_shared::export_string_getter!(
     ///   reading or indexing clears all page links.
     /// - `clipped_text_runs`: text runs the clipping path or the page box hides entirely.
     ///   Their text is left out.
+    /// - `hidden_layer_text_chars`: non-whitespace characters of text in layers the document
+    ///   leaves off, left out unless `include_hidden_layers` is set.
     /// - `blank_text_runs`: text runs whose text is only whitespace.
     /// - `ruled_grids` / `ruled_tables`: ruling-line grids drawn on the page, and tables
     ///   built from them. More grids than tables means a drawn grid produced no table.
@@ -1225,6 +1233,7 @@ unparser_shared::export_string_getter!(
             "omitted_page_number_chars": page.omitted_page_number_chars,
             "link_annotations_incomplete": page.link_annotations_incomplete,
             "clipped_text_runs": page.clipped_text_runs,
+            "hidden_layer_text_chars": page.hidden_layer_text_chars,
             "blank_text_runs": page.blank_text_runs,
             "ruled_grids": page.ruled_grids,
             "ruled_tables": page.ruled_tables,

@@ -134,7 +134,7 @@ UnpdfDocument* unpdf_parse_bytes(const uint8_t* data, size_t len);
  *     "extract_resources": bool, "min_image_dimension": number, "parallel": bool,
  *     "pages": "all" | { "range": { "from": n, "to": n } } | { "pages": [n, ...] },
  *     "password": string, "suppress_low_confidence_ocr": bool,
- *     "omit_running_heads": bool,
+ *     "omit_running_heads": bool, "include_hidden_layers": bool,
  *     "ai_base_url": string, "ai_api_key": string, "ai_model": string,
  *     "ai_image_scope": "all" | "low_confidence_pages_only" }
  *
@@ -307,7 +307,8 @@ char* unpdf_get_extraction_quality(const UnpdfDocument* doc);
  *  "rotated_text_runs":N,
  *  "invisible_text_chars":N,"painted_text_chars":N,"margin_text_chars":N,
  *  "omitted_page_number_chars":N,"link_annotations_incomplete":bool,
- *  "clipped_text_runs":N,"blank_text_runs":N,"ruled_grids":N,"ruled_tables":N,
+ *  "clipped_text_runs":N,"hidden_layer_text_chars":N,"blank_text_runs":N,
+ *  "ruled_grids":N,"ruled_tables":N,
  *  "reading_regions":N,"column_count":N,"ambiguous_layout_regions":N}
  *
  * suppressed_text_runs and undecodable_content_streams are this page's share
@@ -351,7 +352,9 @@ char* unpdf_get_extraction_quality(const UnpdfDocument* doc);
  * association was unresolved: text and proven links remain, unless incomplete
  * annotation reading or indexing made their overlap priority unknown.
  * clipped_text_runs counts text runs the clipping path or the page box hides
- * entirely, left out; blank_text_runs, text runs that are only whitespace.
+ * entirely, left out; hidden_layer_text_chars, characters of text in layers the
+ * document leaves off, left out unless include_hidden_layers is set;
+ * blank_text_runs, text runs that are only whitespace.
  * ruled_grids / ruled_tables: ruling-line grids drawn, tables built from them.
  * reading_regions: text regions read one after another; column_count: the
  * most of them side by side at any height; ambiguous_layout_regions: regions

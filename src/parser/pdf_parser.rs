@@ -96,10 +96,10 @@ impl PdfParser {
         // Decryption is attempted inside RawDocument::load_with_password(): the empty
         // password first, then `options.password` if one was given. If we get here, the PDF
         // is usable (either not encrypted, or decrypted).
-        let backend: Box<dyn PdfBackend> = Box::new(RawBackend::load_file_with_password(
-            path,
-            options.password.as_deref(),
-        )?);
+        let backend: Box<dyn PdfBackend> = Box::new(
+            RawBackend::load_file_with_password(path, options.password.as_deref())?
+                .with_hidden_layers(options.include_hidden_layers),
+        );
 
         Ok(Self { backend, options })
     }
@@ -111,10 +111,10 @@ impl PdfParser {
 
     /// Parse a PDF from bytes with custom options.
     pub fn from_bytes_with_options(data: &[u8], options: ParseOptions) -> Result<Self> {
-        let backend: Box<dyn PdfBackend> = Box::new(RawBackend::load_bytes_with_password(
-            data,
-            options.password.as_deref(),
-        )?);
+        let backend: Box<dyn PdfBackend> = Box::new(
+            RawBackend::load_bytes_with_password(data, options.password.as_deref())?
+                .with_hidden_layers(options.include_hidden_layers),
+        );
         Ok(Self { backend, options })
     }
 
@@ -125,10 +125,10 @@ impl PdfParser {
 
     /// Parse a PDF from a reader with custom options.
     pub fn from_reader_with_options<R: Read>(reader: R, options: ParseOptions) -> Result<Self> {
-        let backend: Box<dyn PdfBackend> = Box::new(RawBackend::load_reader_with_password(
-            reader,
-            options.password.as_deref(),
-        )?);
+        let backend: Box<dyn PdfBackend> = Box::new(
+            RawBackend::load_reader_with_password(reader, options.password.as_deref())?
+                .with_hidden_layers(options.include_hidden_layers),
+        );
         Ok(Self { backend, options })
     }
 
@@ -338,6 +338,7 @@ pub(crate) fn parse_single_page(
         page.margin_text_chars = facts.margin_text_chars;
         page.omitted_page_number_chars = facts.omitted_page_number_chars;
         page.clipped_text_runs = facts.clipped_text_runs;
+        page.hidden_layer_text_chars = facts.hidden_layer_text_chars;
         page.blank_text_runs = facts.blank_text_runs;
         page.fill_op_count = facts.fill_op_count;
         page.undecoded_text_codes = facts.undecoded_text_codes;

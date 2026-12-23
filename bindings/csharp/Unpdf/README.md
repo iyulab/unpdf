@@ -287,7 +287,8 @@ coded images make up — a black-and-white scan, not a photograph), `RotatedText
 `InvisibleTextChars` / `PaintedTextChars` (characters drawn in a
 rendering mode that paints nothing, still counted when the OCR layer was dropped, and in
 one that paints them), `MarginTextChars` (painted characters in the top or bottom tenth
-of the page, where running heads and page numbers sit), `ClippedTextRuns` (text the
+of the page, where running heads and page numbers sit), `HiddenLayerTextChars` (text of layers the
+document leaves off, left out unless `IncludeHiddenLayers` is set), `ClippedTextRuns` (text the
 clipping path hides), `BlankTextRuns` (runs that are only whitespace), `RuledGrids` /
 `RuledTables` (ruling-line grids drawn vs. tables built from them), `ReadingRegions`,
 `ColumnCount` and `AmbiguousLayoutRegions` (regions read across although their text

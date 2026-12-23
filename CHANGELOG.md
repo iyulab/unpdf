@@ -8,6 +8,15 @@
   `linux-musl-arm64` and `win-arm64` -- the first is what a container on an Apple Silicon machine runs, where loading
   the library failed -- and each release has a command-line binary and a C-ABI library for them. The Linux (glibc)
   library asks for glibc 2.35, as the x64 one does.
+- **`include_hidden_layers`** reads the layers a document leaves off, and a page's `hidden_layer_text_chars` counts the
+  text left out for being in one -- in every binding, and as `--include-hidden-layers` on the command line.
+
+### Changed
+
+- **Layers (optional content) the document leaves off are left out.** Their text, images and ruling lines were read as
+  part of the page, and drawn on a rendered one, although a viewer does not show them when it opens the file. The
+  default configuration decides (ISO 32000-1 §8.11): its group states, `/AS` usage for viewing, membership dictionaries
+  and visibility expressions; marked content, Form XObjects, images and annotations follow it.
 
 ## 0.59.3 — 2026-12-24
 

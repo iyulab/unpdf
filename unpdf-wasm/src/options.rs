@@ -52,6 +52,14 @@ impl ParseOptions {
         self
     }
 
+    /// Read the layers (optional content) the document leaves off as if they were on. Off by
+    /// default: a viewer does not show them when it opens the file.
+    #[wasm_bindgen(js_name = withHiddenLayers)]
+    pub fn with_hidden_layers(mut self, include: bool) -> Self {
+        self.inner = self.inner.with_hidden_layers(include);
+        self
+    }
+
     /// Minimum pixel width/height for an extracted image to be kept — images
     /// below this on either axis are dropped as decorative (logos, rule lines,
     /// tracking pixels). Default 64; `0` keeps every image regardless of size.
@@ -98,6 +106,13 @@ mod tests {
         assert!(!ParseOptions::new().inner.omit_running_heads);
         let opts = ParseOptions::new().with_omit_running_heads(true);
         assert!(opts.inner.omit_running_heads);
+    }
+
+    #[test]
+    fn test_parse_options_with_hidden_layers() {
+        assert!(!ParseOptions::new().inner.include_hidden_layers);
+        let opts = ParseOptions::new().with_hidden_layers(true);
+        assert!(opts.inner.include_hidden_layers);
     }
 
     #[wasm_bindgen_test]

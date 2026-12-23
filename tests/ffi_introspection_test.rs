@@ -89,6 +89,7 @@ fn page_stats_distinguishes_image_only_page() {
             "margin_text_chars",
             "omitted_page_number_chars",
             "clipped_text_runs",
+            "hidden_layer_text_chars",
             "blank_text_runs",
             "undecoded_text_codes",
             "suppressed_text_codes",

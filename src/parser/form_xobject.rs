@@ -14,6 +14,11 @@
 //! The form's `/BBox` clips what it paints, so it is emitted as a clip path (`re W n`) right
 //! after the matrix: a reader that follows clipping sees the form exactly as a viewer shows
 //! it, and one that does not is unaffected.
+//!
+//! Content of a layer the document leaves off (optional content, §8.11) is not painted: here its
+//! operators keep the graphics state they set, its text-showing operators are marked
+//! ([`ContentOp::hidden`]) and everything else it paints is left out. A form it paints is
+//! interpreted all the same, for its text to be counted.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -354,6 +359,10 @@ struct Expander<'a> {
     /// The forms being interpreted, outermost first: a form that paints one of them (itself
     /// included) would never finish.
     path: Vec<ObjectId>,
+    /// Whether the content being interpreted is painted from a layer that is off.
+    hidden: bool,
+    /// Whether the layer a `Properties` name stands for is off, by the form the name is in.
+    layers: HashMap<(Option<ObjectId>, Vec<u8>), bool>,
 }
 
 impl<'a> Expander<'a> {
@@ -365,6 +374,8 @@ impl<'a> Expander<'a> {
             forms_painted: 0,
             undecodable_streams: 0,
             path,
+            hidden: false,
+            layers: HashMap::new(),
         }
     }
 
@@ -374,16 +385,89 @@ impl<'a> Expander<'a> {
         form: Option<ObjectId>,
         emit: &mut Emit<'_>,
     ) -> ControlFlow<()> {
-        for op in ops {
-            if let Some(painted) = self.form_painted_by(op, form) {
-                self.paint_do(painted, form, emit)?;
-                continue;
+        let outer = self.hidden;
+        // What each marked-content sequence open in this stream found hidden before it: they
+        // nest, and one never reaches out of its stream (ISO 32000-1 §14.6.1).
+        let mut open = Vec::new();
+        let painted = ops.iter().try_for_each(|op| {
+            match op.operator.as_str() {
+                "BMC" | "BDC" => {
+                    open.push(self.hidden);
+                    self.hidden |= self.opens_hidden_layer(op, form);
+                }
+                "EMC" => self.hidden = open.pop().unwrap_or(outer),
+                _ => {}
             }
-            let mut op = op.clone();
-            op.form = form;
-            emit(op)?;
+            self.paint_operator(op, form, emit)
+        });
+        self.hidden = outer;
+        painted
+    }
+
+    fn paint_operator(
+        &mut self,
+        op: &ContentOp,
+        form: Option<ObjectId>,
+        emit: &mut Emit<'_>,
+    ) -> ControlFlow<()> {
+        let around = self.hidden;
+        if let ("Do", false, Some(PdfValue::Name(name))) =
+            (op.operator.as_str(), around, op.operands.first())
+        {
+            self.hidden = self.backend.hides_xobject(self.scope(form), name);
         }
-        ControlFlow::Continue(())
+        let painted = match self.form_painted_by(op, form) {
+            Some(painted) => self.paint_do(painted, form, emit),
+            None => match self.shown(op) {
+                Some(mut op) => {
+                    op.form = form;
+                    emit(op)
+                }
+                None => ControlFlow::Continue(()),
+            },
+        };
+        self.hidden = around;
+        painted
+    }
+
+    /// `op` as it takes effect: in a layer that is off, what it does besides painting.
+    fn shown(&self, op: &ContentOp) -> Option<ContentOp> {
+        let mut op = op.clone();
+        if !self.hidden {
+            return Some(op);
+        }
+        match op.operator.as_str() {
+            "Do" | "BI" | "sh" => return None,
+            // A path that is not painted still ends, and clips when `W` says so.
+            "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => op.operator = "n".into(),
+            "Tj" | "TJ" | "'" | "\"" => op.hidden = true,
+            _ => {}
+        }
+        Some(op)
+    }
+
+    /// Whether `op`, a `BMC` or `BDC`, opens content of a layer that is off.
+    fn opens_hidden_layer(&mut self, op: &ContentOp, form: Option<ObjectId>) -> bool {
+        let [PdfValue::Name(tag), PdfValue::Name(name)] = op.operands.as_slice() else {
+            return false;
+        };
+        if self.hidden || tag != b"OC" {
+            return false;
+        }
+        let key = (form, name.clone());
+        if let Some(&hidden) = self.layers.get(&key) {
+            return hidden;
+        }
+        let hidden = self.backend.hides_marked_content(self.scope(form), name);
+        self.layers.insert(key, hidden);
+        hidden
+    }
+
+    fn scope(&self, form: Option<ObjectId>) -> ResourceScope {
+        ResourceScope {
+            page: self.page,
+            form,
+        }
     }
 
     /// The form `op` paints, when it is a `Do` of one.
@@ -394,10 +478,7 @@ impl<'a> Expander<'a> {
         let Some(PdfValue::Name(name)) = op.operands.first() else {
             return None;
         };
-        let scope = ResourceScope {
-            page: self.page,
-            form,
-        };
+        let scope = self.scope(form);
         if let Some(id) = self.backend.form_xobject_id(scope, name) {
             return Some(Painted::Found(id));
         }
@@ -488,7 +569,9 @@ impl<'a> Expander<'a> {
             }
         }
 
-        if let Some(group) = form.group {
+        // A hidden group composites nothing.
+        let group = form.group.filter(|_| !self.hidden);
+        if let Some(group) = group {
             let flags = [(group.isolated, "I"), (group.knockout, "K")]
                 .into_iter()
                 .filter(|(set, _)| *set)
@@ -500,7 +583,7 @@ impl<'a> Expander<'a> {
         let painted = self.paint(ops, Some(form.id), emit);
         self.path.pop();
         painted?;
-        if form.group.is_some() {
+        if group.is_some() {
             emit(in_form(END_GROUP, Vec::new(), outer))?;
         }
 

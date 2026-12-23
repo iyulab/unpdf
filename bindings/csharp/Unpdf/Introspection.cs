@@ -310,6 +310,13 @@ public sealed class PageStats
     [JsonPropertyName("clipped_text_runs")]
     public uint ClippedTextRuns { get; init; }
 
+    /// <summary>
+    /// Non-whitespace characters of text in layers the document leaves off, which a viewer does
+    /// not show. Left out unless <see cref="ParseOptions.IncludeHiddenLayers"/> is set.
+    /// </summary>
+    [JsonPropertyName("hidden_layer_text_chars")]
+    public uint HiddenLayerTextChars { get; init; }
+
     /// <summary>Text runs whose text is only whitespace.</summary>
     [JsonPropertyName("blank_text_runs")]
     public uint BlankTextRuns { get; init; }

@@ -184,6 +184,12 @@ pub struct Page {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub clipped_text_runs: u32,
 
+    /// Non-whitespace characters of text in layers (optional content) the document leaves off:
+    /// a viewer does not show them when it opens the file, so they are left out of the text
+    /// unless `ParseOptions::include_hidden_layers` is set. Omitted from JSON when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden_layer_text_chars: u32,
+
     /// Text runs whose text is only whitespace: they space the words around them and show
     /// nothing of their own. A blank run the clip hides is in neither this count nor
     /// `clipped_text_runs`. Omitted from JSON when 0.
@@ -258,6 +264,7 @@ impl Page {
             omitted_page_number_chars: 0,
             link_annotations_incomplete: false,
             clipped_text_runs: 0,
+            hidden_layer_text_chars: 0,
             blank_text_runs: 0,
             undecoded_text_codes: 0,
             ruled_grids: 0,

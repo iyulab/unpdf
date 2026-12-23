@@ -140,7 +140,7 @@ def _native_error(lib: ctypes.CDLL) -> "UnpdfError":
 #: :func:`get_resource_data` read from), ``min_image_dimension`` (int, default 64 —
 #: images below this on either axis are dropped as decorative; 0 keeps every image),
 #: ``parallel`` (bool), ``password`` (str), ``suppress_low_confidence_ocr`` (bool),
-#: ``omit_running_heads`` (bool).
+#: ``omit_running_heads`` (bool), ``include_hidden_layers`` (bool).
 #: A key outside this list raises :class:`UnpdfError` with
 #: ``kind == ErrorKind.INVALID_ARGUMENT`` — a misspelled option fails rather than
 #: quietly keeping the default.
@@ -483,7 +483,9 @@ def get_page_stats(
         ``link_annotations_incomplete`` (a link bound or unresolved URI/text association;
         text and proven links remain unless annotation reading or indexing was incomplete),
         ``clipped_text_runs`` (text the clipping
-        path or the page box hides entirely, left out), ``blank_text_runs``
+        path or the page box hides entirely, left out),
+        ``hidden_layer_text_chars`` (characters of text in layers the document
+        leaves off, left out unless ``include_hidden_layers`` is set), ``blank_text_runs``
         (runs that are only whitespace),
         ``ruled_grids`` / ``ruled_tables`` (ruling-line grids drawn, tables built
         from them), ``reading_regions`` (text regions read one after another),

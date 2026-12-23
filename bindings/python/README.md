@@ -156,6 +156,8 @@ photograph), `rotated_text_runs`, `invisible_text_chars` / `painted_text_chars`
 the OCR layer was dropped, and in one that paints them), `margin_text_chars`
 (painted characters in the top or bottom tenth of the page, where running heads
 and page numbers sit), `clipped_text_runs` (text the clipping path hides),
+`hidden_layer_text_chars` (characters of text in layers the document leaves off,
+left out unless `include_hidden_layers` is set),
 `blank_text_runs` (runs that are only whitespace), `ruled_grids` /
 `ruled_tables` (ruling-line grids drawn vs. tables built from them),
 `reading_regions`, `column_count` and `ambiguous_layout_regions` (regions read
@@ -194,6 +196,7 @@ absent key keeps unpdf's own default:
 | `password` | `str` | — | Password for encrypted documents. |
 | `suppress_low_confidence_ocr` | `bool` | `True` | Drop an invisible OCR text layer whose recognized text is not readable. |
 | `omit_running_heads` | `bool` | `False` | Omit a page's running heads and feet (title, volume or date in the top and bottom margin), judged from that page's own layout; a footnote is kept. For a pipeline that handles one page at a time. |
+| `include_hidden_layers` | `bool` | `False` | Read the layers (optional content) the document leaves off as if they were on. By default they are left out, as a viewer does not show them when it opens the file, and `hidden_layer_text_chars` counts their text. |
 
 ```python
 info = unpdf.get_info("document.pdf", options={"extract_resources": True})

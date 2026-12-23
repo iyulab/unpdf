@@ -140,6 +140,10 @@ pub struct ContentOp {
     /// operations have had their forms expanded; `None` for the page's own content. Names
     /// among the operands resolve in [`ResourceScope`] `{ page, form }`.
     pub form: Option<ObjectId>,
+    /// Whether a text-showing operation belongs to a layer the document leaves off (ISO 32000-1
+    /// §8.11), once a page's operations have been expanded: it moves the text position and paints
+    /// nothing. Other painting operations of such a layer are left out of the expansion.
+    pub hidden: bool,
 }
 
 impl ContentOp {
@@ -149,6 +153,7 @@ impl ContentOp {
             operator: operator.into(),
             operands,
             form: None,
+            hidden: false,
         }
     }
 
@@ -912,6 +917,17 @@ pub trait PdfBackend: Send + Sync {
         self.page_content(page).map(PageContent::complete)
     }
 
+    /// Whether the optional content the `Properties` resource `name` names in `scope` belongs to
+    /// a layer the document leaves off (ISO 32000-1 §8.11). Defaults to showing everything.
+    fn hides_marked_content(&self, _scope: ResourceScope, _name: &[u8]) -> bool {
+        false
+    }
+
+    /// Whether the XObject `name` names in `scope` has an `/OC` entry that hides it.
+    fn hides_xobject(&self, _scope: ResourceScope, _name: &[u8]) -> bool {
+        false
+    }
+
     /// Parse raw content stream bytes into a sequence of operations.
     fn decode_content(&self, data: &[u8]) -> Result<Vec<ContentOp>>;
 
@@ -1288,6 +1304,7 @@ pub fn get_number_from_value(val: &PdfValue) -> Option<f32> {
 // RawBackend — concrete implementation backed by custom parser
 // ---------------------------------------------------------------------------
 
+use super::optional_content::HiddenLayers;
 use super::raw::content as raw_content;
 use super::raw::stream as raw_stream;
 use super::raw::tokenizer::{
@@ -1299,9 +1316,29 @@ use super::raw::RawDocument;
 pub struct RawBackend {
     doc: RawDocument,
     font_resolver: RawFontResolver,
+    /// The layers left off; `None` when they are read as if they were on.
+    layers: Option<HiddenLayers>,
 }
 
 impl RawBackend {
+    /// Read the layers the document leaves off (ISO 32000-1 §8.11) as if they were on, or leave
+    /// them out as a viewer does (the default).
+    pub fn with_hidden_layers(mut self, include: bool) -> Self {
+        if include {
+            self.layers = None;
+        } else if self.layers.is_none() {
+            self.layers = Some(HiddenLayers::read(&self.doc));
+        }
+        self
+    }
+
+    /// Whether `dict`'s `/OC` entry hides what it describes.
+    fn hidden_by_layer(&self, dict: &RawPdfDict) -> bool {
+        self.layers.as_ref().is_some_and(|layers| {
+            raw_dict_get(dict, b"OC").is_some_and(|oc| layers.hides(&self.doc, oc))
+        })
+    }
+
     /// Load from a file path.
     pub fn load_file<P: AsRef<std::path::Path>>(path: P) -> Result<Self> {
         Self::load_file_with_password(path, None)
@@ -1326,6 +1363,7 @@ impl RawBackend {
     pub fn load_bytes_with_password(data: &[u8], password: Option<&str>) -> Result<Self> {
         let doc = RawDocument::load_with_password(data, password)?;
         Ok(Self {
+            layers: Some(HiddenLayers::read(&doc)),
             doc,
             font_resolver: RawFontResolver::new(),
         })
@@ -1598,7 +1636,9 @@ impl PdfBackend for RawBackend {
             let Some(annot) = raw_resolve_dict(&self.doc, annot) else {
                 continue;
             };
-            if self.doc.dict_name(annot, b"Subtype") != Some(b"StrikeOut".as_slice()) {
+            if self.doc.dict_name(annot, b"Subtype") != Some(b"StrikeOut".as_slice())
+                || self.hidden_by_layer(annot)
+            {
                 continue;
             }
             let Some(points) =
@@ -1637,7 +1677,23 @@ impl PdfBackend for RawBackend {
     }
 
     fn annotation_appearances(&self, page: PageId) -> AnnotationAppearances {
-        super::annotation::read_appearances(&self.doc, page)
+        super::annotation::read_appearances(&self.doc, page, &|dict| self.hidden_by_layer(dict))
+    }
+
+    fn hides_marked_content(&self, scope: ResourceScope, name: &[u8]) -> bool {
+        self.layers.as_ref().is_some_and(|layers| {
+            resource_chain(&self.doc, scope)
+                .into_iter()
+                .find_map(|res| raw_dict_get(res.category(&self.doc, b"Properties")?.dict, name))
+                .is_some_and(|content| layers.hides(&self.doc, content))
+        })
+    }
+
+    fn hides_xobject(&self, scope: ResourceScope, name: &[u8]) -> bool {
+        self.layers.is_some()
+            && self
+                .xobject_stream(scope, name)
+                .is_some_and(|(_, stream)| self.hidden_by_layer(&stream.dict))
     }
 
     fn outline(&self) -> Result<Vec<RawOutlineItem>> {

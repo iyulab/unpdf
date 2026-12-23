@@ -37,6 +37,7 @@ mod lattice;
 mod layout;
 mod link;
 mod ocr_gate;
+mod optional_content;
 mod options;
 mod overprint;
 mod page_turn;

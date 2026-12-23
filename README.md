@@ -798,6 +798,19 @@ never arrived is indistinguishable from a page that never existed, so the omissi
 shows up later as a search result that isn't there rather than as an error.
 `warning_message()` already includes this case, ahead of the other warnings.
 
+### Text a Viewer Does Not Show
+
+Layers (optional content) the document leaves off are left out of the text and out of rendered
+pages: a viewer does not show them when it opens the file. A page's `hidden_layer_text_chars` says
+how many characters that was. `ParseOptions::with_hidden_layers(true)` reads them as if they were on
+(`include_hidden_layers` in Python, JSON and the C ABI, `IncludeHiddenLayers` in C#,
+`withHiddenLayers` in JavaScript, `--include-hidden-layers` on the command line). The document's
+default configuration decides, as a viewer applies it: the group states, `/AS` usage for viewing,
+membership dictionaries and visibility expressions.
+
+Text outside the page box or the clipping path is left out too, and counted in
+`clipped_text_runs`.
+
 ---
 
 ## WebAssembly / JavaScript
