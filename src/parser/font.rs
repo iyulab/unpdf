@@ -3,6 +3,7 @@
 //! Contains ToUnicode CMap parsing, TrueType cmap table parsing,
 //! and simple text decoding fallbacks.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use super::decoded_run::{append, SourceText};
@@ -127,12 +128,20 @@ pub(crate) fn parse_hex(s: &str) -> Option<u32> {
     u32::from_str_radix(s, 16).ok()
 }
 
-/// Extract the content of the next `<...>` token from the start of `s`.
+/// Extract the digits of the next `<...>` token from the start of `s`, without the white space
+/// a hex string may hold anywhere (ISO 32000-1 §7.3.4.3): macOS writes a glyph that stands for
+/// several characters as `<0066 0069>`.
 /// Returns `(hex_str, remaining_after_>)` or `None` if no `<` is found.
-pub(crate) fn next_angle_token(s: &str) -> Option<(&str, &str)> {
+pub(crate) fn next_angle_token(s: &str) -> Option<(Cow<'_, str>, &str)> {
     let start = s.find('<')? + 1;
     let end = s[start..].find('>')? + start;
-    Some((s[start..end].trim(), &s[end + 1..]))
+    let hex = s[start..end].trim();
+    let hex = if hex.contains(char::is_whitespace) {
+        Cow::Owned(hex.split_whitespace().collect())
+    } else {
+        Cow::Borrowed(hex)
+    };
+    Some((hex, &s[end + 1..]))
 }
 
 /// Filter out Unicode noncharacters and control sentinels that ToUnicode CMaps
@@ -185,14 +194,32 @@ fn hex_to_unicode(hex: &str) -> Option<String> {
         return sanitize_unicode(s);
     }
 
-    // Parse as UTF-16BE code units (each 4 hex digits = one u16)
+    sanitize_unicode(String::from_utf16(&utf16_units(hex)?).ok()?)
+}
+
+/// The UTF-16BE code units of a hex string, four digits each.
+fn utf16_units(hex: &str) -> Option<Vec<u16>> {
     let (groups, _) = hex.as_bytes().as_chunks::<4>();
-    let units = groups
+    groups
         .iter()
         .map(|digits| u16::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok())
-        .collect::<Option<Vec<u16>>>()?;
-    let s = String::from_utf16(&units).ok()?;
-    sanitize_unicode(s)
+        .collect()
+}
+
+/// What the code `offset` past the start of a `bfrange` maps to: its destination string `dst`
+/// with the last code unit raised by as much (ISO 32000-1 §9.10.3).
+fn range_destination(dst: &str, offset: u32) -> Option<String> {
+    let units = utf16_units(dst)?;
+    // One unit or less -- or a code point written out in eight digits, which is not UTF-16 but
+    // whose first unit would be a control character.
+    if units.len() < 2 || (units.len() == 2 && (1..=0x10).contains(&units[0])) {
+        let code = parse_hex(dst)?.checked_add(offset)?;
+        return sanitize_unicode(char::from_u32(code)?.to_string());
+    }
+    let mut units = units;
+    let last = units.last_mut()?;
+    *last = last.checked_add(u16::try_from(offset).ok()?)?;
+    sanitize_unicode(String::from_utf16(&units).ok()?)
 }
 
 /// Parse a ToUnicode CMap stream into a `ToUnicodeMap`.
@@ -206,14 +233,8 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<ToUnicodeMap> {
         if let Some(cs_end) = text[cs_start..].find("endcodespacerange") {
             let cs_block = &text[cs_start..cs_start + cs_end];
             // Look for hex strings like <0000> or <00>
-            if let Some(first_angle) = cs_block.find('<') {
-                if let Some(close_angle) = cs_block[first_angle..].find('>') {
-                    let hex_len = close_angle - 1; // length of hex string
-                    code_width = hex_len / 2; // 2 hex chars = 1 byte
-                    if code_width == 0 {
-                        code_width = 1;
-                    }
-                }
+            if let Some((hex, _)) = next_angle_token(cs_block) {
+                code_width = (hex.len() / 2).max(1); // 2 hex digits = 1 byte
             }
         }
     }
@@ -232,8 +253,8 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<ToUnicodeMap> {
                 rest = r;
                 if let Some((uni_hex, r2)) = next_angle_token(rest) {
                     rest = r2;
-                    if let Some(code) = parse_hex(code_hex) {
-                        if let Some(unicode_str) = hex_to_unicode(uni_hex) {
+                    if let Some(code) = parse_hex(&code_hex) {
+                        if let Some(unicode_str) = hex_to_unicode(&uni_hex) {
                             mappings.insert(code, unicode_str);
                         }
                     }
@@ -258,7 +279,7 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<ToUnicodeMap> {
             let block = &text[block_start..block_start + end];
             let mut rest = block;
             while let Some((lo_hex, r)) = next_angle_token(rest) {
-                let lo = match parse_hex(lo_hex) {
+                let lo = match parse_hex(&lo_hex) {
                     Some(v) => v,
                     None => {
                         rest = r;
@@ -272,7 +293,7 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<ToUnicodeMap> {
                     Some(x) => x,
                     None => break,
                 };
-                let hi = match parse_hex(hi_hex) {
+                let hi = match parse_hex(&hi_hex) {
                     Some(v) => v,
                     None => {
                         rest = r;
@@ -290,7 +311,7 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<ToUnicodeMap> {
                         None => break,
                     };
                     let arr = &trimmed[1..arr_end];
-                    let mut unicodes: Vec<&str> = Vec::new();
+                    let mut unicodes: Vec<Cow<str>> = Vec::new();
                     let mut scan = arr;
                     while let Some((h, r)) = next_angle_token(scan) {
                         unicodes.push(h);
@@ -310,22 +331,11 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<ToUnicodeMap> {
                         Some(x) => x,
                         None => break,
                     };
-                    let dst_start = match parse_hex(dst_hex) {
-                        Some(v) => v,
-                        None => {
-                            rest = r;
-                            continue;
-                        }
-                    };
                     rest = r;
-                    for (i, code) in (lo..=hi).enumerate() {
-                        let Some(dst) = dst_start.checked_add(i as u32) else {
-                            break;
-                        };
-                        if let Some(c) = char::from_u32(dst) {
-                            if let Some(s) = sanitize_unicode(c.to_string()) {
-                                mappings.insert(code, s);
-                            }
+                    // Each of the last unit's values once: past them nothing more maps.
+                    for (code, offset) in (lo..=hi).zip(0..=u32::from(u16::MAX)) {
+                        if let Some(s) = range_destination(&dst_hex, offset) {
+                            mappings.insert(code, s);
                         }
                     }
                 }
@@ -798,6 +808,27 @@ endbfchar";
         // Decode 2-byte codes
         let result = map.decode(&[0x01, 0x00, 0x01, 0x01]);
         assert_eq!(result, "\u{AC00}\u{AC01}");
+    }
+
+    #[test]
+    fn white_space_inside_a_hex_string_is_no_part_of_it() {
+        let cmap = b"1 begincodespacerange <0 0> <F F> endcodespacerange
+            2 beginbfchar <28> <0e1b 0e47> <29> <0066\n0069> endbfchar
+            1 beginbfrange <30> <31> [<0066 006C> <0041>] endbfrange";
+        let map = parse_to_unicode_cmap(cmap).unwrap();
+        assert_eq!(map.code_width, 1);
+        assert_eq!(map.decode(b"\x28\x29\x30\x31"), "\u{0e1b}\u{0e47}fiflA");
+    }
+
+    #[test]
+    fn a_range_starting_at_several_characters_or_a_surrogate_pair_raises_the_last() {
+        let cmap = b"1 begincodespacerange <00> <FF> endcodespacerange
+            3 beginbfrange <10> <11> <00660069> <20> <21> <D83DDE00> <30> <30> <0001F600> endbfrange";
+        let map = parse_to_unicode_cmap(cmap).unwrap();
+        assert_eq!(
+            map.decode(b"\x10\x11\x20\x21\x30"),
+            "fifj\u{1F600}\u{1F601}\u{1F600}"
+        );
     }
 
     #[test]

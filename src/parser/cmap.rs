@@ -117,7 +117,7 @@ pub(crate) fn parse(data: &[u8]) -> Option<CMapDef> {
                 break;
             };
             rest = r;
-            if let (Some((len, lo)), Some((hi_len, hi))) = (hex_code(lo), hex_code(hi)) {
+            if let (Some((len, lo)), Some((hi_len, hi))) = (hex_code(&lo), hex_code(&hi)) {
                 if len == hi_len && def.codespaces.len() < MAX_CODESPACES {
                     def.codespaces.push(Codespace {
                         len,
@@ -139,7 +139,7 @@ pub(crate) fn parse(data: &[u8]) -> Option<CMapDef> {
                 break;
             };
             rest = r;
-            if let (Some((len, lo)), Some((hi_len, hi))) = (hex_code(lo), hex_code(hi)) {
+            if let (Some((len, lo)), Some((hi_len, hi))) = (hex_code(&lo), hex_code(&hi)) {
                 if len == hi_len && lo <= hi && def.ranges.len() < MAX_ENTRIES {
                     def.ranges.push(CidRange { len, lo, hi, cid });
                 }
@@ -153,7 +153,7 @@ pub(crate) fn parse(data: &[u8]) -> Option<CMapDef> {
                 break;
             };
             rest = r;
-            if let Some((len, code)) = hex_code(code) {
+            if let Some((len, code)) = hex_code(&code) {
                 if def.ranges.len() < MAX_ENTRIES {
                     def.ranges.push(CidRange {
                         len,

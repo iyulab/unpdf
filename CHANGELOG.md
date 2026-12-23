@@ -23,6 +23,11 @@
 
 ### Fixed
 
+- **Characters missing from files printed on macOS, and from ligatures.** A `ToUnicode` map may write one glyph's several
+  characters with a space between them (`<0066 0069>`), as macOS does for ligatures and for Thai letters with their
+  marks; white space inside a hex string is no part of it (ISO 32000-1 §7.3.4.3). `ภาษาไทยเป็นภาษา` read
+  `ภาษาไทยเ(นภาษา`. A range that starts at several characters or at a surrogate pair (`<00660069>`, `<D835DC5B>`) was
+  dropped whole; its last code unit now counts up (§9.10.3), so `Scientic` is `Scientific` again.
 - **Fewer Korean words are cut by a space where their line broke.** A browser draws no space at a line's end, whether a
   word ends there or not, so `기준금리` over `를` read `기준금리 를`. A particle or a sentence ending that starts the next line
   now joins the word above, and so do the halves of a word that the page writes whole elsewhere, in paragraphs and in
