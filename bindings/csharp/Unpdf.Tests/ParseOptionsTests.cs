@@ -4,7 +4,7 @@ namespace Unpdf.Tests;
 
 /// <summary>
 /// <see cref="ParseOptions"/> — the C ABI surface for <c>ParseOptions</c>, previously
-/// unreachable from this binding (docket #125). Omitting <see cref="ParseOptions"/> entirely
+/// unreachable from this binding. Omitting <see cref="ParseOptions"/> entirely
 /// must behave exactly like before; passing one must actually reach the native parser.
 /// </summary>
 public class ParseOptionsTests
@@ -25,6 +25,19 @@ public class ParseOptionsTests
             new ParseOptions { OmitRunningHeads = true });
 
         Assert.Equal(1, doc.PageCount);
+    }
+
+    [Fact]
+    public void ParseBytes_HiddenLayers_AreLeftOutUnlessAskedFor()
+    {
+        var pdf = PdfFixtures.LayeredPdf();
+        using var shown = UnpdfDocument.ParseBytes(pdf);
+        using var all = UnpdfDocument.ParseBytes(
+            pdf, new ParseOptions { IncludeHiddenLayers = true });
+
+        Assert.DoesNotContain("Layer", shown.ToText());
+        Assert.Equal(5u, shown.GetPageStats(1).HiddenLayerTextChars);
+        Assert.Contains("Layer", all.ToText());
     }
 
     [Fact]

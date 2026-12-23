@@ -1,6 +1,6 @@
 //! FFI introspection surface: extraction quality and per-page stats.
 //!
-//! FileFlux 등 C-ABI 소비자가 "빈 텍스트"의 원인(스캔본/빈 페이지/파싱 오류)을
+//! C-ABI 소비자가 "빈 텍스트"의 원인(스캔본/빈 페이지/파싱 오류)을
 //! 구분할 수 있도록 `unpdf_get_extraction_quality` / `unpdf_page_stats` 를 검증한다.
 #![cfg(feature = "ffi")]
 
@@ -81,6 +81,7 @@ fn page_stats_distinguishes_image_only_page() {
         assert_eq!(v["rotation"], 0);
         assert_eq!(v["reading_regions"], 0);
         assert_eq!(v["column_count"], 0);
+        assert_eq!(v["unseen_text"], serde_json::json!([]));
         for key in [
             "rotated_text_runs",
             "fill_op_count",

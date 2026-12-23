@@ -2,7 +2,7 @@
 //! `ParseOptions`, previously unreachable from any C-ABI-based binding (C#, Python). A null
 //! `options_json` must behave exactly like the option-less entry points; a non-null one must
 //! actually reach `ParseOptions` (regression coverage for the resource-extraction opt-in this
-//! surface exists to unblock — docket #125).
+//! surface exists to unblock).
 #![cfg(feature = "ffi")]
 
 mod common;
@@ -102,7 +102,7 @@ fn extract_resources_opt_in_populates_the_resource_inventory() {
             unpdf_resource_count(doc),
             1,
             "extract_resources:true must reach ParseOptions and populate the resource inventory \
-             (docket #125 — this was previously unreachable from any C-ABI binding)"
+             (this was previously unreachable from any C-ABI binding)"
         );
         unpdf_free_document(doc);
     }

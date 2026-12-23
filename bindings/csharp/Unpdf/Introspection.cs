@@ -317,6 +317,13 @@ public sealed class PageStats
     [JsonPropertyName("hidden_layer_text_chars")]
     public uint HiddenLayerTextChars { get; init; }
 
+    /// <summary>
+    /// Text a viewer does not show although it is in the page's text, with why, for the caller to
+    /// judge. Text over an image, a shading or a pattern is not judged and never listed.
+    /// </summary>
+    [JsonPropertyName("unseen_text")]
+    public IReadOnlyList<UnseenText> UnseenText { get; init; } = System.Array.Empty<UnseenText>();
+
     /// <summary>Text runs whose text is only whitespace.</summary>
     [JsonPropertyName("blank_text_runs")]
     public uint BlankTextRuns { get; init; }
@@ -349,6 +356,26 @@ public sealed class PageStats
     /// </summary>
     [JsonPropertyName("ambiguous_layout_regions")]
     public uint AmbiguousLayoutRegions { get; init; }
+}
+
+/// <summary>
+/// Text of a page that a viewer does not show, with why.
+/// </summary>
+public sealed class UnseenText
+{
+    /// <summary>
+    /// Why the text does not show. Known values: <c>invisible_mode</c> (drawn in a rendering mode
+    /// that paints nothing; a scan's OCR layer is not listed), <c>transparent</c>, <c>tiny</c> (at
+    /// most 1 point), <c>background_color</c> (in the color of a plain background) and
+    /// <c>covered</c> (painted over with an opaque rectangle). Treat any
+    /// other value as a generic "not seen".
+    /// </summary>
+    [JsonPropertyName("reason")]
+    public string Reason { get; init; } = "";
+
+    /// <summary>The text.</summary>
+    [JsonPropertyName("text")]
+    public string Text { get; init; } = "";
 }
 
 /// <summary>

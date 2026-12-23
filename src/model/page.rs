@@ -29,6 +29,37 @@ pub struct UnreadableFont {
     pub codes: u32,
 }
 
+/// Text of a page that a viewer does not show, with why. The OCR layer of a scan -- a page an image
+/// covers and nearly all of whose text is unseen -- is not listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnseenText {
+    /// Serialized as a stable `snake_case` string (`invisible_mode`, `transparent`, `tiny`,
+    /// `background_color`, `covered`); consumers must treat a value they do not know as a generic "not
+    /// seen".
+    pub reason: UnseenReason,
+
+    /// The text, runs that follow one another joined.
+    pub text: String,
+}
+
+/// Why text does not show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum UnseenReason {
+    /// Drawn in rendering mode 3, which paints nothing.
+    InvisibleMode,
+    /// Filled with an opacity of 0.
+    Transparent,
+    /// Set at most 1 point high.
+    Tiny,
+    /// Filled with the color of what is under it, where that is one plain color: the page, taken
+    /// as white, or a filled rectangle.
+    BackgroundColor,
+    /// Painted over with an opaque rectangle, as a box drawn to redact it does.
+    Covered,
+}
+
 /// A single page in the document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Page {
@@ -72,6 +103,13 @@ pub struct Page {
     /// discarded. Omitted from JSON when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable_fonts: Vec<UnreadableFont>,
+
+    /// Text a viewer does not show, with why: it is in the page's text all the same, for the
+    /// caller to judge. Not judged, and so not listed: text over an image, a shading, a pattern or
+    /// a shape that is not a rectangle, or painted over with one; text drawn sideways or only
+    /// outlined. Omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unseen_text: Vec<UnseenText>,
 
     /// Codes in the runs counted by [`Self::suppressed_text_runs`], whatever their rendering
     /// mode, to weigh the text lost against `painted_text_chars` and `invisible_text_chars`.
@@ -248,6 +286,7 @@ impl Page {
             ocr_text_suppressed: false,
             suppressed_text_runs: 0,
             unreadable_fonts: Vec::new(),
+            unseen_text: Vec::new(),
             suppressed_text_codes: 0,
             undecodable_content_streams: 0,
             text_op_count: 0,

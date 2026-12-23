@@ -125,3 +125,41 @@ fn info_prints_neither_loss_line_for_an_intact_document() {
     assert!(!stdout.contains("Content streams"), "{stdout}");
     assert!(!stdout.contains("Text runs"), "{stdout}");
 }
+
+/// A layer the document leaves off is out of the text, and `--include-hidden-layers` brings
+/// it back.
+#[test]
+fn a_hidden_layer_is_left_out_unless_asked_for() {
+    let content: &[u8] = b"BT /F1 12 Tf 72 720 Td (Shown) Tj ET \
+        /OC /L BDC BT /F1 12 Tf 72 680 Td (Layer) Tj ET EMC";
+    let pdf = assemble(&[
+        b"<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[6 0 R]/D<</OFF[6 0 R]>>>>>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]\
+          /Resources<</Font<</F1 5 0 R>>/Properties<</L 6 0 R>>>>/Contents 4 0 R>>"
+            .to_vec(),
+        stream(&format!("<</Length {}>>", content.len()), content),
+        HELVETICA.to_vec(),
+        b"<</Type/OCG/Name(Draft)>>".to_vec(),
+    ]);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("layered.pdf");
+    std::fs::write(&path, pdf).expect("write fixture");
+
+    let text = |name: &str, flags: &[&str]| {
+        let into = dir.path().join(name);
+        let out = Command::new(bin())
+            .args(["--quiet", "convert", "--formats", "txt", "--output"])
+            .arg(&into)
+            .args(flags)
+            .arg(&path)
+            .output()
+            .expect("spawn unpdf");
+        assert!(out.status.success(), "convert failed: {out:?}");
+        std::fs::read_to_string(into.join("extract.txt")).expect("the converted text")
+    };
+    let shown = text("shown", &[]);
+    assert!(shown.contains("Shown"), "{shown}");
+    assert!(!shown.contains("Layer"), "{shown}");
+    assert!(text("all", &["--include-hidden-layers"]).contains("Layer"));
+}

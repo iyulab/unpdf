@@ -1105,6 +1105,7 @@ unparser_shared::export_string_getter!(
     ///
     /// Returns `{"page":N,"rotation":N,"text_op_count":N,"image_op_count":N,"form_op_count":N,
     /// "fill_op_count":N,"ocr_text_suppressed":bool,"suppressed_text_runs":N,"unreadable_fonts":[...],
+    /// "unseen_text":[{"reason":"...","text":"..."}],
     /// "suppressed_text_codes":N,"undecoded_text_codes":N,
     /// "undecodable_content_streams":N,"image_coverage":F,"bilevel_image_coverage":F,
     /// "rotated_text_runs":N,
@@ -1179,6 +1180,10 @@ unparser_shared::export_string_getter!(
     ///   Their text is left out.
     /// - `hidden_layer_text_chars`: non-whitespace characters of text in layers the document
     ///   leaves off, left out unless `include_hidden_layers` is set.
+    /// - `unseen_text`: text in the page's text that a viewer does not show, with why:
+    ///   `invisible_mode` (a scan's OCR layer is not listed), `transparent`, `tiny` (at most 1
+    ///   point), `background_color` (on a plain background) or `covered` (by a box). Text over an image, a shading or
+    ///   a pattern is not judged.
     /// - `blank_text_runs`: text runs whose text is only whitespace.
     /// - `ruled_grids` / `ruled_tables`: ruling-line grids drawn on the page, and tables
     ///   built from them. More grids than tables means a drawn grid produced no table.
@@ -1221,6 +1226,7 @@ unparser_shared::export_string_getter!(
             "ocr_text_suppressed": page.ocr_text_suppressed,
             "suppressed_text_runs": page.suppressed_text_runs,
             "unreadable_fonts": page.unreadable_fonts,
+            "unseen_text": page.unseen_text,
             "suppressed_text_codes": page.suppressed_text_codes,
             "undecoded_text_codes": page.undecoded_text_codes,
             "undecodable_content_streams": page.undecodable_content_streams,

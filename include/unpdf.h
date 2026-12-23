@@ -355,6 +355,10 @@ char* unpdf_get_extraction_quality(const UnpdfDocument* doc);
  * entirely, left out; hidden_layer_text_chars, characters of text in layers the
  * document leaves off, left out unless include_hidden_layers is set;
  * blank_text_runs, text runs that are only whitespace.
+ * unseen_text lists text a viewer does not show although it is in the page's
+ * text, with why: "invisible_mode" (a scan's OCR layer is not listed),
+ * "transparent", "tiny" (at most 1 point), "covered" (by a box painted over it)
+ * or "background_color" (on a plain background; text over an image, a shading or a pattern is not judged).
  * ruled_grids / ruled_tables: ruling-line grids drawn, tables built from them.
  * reading_regions: text regions read one after another; column_count: the
  * most of them side by side at any height; ambiguous_layout_regions: regions

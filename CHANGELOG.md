@@ -10,6 +10,9 @@
   library asks for glibc 2.35, as the x64 one does.
 - **`include_hidden_layers`** reads the layers a document leaves off, and a page's `hidden_layer_text_chars` counts the
   text left out for being in one -- in every binding, and as `--include-hidden-layers` on the command line.
+- **`unseen_text` lists the text of a page that nobody sees, with why**: drawn in an invisible mode, transparent, at most
+  1 point high, in the color of a plain background, or painted over with a box. It stays in the output, for the caller to judge; a scan's OCR
+  layer is not listed, and text over an image, a shading or a pattern is not judged.
 
 ### Changed
 

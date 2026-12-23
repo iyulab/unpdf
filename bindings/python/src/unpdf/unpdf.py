@@ -485,7 +485,12 @@ def get_page_stats(
         ``clipped_text_runs`` (text the clipping
         path or the page box hides entirely, left out),
         ``hidden_layer_text_chars`` (characters of text in layers the document
-        leaves off, left out unless ``include_hidden_layers`` is set), ``blank_text_runs``
+        leaves off, left out unless ``include_hidden_layers`` is set),
+        ``unseen_text`` (text a viewer does not show although it is in the page's
+        text: ``{"reason", "text"}`` each, ``reason`` being ``"invisible_mode"`` --
+        a scan's OCR layer is not listed --, ``"transparent"``, ``"tiny"`` (at most 1
+        point), ``"background_color"`` or ``"covered"`` (by a box); text over an image, a shading or a pattern
+        is not judged), ``blank_text_runs``
         (runs that are only whitespace),
         ``ruled_grids`` / ``ruled_tables`` (ruling-line grids drawn, tables built
         from them), ``reading_regions`` (text regions read one after another),

@@ -317,6 +317,7 @@ pub(crate) fn parse_single_page(
         page.ocr_text_suppressed = analyzer.ocr_text_suppressed();
         page.suppressed_text_runs = analyzer.suppressed_text_runs();
         page.unreadable_fonts = analyzer.unreadable_fonts();
+        page.unseen_text = analyzer.unseen_text();
         page.suppressed_text_codes = page
             .unreadable_fonts
             .iter()

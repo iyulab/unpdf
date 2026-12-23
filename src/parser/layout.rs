@@ -17,7 +17,7 @@ use super::page_turn::PageTurn;
 use super::text_ranges::{copy_ranges, push_range};
 use super::text_state::Shift;
 use crate::error::{Error, Result};
-use crate::model::UnreadableFont;
+use crate::model::{UnreadableFont, UnseenText};
 
 /// A text span with position and style information.
 #[derive(Debug, Clone)]
@@ -834,6 +834,8 @@ pub struct LayoutAnalyzer<'a> {
     suppressed_text_runs: Cell<usize>,
     /// The fonts those runs were discarded for, reset together with the count.
     unreadable_fonts: RefCell<Vec<UnreadableFont>>,
+    /// The text of the page last analysed that does not show.
+    unseen_text: RefCell<Vec<UnseenText>>,
     /// Content streams of the page last analysed that could not be decoded.
     ///
     /// Set each time the page's content is read, so it reports the last pass.
@@ -1431,6 +1433,7 @@ impl<'a> LayoutAnalyzer<'a> {
             form_op_count: Cell::new(0),
             suppressed_text_runs: Cell::new(0),
             unreadable_fonts: RefCell::new(Vec::new()),
+            unseen_text: RefCell::new(Vec::new()),
             undecodable_content_streams: Cell::new(0),
             page_facts: Cell::new(PageFacts::default()),
             links: RefCell::new(None),
@@ -1466,6 +1469,11 @@ impl<'a> LayoutAnalyzer<'a> {
     /// entry per font and reason, in order of first occurrence.
     pub fn unreadable_fonts(&self) -> Vec<UnreadableFont> {
         self.unreadable_fonts.borrow().clone()
+    }
+
+    /// The text of the page last analysed that a viewer does not show, with why.
+    pub fn unseen_text(&self) -> Vec<UnseenText> {
+        self.unseen_text.borrow().clone()
     }
 
     /// Content streams of the page last analysed that could not be decoded.
@@ -1842,6 +1850,7 @@ impl<'a> LayoutAnalyzer<'a> {
         self.image_op_count.set(0);
         self.suppressed_text_runs.set(0);
         self.unreadable_fonts.borrow_mut().clear();
+        self.unseen_text.borrow_mut().clear();
         let mut facts = self.page_facts.get();
         facts.omitted_page_number_chars = 0;
         self.page_facts.set(facts);
@@ -1884,7 +1893,9 @@ impl<'a> LayoutAnalyzer<'a> {
         let mut ctm: [f32; 6] = turn.ctm;
         let mut ctm_stack: Vec<[f32; 6]> = Vec::new();
 
+        let mut unseen = super::unseen::UnseenTracker::new(self.backend, page_id);
         for op in operations {
+            unseen.observe(op, &ctm, &clip);
             clip.observe(op, &ctm);
             // 페이지 판별용 오퍼레이터 통계 — 아래 본 match 의 가드 조건과
             // 무관하게 항상 집계한다 (`Do` arm 은 page_area 가드가 있음).
@@ -2296,6 +2307,24 @@ impl<'a> LayoutAnalyzer<'a> {
                                     text.chars().filter(|c| !c.is_whitespace()).count();
                             }
                             painted.text(&text, text_state.params.render_mode);
+                            unseen.text(
+                                op,
+                                &text_state.font_resource,
+                                super::unseen::Run {
+                                    text: &text,
+                                    start: (x, y),
+                                    end,
+                                    ink_end: advance.map(|_| {
+                                        let ink = ink_advance + origin;
+                                        let (ix, iy) = text_matrix.point(ink.tx, rise + ink.ty);
+                                        apply_ctm(&ctm, ix, iy).0
+                                    }),
+                                    size: effective_size,
+                                    render_mode: text_state.params.render_mode,
+                                    upright: !vertical
+                                        && reads_left_to_right(&text_matrix.tm, &ctm),
+                                },
+                            );
                             let mut span =
                                 TextSpan::new(text, x, y, effective_size, text_state.font.clone());
                             span.links = text_links;
@@ -2388,6 +2417,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 .iter()
                 .any(|r| r.area() / page_area >= PageTextLayerSignals::PAGE_COVERAGE);
         }
+        *self.unseen_text.borrow_mut() = unseen.finish(signals.has_page_covering_image);
         let coverage = |rects: &[Bounds]| {
             if visible_area > 0.0 {
                 (union_area(rects) / visible_area).clamp(0.0, 1.0) as f32

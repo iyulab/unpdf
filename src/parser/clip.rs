@@ -89,6 +89,11 @@ impl Bounds {
             && other.y0 <= self.y1
     }
 
+    /// Whether all of `other` lies in this rectangle.
+    pub fn holds(&self, other: &Bounds) -> bool {
+        self.x0 <= other.x0 && self.x1 >= other.x1 && self.y0 <= other.y0 && self.y1 >= other.y1
+    }
+
     fn is_empty(&self) -> bool {
         self.x1 < self.x0 || self.y1 < self.y0
     }
@@ -100,9 +105,14 @@ impl Bounds {
 /// it executes.
 pub(crate) struct ClipTracker {
     clip: Bounds,
-    stack: Vec<Bounds>,
+    /// Whether the clip is `clip` exactly: every path in it was one upright rectangle.
+    exact: bool,
+    stack: Vec<(Bounds, bool)>,
     /// The path under construction, in page space.
     path: Option<Bounds>,
+    /// The segments of that path, and whether the last is an upright rectangle.
+    segments: usize,
+    rectangle: bool,
     /// `W`/`W*` seen: the path becomes part of the clip when it is painted or ended.
     pending: bool,
 }
@@ -112,8 +122,11 @@ impl ClipTracker {
     pub fn new(visible: PageBox) -> Self {
         ClipTracker {
             clip: Bounds::from_page_box(visible),
+            exact: true,
             stack: Vec::new(),
             path: None,
+            segments: 0,
+            rectangle: false,
             pending: false,
         }
     }
@@ -121,10 +134,10 @@ impl ClipTracker {
     pub fn observe(&mut self, op: &ContentOp, ctm: &[f32; 6]) {
         let n = |i: usize| op.operands.get(i).and_then(get_number_from_value);
         match op.operator.as_str() {
-            "q" => self.stack.push(self.clip),
+            "q" => self.stack.push((self.clip, self.exact)),
             "Q" => {
                 if let Some(saved) = self.stack.pop() {
-                    self.clip = saved;
+                    (self.clip, self.exact) = saved;
                 }
             }
             // Every point a segment is built from, control points included: the curve lies
@@ -133,16 +146,23 @@ impl ClipTracker {
                 let points = (0..op.operands.len() / 2)
                     .filter_map(|i| Some(apply_ctm(ctm, n(2 * i)?, n(2 * i + 1)?)));
                 self.extend_path(points);
+                self.segments += 1;
+                self.rectangle = false;
             }
             "re" => {
                 if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
                     let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)];
                     self.extend_path(corners.map(|(px, py)| apply_ctm(ctm, px, py)));
+                    self.segments += 1;
+                    self.rectangle =
+                        (ctm[1] == 0.0 && ctm[2] == 0.0) || (ctm[0] == 0.0 && ctm[3] == 0.0);
                 }
             }
             "W" | "W*" => self.pending = true,
             "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "n" => {
                 let path = self.path.take();
+                let one_rectangle =
+                    std::mem::take(&mut self.segments) <= 1 && (path.is_none() || self.rectangle);
                 if std::mem::take(&mut self.pending) {
                     // No path at all clips everything away.
                     let empty = Bounds {
@@ -152,6 +172,7 @@ impl ClipTracker {
                         y1: -1.0,
                     };
                     self.clip = self.clip.intersect(&path.unwrap_or(empty));
+                    self.exact &= one_rectangle;
                 }
             }
             _ => {}
@@ -170,6 +191,16 @@ impl ClipTracker {
     /// Whether a mark covering `mark` (page space) can show through the clip.
     pub fn admits(&self, mark: &Bounds) -> bool {
         self.clip.touches(mark)
+    }
+
+    /// The rectangle the clip lies in.
+    pub fn bounds(&self) -> Bounds {
+        self.clip
+    }
+
+    /// Whether the clip is that whole rectangle. (Glyph outlines in it are not followed.)
+    pub fn is_rectangle(&self) -> bool {
+        self.exact
     }
 
     /// The part of `mark` the clip lets through, if any.

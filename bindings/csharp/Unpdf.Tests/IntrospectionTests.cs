@@ -5,7 +5,7 @@ namespace Unpdf.Tests;
 
 /// <summary>
 /// Extraction-quality / per-page stats introspection surface.
-/// 소비자(FileFlux 등)가 "빈 텍스트"의 원인 — 스캔본(no text layer)인지
+/// 호출자가 "빈 텍스트"의 원인 — 스캔본(no text layer)인지
 /// 진짜 빈 페이지인지 — 를 구분할 수 있어야 한다.
 /// </summary>
 public class IntrospectionTests
@@ -47,6 +47,15 @@ public class IntrospectionTests
         Assert.Equal(0u, stats.ImageOpCount);
         Assert.Equal(0u, stats.OmittedPageNumberChars);
         Assert.False(stats.LinkAnnotationsIncomplete);
+    }
+
+    [Fact]
+    public void GetPageStats_UnseenText_IsListedWithWhy()
+    {
+        using var doc = UnpdfDocument.ParseBytes(PdfFixtures.LayeredPdf());
+        var unseen = Assert.Single(doc.GetPageStats(1).UnseenText);
+        Assert.Equal("background_color", unseen.Reason);
+        Assert.Equal("White", unseen.Text);
     }
 
     [Fact]
@@ -249,6 +258,25 @@ internal static class PdfFixtures
                 "/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>",
             StreamObject($"<</Length {content.Length}>>", content),
             "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+        });
+    }
+
+    /// <summary>One page: visible text, text in a layer that is off, and white text.</summary>
+    public static byte[] LayeredPdf()
+    {
+        var content =
+            "BT /F1 12 Tf 72 720 Td (Shown) Tj ET " +
+            "/OC /L BDC BT /F1 12 Tf 72 680 Td (Layer) Tj ET EMC " +
+            "1 g BT /F1 12 Tf 72 640 Td (White) Tj ET\n";
+        return Assemble(new[]
+        {
+            "<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[6 0 R]/D<</OFF[6 0 R]>>>>>>",
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]" +
+                "/Resources<</Font<</F1 5 0 R>>/Properties<</L 6 0 R>>>>/Contents 4 0 R>>",
+            StreamObject($"<</Length {content.Length}>>", content),
+            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            "<</Type/OCG/Name(Draft)>>",
         });
     }
 

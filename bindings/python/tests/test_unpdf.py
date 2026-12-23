@@ -97,6 +97,22 @@ def _text_pdf() -> bytes:
     ])
 
 
+def _layered_pdf() -> bytes:
+    """One page: visible text, text in a layer that is off, and white text."""
+    content = (b"BT /F1 12 Tf 72 720 Td (Shown) Tj ET "
+               b"/OC /L BDC BT /F1 12 Tf 72 680 Td (Layer) Tj ET EMC "
+               b"1 g BT /F1 12 Tf 72 640 Td (White) Tj ET\n")
+    return _assemble([
+        b"<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[6 0 R]/D<</OFF[6 0 R]>>>>>>",
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]"
+        b"/Resources<</Font<</F1 5 0 R>>/Properties<</L 6 0 R>>>>/Contents 4 0 R>>",
+        _stream_object(b"<</Length %d>>" % len(content), content),
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+        b"<</Type/OCG/Name(Draft)>>",
+    ])
+
+
 def _image_only_pdf() -> bytes:
     """One page drawn as a single full-page image, no text operators."""
     content = b"q 595 0 0 842 0 0 cm /Im0 Do Q\n"
@@ -247,7 +263,7 @@ def _jpeg_pdf(width: int, height: int) -> bytes:
 
 class TestParseOptions:
     """``options`` — the C ABI surface for ``ParseOptions``, previously unreachable
-    from this binding (docket #125: no ``ParseOptions`` field at all reached C# or
+    from this binding (no ``ParseOptions`` field at all reached C# or
     Python, both routed through the same option-less C ABI entry points)."""
 
     def test_no_options_matches_previous_behavior(self):
@@ -325,11 +341,24 @@ class TestParseOptions:
         assert info["resource_count"] == 1
 
 
+class TestTextAViewerDoesNotShow:
+    def test_hidden_layers_are_left_out_unless_asked_for(self):
+        pdf = _layered_pdf()
+        assert unpdf.to_text(pdf).split() == ["Shown", "White"]
+        assert unpdf.get_page_stats(pdf, 1)["hidden_layer_text_chars"] == 5
+        options = {"include_hidden_layers": True}
+        assert unpdf.to_text(pdf, options=options).split() == ["Shown", "Layer", "White"]
+
+    def test_unseen_text_is_listed_with_why(self):
+        stats = unpdf.get_page_stats(_layered_pdf(), 1)
+        assert stats["unseen_text"] == [{"reason": "background_color", "text": "White"}]
+
+
 class TestResourceAccessors:
     """``get_resource_ids`` / ``get_resource_info`` / ``get_resource_data`` — the
     Python binding declared these native functions in ``_native.py`` but never
     exposed them; ``resource_count`` was reachable but nothing to retrieve the
-    resources themselves was (docket #125 triage finding)."""
+    resources themselves was."""
 
     def test_no_extract_resources_returns_empty_list(self):
         assert unpdf.get_resource_ids(_jpeg_pdf(100, 100)) == []
@@ -585,7 +614,7 @@ class TestGetPageStats:
 
 
 class TestDtoFieldCoverage:
-    """Canary for the field-drift bug class the C# binding hit (docket #87):
+    """Canary for the field-drift bug class the C# binding hit:
     a hand-maintained strongly-typed DTO silently stops mapping a field the
     native FFI JSON still sends, because JSON deserialization ignores unknown
     keys by default.

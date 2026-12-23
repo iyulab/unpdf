@@ -157,7 +157,11 @@ the OCR layer was dropped, and in one that paints them), `margin_text_chars`
 (painted characters in the top or bottom tenth of the page, where running heads
 and page numbers sit), `clipped_text_runs` (text the clipping path hides),
 `hidden_layer_text_chars` (characters of text in layers the document leaves off,
-left out unless `include_hidden_layers` is set),
+left out unless `include_hidden_layers` is set), `unseen_text` (text a viewer
+does not show although it is in the page's text, for the caller to judge:
+`{"reason", "text"}` each, `reason` being `"invisible_mode"` — a scan's OCR layer
+is not listed —, `"transparent"`, `"tiny"` (at most 1 point),
+`"background_color"` or `"covered"` (by a box painted over it)),
 `blank_text_runs` (runs that are only whitespace), `ruled_grids` /
 `ruled_tables` (ruling-line grids drawn vs. tables built from them),
 `reading_regions`, `column_count` and `ambiguous_layout_regions` (regions read

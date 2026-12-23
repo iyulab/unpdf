@@ -811,6 +811,29 @@ membership dictionaries and visibility expressions.
 Text outside the page box or the clipping path is left out too, and counted in
 `clipped_text_runs`.
 
+Other text nobody sees stays in the output -- the OCR layer of a scan is such text -- and is listed
+per page in `unseen_text`, each with its `reason`, for the caller to judge. Text can be put on a
+page this way to be read by a language model and not by a person.
+
+| `reason` | The text is |
+|---|---|
+| `invisible_mode` | drawn in rendering mode 3, which paints nothing. |
+| `transparent` | filled with an opacity of 0. |
+| `tiny` | at most 1 point high. |
+| `background_color` | filled with the color of what is under it, where that is one plain color: the page, taken as white, or a filled rectangle. |
+| `covered` | painted over with an opaque rectangle, as a box drawn to redact it does. |
+
+```python
+for text in get_page_stats("report.pdf", 1)["unseen_text"]:
+    print(text["reason"], text["text"])
+```
+
+The layer of a scan -- a page an image covers and nearly all of whose text is unseen -- is not
+listed, however it was hidden. Nor does an empty list prove that everything shows: not judged are
+text over an image, a shading, a pattern or a shape that is not a rectangle, or painted over with
+one, text drawn sideways or only outlined, and glyphs a font draws empty. `invisible_text_chars` counts rendering
+modes 3 and 7 alone: 0 says nothing about the other reasons.
+
 ---
 
 ## WebAssembly / JavaScript
