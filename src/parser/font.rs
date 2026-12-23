@@ -125,6 +125,47 @@ impl ToUnicodeMap {
     }
 }
 
+/// Gives glyphs that Arabic shares with Persian or Urdu their Arabic letter, in a font that shows
+/// Arabic. The initial and medial forms of yeh (`ي`, `ی`) look the same, as do those of heh (`ه`, `ھ`),
+/// so a font draws both with one glyph, and Chrome's PDFs name it by the lower code point, the
+/// Farsi yeh and the heh doachashmee: a search for the Arabic word fails.
+///
+/// The letters of the font say which language it shows: one that Persian and Urdu do not use, and
+/// none that Arabic does not have. Without both, the text stays as the file names it.
+fn settle_shared_arabic_forms(mappings: &mut BTreeMap<u32, String>) {
+    use unicode_normalization::UnicodeNormalization;
+
+    let shared = |c: char| match c {
+        '\u{FBFE}' | '\u{FBFF}' => Some('\u{064A}'),
+        '\u{06BE}' | '\u{FBAA}'..='\u{FBAD}' => Some('\u{0647}'),
+        _ => None,
+    };
+    let (mut has_shared, mut has_arabic) = (false, false);
+    for c in mappings.values().flat_map(|text| text.chars()) {
+        if shared(c).is_some() {
+            has_shared = true;
+            continue;
+        }
+        for letter in std::iter::once(c).nfkc() {
+            match letter {
+                // Teh marbuta, kaf, and yeh with its dots.
+                '\u{0629}' | '\u{0643}' | '\u{064A}' => has_arabic = true,
+                // Letters added for other languages. Farsi yeh is no sign of one: alone or at the
+                // end of a word, it is drawn like the Arabic alef maksura.
+                '\u{0671}'..='\u{06CB}' | '\u{06CD}'..='\u{06D5}' => return,
+                _ => {}
+            }
+        }
+    }
+    if has_shared && has_arabic {
+        for text in mappings.values_mut() {
+            if text.chars().any(|c| shared(c).is_some()) {
+                *text = text.chars().map(|c| shared(c).unwrap_or(c)).collect();
+            }
+        }
+    }
+}
+
 /// Parse a hex string like "0048" into a u32 value.
 pub(crate) fn parse_hex(s: &str) -> Option<u32> {
     u32::from_str_radix(s, 16).ok()
@@ -372,6 +413,7 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<ToUnicodeMap> {
         }
     }
 
+    settle_shared_arabic_forms(&mut mappings);
     Some(ToUnicodeMap {
         code_width,
         mappings,
