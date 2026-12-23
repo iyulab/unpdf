@@ -1,6 +1,6 @@
 //! Per-page content-stream operator statistics.
 //!
-//! Consumers (FileFlux 등) need to tell an image-only scanned page apart from a
+//! Consumers need to tell an image-only scanned page apart from a
 //! genuinely blank page. The parser counts text-showing operators (`Tj`/`TJ`/`'`/`"`)
 //! and XObject `Do` invocations per page so the distinction survives into the model.
 
