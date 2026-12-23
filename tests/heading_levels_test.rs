@@ -212,3 +212,89 @@ fn a_contents_page_entry_a_little_larger_than_the_rest_is_not_a_heading() {
     let found = headings(&doc.pages);
     assert_eq!(found, [(1, "Contents".to_string())]);
 }
+
+/// `document(pages)` with every line in bold, the 10-point ones excepted.
+fn with_bold_titles(pages: &[&[Line]]) -> Vec<u8> {
+    let pdf = String::from_utf8_lossy(&document(pages)).into_owned();
+    let mut objects: Vec<Vec<u8>> = Vec::new();
+    for object in pdf.split("endobj").filter(|o| o.contains(" 0 obj")) {
+        let (_, body) = object.split_once(" 0 obj").unwrap();
+        objects.push(body.trim().as_bytes().to_vec());
+    }
+    let bold = objects.len() + 1;
+    for object in &mut objects {
+        let text = String::from_utf8_lossy(object).into_owned();
+        if let Some((_, content)) = text.split_once("stream") {
+            let content = content.trim().trim_end_matches("endstream").trim();
+            let content = content
+                .replace("/F1 1", "/F2 1")
+                .replace("/F2 10 ", "/F1 10 ");
+            *object = common::stream_object(
+                &format!("<</Length {}>>", content.len()),
+                content.as_bytes(),
+            );
+        } else {
+            *object = text
+                .replace("/Font<<", &format!("/Font<</F2 {bold} 0 R"))
+                .into_bytes();
+        }
+    }
+    objects.push(b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>".to_vec());
+    common::assemble(objects)
+}
+
+/// A chapter and its first section, two points apart, are two headings and not one title.
+#[test]
+fn a_section_title_under_its_chapter_is_a_heading_of_its_own() {
+    const TEXT: &str = "The paragraph under the title runs on well past the end of it.";
+    let page = [
+        (18, 760, "The Regulation"),
+        (14, 720, "Chapter One"),
+        (12, 695, "Purpose of this"),
+        (10, 675, TEXT),
+        (12, 640, "Scope of this"),
+        (10, 620, TEXT),
+        (14, 580, "Chapter Two"),
+        (12, 555, "Inspection of it"),
+        (10, 535, TEXT),
+    ];
+    let expected = [
+        (1, "The Regulation"),
+        (2, "Chapter One"),
+        (3, "Purpose of this"),
+        (3, "Scope of this"),
+        (2, "Chapter Two"),
+        (3, "Inspection of it"),
+    ];
+    let expected = expected.map(|(level, text)| (level, text.to_string()));
+    // The step between a title and the body: enough to be a heading by size, and not.
+    for body in [10, 11] {
+        let page = page.map(|(size, y, text)| (if size == 10 { body } else { size }, y, text));
+        let pdf = with_bold_titles(&[&page]);
+        let pdf = if body == 11 {
+            String::from_utf8_lossy(&pdf)
+                .replace("/F2 11 ", "/F1 11 ")
+                .into_bytes()
+        } else {
+            pdf
+        };
+        let doc = parse_bytes(&pdf).unwrap();
+        assert_eq!(headings(&doc.pages), expected, "body {body}");
+    }
+}
+
+/// In a face with no bold, the last line of a page under a chapter title heads the next page.
+#[test]
+fn a_section_title_under_its_chapter_at_the_foot_of_a_page_is_a_heading() {
+    let first = [
+        &[(24, 760, "The Document")][..],
+        &body(720),
+        &body(680),
+        &[(17, 100, "Chapter Three"), (13, 60, "Scope of the work")],
+    ]
+    .concat();
+    let doc = parse_bytes(&document(&[&first, &body(760)])).unwrap();
+    let found = headings(&doc.pages);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(found[2], (3, "Scope of the work".to_string()));
+}

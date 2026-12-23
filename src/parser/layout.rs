@@ -1089,6 +1089,7 @@ fn is_plain_title(
     text: &str,
     visible_chars: usize,
     (above, below): (Option<&LineSetting>, Option<&LineSetting>),
+    text_above: Option<&LineSetting>,
     body_size: f32,
 ) -> bool {
     let text = text.trim_end();
@@ -1114,9 +1115,8 @@ fn is_plain_title(
         && match (above, below) {
             (_, Some(l)) => is_body(l) && l.right > line.ink_right() + size,
             // At the foot of a page what it stands over is on the next one: the body text it
-            // follows has to say where the body's lines start.
-            (Some(l), None) => is_body(l),
-            (None, None) => false,
+            // follows, the headings between them aside, has to say where the body's lines start.
+            (_, None) => text_above.is_some_and(is_body),
         }
 }
 
@@ -2623,7 +2623,7 @@ impl<'a> LayoutAnalyzer<'a> {
                     || !has_bold[i - 1]
                     // The line above is a bold title set larger (a chapter title over its first
                     // section title): the one is not a sibling of the other.
-                    || (titled[i - 1] && sizes[i - 1] >= line.font_size + 2.0))
+                    || (titled[i - 1] && sizes[i - 1] >= line.font_size + TITLE_STEP))
                 && lines_follow_as_body(&texts, &sizes, &has_bold, i, body_size)
             {
                 // A short line in the body face's bold, standing between plain lines and
@@ -2644,8 +2644,17 @@ impl<'a> LayoutAnalyzer<'a> {
                     i.checked_sub(1).and_then(|j| settings.get(j)),
                     settings.get(i + 1),
                 ),
+                (0..i).rev().find(|&j| !titled[j]).map(|j| &settings[j]),
                 body_size,
-            ) {
+            ) || (!lists_contents
+                && is_clause_title(
+                    trimmed,
+                    line,
+                    settings.get(i + 1),
+                    texts.get(i + 1).map_or("", String::as_str),
+                    body_size,
+                ))
+            {
                 (3, HeadingSign::RunIn)
             } else {
                 continue;
@@ -2948,15 +2957,13 @@ impl<'a> LayoutAnalyzer<'a> {
         prev_wraps: bool,
     ) -> bool {
         // Heading always starts a new block, UNLESS the previous line is
-        // also a heading of the same level sitting close by (within ~2x
+        // also a heading of the same size sitting close by (within ~2x
         // line-height). This merges decorative stacked titles on covers —
         // e.g. "스마트\n제조혁신\n통합공고" stays one heading block.
         if curr_line.is_heading {
-            // Merge consecutive heading lines that are spatially close and
-            // at similar font size (≤ 2pt delta). Level difference is
-            // tolerated — decorative stacked titles often vary font size
-            // per word. The block picks up the minimum (most prominent)
-            // level via existing `block.heading_level = ...min()` logic.
+            // Merge consecutive heading lines that are spatially close and set in one size: the
+            // lines of a title stacked over several. A line set smaller is the title below it --
+            // the first section under its chapter -- however close the two sizes are.
             // A section number on its own line opens the title below it, whatever the
             // difference in size (see `detect_headings`).
             if prev_line.is_heading
@@ -2965,7 +2972,9 @@ impl<'a> LayoutAnalyzer<'a> {
             {
                 return false;
             }
-            if prev_line.is_heading && (prev_line.font_size - curr_line.font_size).abs() <= 2.0 {
+            if prev_line.is_heading
+                && (prev_line.font_size - curr_line.font_size).abs() < TITLE_STEP
+            {
                 let gap = (prev_line.y - curr_line.y).abs();
                 let bigger = prev_line.font_size.max(curr_line.font_size);
                 let close = gap <= (bigger * 2.5).max(avg_spacing * 2.0);
@@ -3063,6 +3072,31 @@ fn opens_a_clause(text: &str) -> bool {
         .unwrap()
     });
     CLAUSE.is_match(text)
+}
+
+/// Whether `line` is the title of an article and nothing else -- `제3조(점검)`, `제3조의2 (점검)` --
+/// over text that starts under it and runs further. The number and the parenthesized title are how
+/// Korean regulations head an article, so they say it where the type does not: set in the body's
+/// size in a face with no bold.
+fn is_clause_title(
+    text: &str,
+    line: &TextLine,
+    below: Option<&LineSetting>,
+    text_below: &str,
+    body_size: f32,
+) -> bool {
+    static TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^제\s?\d{1,4}\s?조(?:의\s?\d+)?\s?[(（][^()（）]{1,40}[)）]$").unwrap()
+    });
+    let size = line.font_size;
+    TITLE.is_match(text.trim())
+        && size >= body_size - 0.5
+        && !opens_a_clause(text_below)
+        && below.is_some_and(|l| {
+            (l.size - body_size).abs() <= 1.0
+                && (l.left - line.x).abs() <= size * 2.0
+                && l.right > line.ink_right() + size
+        })
 }
 
 /// Whether `prev` is the last line of its paragraph, by how it ends: a closed sentence that
@@ -5733,6 +5767,36 @@ mod tests {
             let result = LayoutAnalyzer::detect_headings(&stats, lines);
             assert!(!result[1].is_heading, "under {above:?} at {above_size}pt");
         }
+    }
+
+    /// An article's number and its title in parentheses, alone on a line set like the body.
+    #[test]
+    fn an_article_title_in_the_bodys_own_size_is_a_heading() {
+        let headed = |title: &str, text: &str| {
+            let lines = vec![
+                span_line(&[("앞 문단의 마지막 줄이 여기에서 끝난다.", 0.0, 100.0, 11.0)]),
+                span_line(&[(title, 0.0, 70.0, 11.0)]),
+                span_line(&[(text, 0.0, 40.0, 11.0)]),
+            ];
+            LayoutAnalyzer::detect_headings(&body_11pt_stats(), lines)[1].is_heading
+        };
+        let text = "담당자는 분기마다 장비를 점검하고 그 결과를 대장에 적는다.";
+        assert!(headed("제3조(점검)", text));
+        assert!(headed("제3조의2 (점검의 주기)", text));
+        // Running text that opens with one, a list of them, and one that ends its paragraph.
+        assert!(!headed("제3조(점검)에 따라", text));
+        assert!(!headed(
+            "제3조(점검)",
+            "제4조(반출)의 규정은 준용하지 않는 것으로 한다."
+        ));
+        assert!(!headed("제3조(점검)", "준용한다."));
+    }
+
+    fn body_11pt_stats() -> FontStatistics {
+        let mut stats = FontStatistics::default();
+        stats.add_chars(11.0, 500);
+        stats.analyze();
+        stats
     }
 
     #[test]

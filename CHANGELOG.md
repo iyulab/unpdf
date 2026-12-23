@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Content left out for how forms are nested is counted.** A Form XObject more than 32 forms deep was left out of the
+  text without a word; it now counts in `undecodable_content_streams`, as the rasterizer has it, and strict parsing
+  fails the page.
+
+### Fixed
+
+- **A small file whose forms paint one another many times over no longer takes practically forever.** Forms ten deep that
+  each paint the next ten times are 10¹⁰ paintings from a file of 2 KB. Each form of a page is still painted the
+  first time whatever its length, and painted again up to a million operators in all -- several times what the
+  densest plot measured takes. Past that the form is left out and counted in `undecodable_content_streams`, and the
+  rest of the page and the document is read; strict parsing fails the page (#47).
+- **Bullets written as a code WinAnsiEncoding leaves unused are bullets.** 0x7F, 0x81, 0x8D, 0x8F, 0x90 and 0x9D stand
+  for the bullet (ISO 32000-1 Annex D.2). 0x7F, which ReportLab writes, was dropped, and the items of a list ran
+  together (#48).
+- **A section title right under its chapter title is a heading of its own.** Two headings at most two points apart were
+  joined into one (`Chapter 1 Purpose`), and the sections after it went under that; one closer to the body's size
+  became text, or the start of the paragraph after it. Lines are now joined into one title only when they are set in
+  one size. The same holds on the last lines of a page.
+- **A Korean article title alone on its line is a heading where its type does not say so** -- `제3조(점검)` in the
+  body's size, in a face with no bold.
+
 ## 0.59.0 — 2026-12-22
 
 ### Changed
