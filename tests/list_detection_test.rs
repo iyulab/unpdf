@@ -91,3 +91,35 @@ fn a_wrapped_line_opening_with_a_version_number_stays_in_its_paragraph() {
         "expected one paragraph line, got: {text:?}"
     );
 }
+
+/// WinAnsiEncoding reads every code it leaves unused as the bullet (ISO 32000-1 Annex D.2), and
+/// some producers write their bullets as one of those.
+#[test]
+fn a_bullet_written_as_an_unused_win_ansi_code_opens_an_item() {
+    for code in [
+        "\\225", "\\177", "\\201", "\\215", "\\217", "\\220", "\\235",
+    ] {
+        let content = format!(
+            "BT /F 12 Tf 14 TL 72 700 Td (A paragraph before the list.) Tj T* T* \
+             ({code} first item) Tj T* ({code} second item) Tj ET"
+        );
+        let pdf = common::assemble(vec![
+            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+            b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F\
+              <</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>>>>>>>"
+                .to_vec(),
+            common::stream_object(
+                &format!("<</Length {}>>", content.len()),
+                content.as_bytes(),
+            ),
+        ]);
+        let doc = unpdf::parse_bytes(&pdf).unwrap();
+        let markdown =
+            unpdf::render::to_markdown(&doc, &unpdf::render::RenderOptions::default()).unwrap();
+        assert!(
+            markdown.contains("- first item\n- second item"),
+            "{code}: {markdown}"
+        );
+    }
+}

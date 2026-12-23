@@ -108,7 +108,8 @@ pub(crate) fn decode_with_encoding_map_mapped(
 
 /// WinAnsiEncoding: character code → Unicode.
 /// 0x20-0x7F are ASCII (same as code point). 0x80-0x9F are CP1252-specific.
-/// 0xA0-0xFF are Latin-1 Supplement (identity).
+/// 0xA0-0xFF are Latin-1 Supplement (identity). The codes above 0x20 that CP1252 leaves unused
+/// are the bullet (ISO 32000-1 Annex D.2, note to `bullet`): some producers write it as 0x7F.
 const WIN_ANSI_HIGH: [Option<char>; 256] = {
     let mut t: [Option<char>; 256] = [None; 256];
     // 0x20-0x7E: ASCII
@@ -207,6 +208,12 @@ const WIN_ANSI_HIGH: [Option<char>; 256] = {
     t[0x7C] = Some('|');
     t[0x7D] = Some('}');
     t[0x7E] = Some('~');
+    t[0x7F] = Some('\u{2022}'); // unused: bullet
+    t[0x81] = Some('\u{2022}');
+    t[0x8D] = Some('\u{2022}');
+    t[0x8F] = Some('\u{2022}');
+    t[0x90] = Some('\u{2022}');
+    t[0x9D] = Some('\u{2022}');
     // 0x80-0x9F: CP1252 specials
     t[0x80] = Some('\u{20AC}'); // Euro
     t[0x82] = Some('\u{201A}'); // quotesinglbase
@@ -982,7 +989,10 @@ mod tests {
         assert_eq!(BaseEncoding::WinAnsi.decode_char(0x94), Some('\u{201D}')); // right double quote
         assert_eq!(BaseEncoding::WinAnsi.decode_char(0x96), Some('\u{2013}')); // en dash
         assert_eq!(BaseEncoding::WinAnsi.decode_char(0x97), Some('\u{2014}')); // em dash
-        assert_eq!(BaseEncoding::WinAnsi.decode_char(0x81), None); // undefined
+                                                                               // Unused codes are the bullet.
+        for code in [0x7F, 0x81, 0x8D, 0x8F, 0x90, 0x9D] {
+            assert_eq!(BaseEncoding::WinAnsi.decode_char(code), Some('\u{2022}'));
+        }
     }
 
     #[test]
