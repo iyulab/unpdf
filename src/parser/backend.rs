@@ -3,7 +3,7 @@
 //! Provides a trait-based interface for PDF operations, isolating
 //! the concrete PDF parser from the layout analysis logic.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
 use crate::error::{Error, Result};
@@ -928,6 +928,15 @@ pub trait PdfBackend: Send + Sync {
         false
     }
 
+    /// Whether data the text of the font `font_name` names in `scope` was read with -- its
+    /// `/ToUnicode`, its `/Encoding` CMap, the font program or `/CIDToGIDMap` its text comes from --
+    /// is damaged: a stream that does not decode, or whose compressed data stops before its end or
+    /// fails its checksum. Asked after [`decode_text`](Self::decode_text) read text in it. Defaults
+    /// to "not that this backend saw".
+    fn read_damaged_font(&self, _scope: ResourceScope, _font_name: &[u8]) -> bool {
+        false
+    }
+
     /// Parse raw content stream bytes into a sequence of operations.
     fn decode_content(&self, data: &[u8]) -> Result<Vec<ContentOp>>;
 
@@ -1493,6 +1502,10 @@ impl PdfBackend for RawBackend {
 
     fn decode_content(&self, data: &[u8]) -> Result<Vec<ContentOp>> {
         raw_content::parse_content_stream(data)
+    }
+
+    fn read_damaged_font(&self, scope: ResourceScope, font_name: &[u8]) -> bool {
+        self.font_resolver.read_damaged(&self.doc, scope, font_name)
     }
 
     fn decode_text(&self, scope: ResourceScope, font_name: &[u8], bytes: &[u8]) -> DecodedText {
@@ -3462,6 +3475,8 @@ struct RawFontResolver {
     /// A composite font's resolved `/Encoding`, shared by text decoding and widths.
     code_map_cache: RwLock<HashMap<FontKey, Option<Arc<CMap>>>>,
     metrics_cache: RwLock<HashMap<FontKey, Option<FontMetrics>>>,
+    /// Fonts whose text is read with damaged data (see [`PdfBackend::read_damaged_font`]).
+    damaged: RwLock<HashSet<FontKey>>,
 }
 
 impl RawFontResolver {
@@ -3475,7 +3490,32 @@ impl RawFontResolver {
             cid_system_info_cache: RwLock::new(HashMap::new()),
             code_map_cache: RwLock::new(HashMap::new()),
             metrics_cache: RwLock::new(HashMap::new()),
+            damaged: RwLock::new(HashSet::new()),
         }
+    }
+
+    fn read_damaged(&self, doc: &RawDocument, scope: ResourceScope, font_name: &[u8]) -> bool {
+        let damaged = self.damaged.read().unwrap();
+        !damaged.is_empty()
+            && self
+                .find_font(doc, scope, font_name)
+                .is_some_and(|font| damaged.contains(&font.key))
+    }
+
+    /// The data of a stream the text of `font` is read with, what can be read of it when it is
+    /// damaged -- which is noted; `None` when that is nothing.
+    fn font_stream(
+        &self,
+        font: &FontRef<'_>,
+        stream: &super::raw::tokenizer::PdfStream,
+    ) -> Option<Vec<u8>> {
+        let decoded = raw_stream::decode(stream)
+            .ok()
+            .filter(|decoded| decoded.codec.is_none());
+        if decoded.as_ref().is_none_or(|decoded| decoded.damaged) {
+            self.damaged.write().unwrap().insert(font.key.clone());
+        }
+        decoded.map(|decoded| decoded.data)
     }
 
     fn glyph_advances(
@@ -3978,7 +4018,9 @@ impl RawFontResolver {
             _ => return None,
         };
 
-        let data = raw_stream::decompress(stream).unwrap_or_else(|_| stream.raw_data.clone());
+        let data = self
+            .font_stream(font, stream)
+            .unwrap_or_else(|| stream.raw_data.clone());
         parse_to_unicode_cmap(&data)
     }
 
@@ -4012,7 +4054,7 @@ impl RawFontResolver {
                     _ => Some(CMap::predefined(&name)),
                 }
             }
-            RawPdfObject::Stream(stream) => self.parse_cmap_stream(doc, stream, 0),
+            RawPdfObject::Stream(stream) => self.parse_cmap_stream(doc, font, stream, 0),
             _ => None,
         }
     }
@@ -4021,13 +4063,14 @@ impl RawFontResolver {
     fn parse_cmap_stream(
         &self,
         doc: &RawDocument,
+        font: &FontRef<'_>,
         stream: &super::raw::tokenizer::PdfStream,
         depth: usize,
     ) -> Option<CMap> {
         if depth >= MAX_USE_CMAP_DEPTH {
             return None;
         }
-        let data = raw_stream::decompress(stream).ok()?;
+        let data = self.font_stream(font, stream)?;
         let mut own: CMapDef = super::cmap::parse(&data)?;
         if own.wmode.is_none() {
             own.wmode = raw_dict_get(&stream.dict, b"WMode")
@@ -4037,9 +4080,9 @@ impl RawFontResolver {
         // The dictionary's `/UseCMap` (a name or another stream) wins over the program's.
         let parent = match raw_dict_get(&stream.dict, b"UseCMap").map(|p| doc.resolve(p)) {
             Some(RawPdfObject::Name(name)) => Parent::named(&String::from_utf8_lossy(name)),
-            Some(RawPdfObject::Stream(parent)) => {
-                Parent::Stream(Box::new(self.parse_cmap_stream(doc, parent, depth + 1)?))
-            }
+            Some(RawPdfObject::Stream(parent)) => Parent::Stream(Box::new(
+                self.parse_cmap_stream(doc, font, parent, depth + 1)?,
+            )),
             Some(_) => return None,
             None => own.use_cmap.as_deref().map_or(Parent::None, Parent::named),
         };
@@ -4155,8 +4198,9 @@ impl RawFontResolver {
             _ => return None,
         };
 
-        let font_data =
-            raw_stream::decompress(font_stream).unwrap_or_else(|_| font_stream.raw_data.clone());
+        let font_data = self
+            .font_stream(font, font_stream)
+            .unwrap_or_else(|| font_stream.raw_data.clone());
         // The Adobe Symbol font's symbol cmap holds the codes of its own encoding; no other
         // symbolic font's do (see `parse_truetype_cmap_table`).
         let adobe_symbol = font.base_font(doc).is_some_and(names_adobe_symbol);
@@ -4165,7 +4209,7 @@ impl RawFontResolver {
         // The table above is keyed by glyph index, but the codes under `Identity-H` are CIDs;
         // a `/CIDToGIDMap` stream is what turns one into the other (ISO 32000-1 9.7.4.2), so the
         // table is re-keyed by CID. Without a stream (`/Identity`) the CID is the glyph index.
-        if let Some(cid_to_gid) = Self::cid_to_gid_table(doc, cid_font_dict) {
+        if let Some(cid_to_gid) = self.cid_to_gid_table(doc, font, cid_font_dict) {
             map.mappings = cid_to_gid
                 .iter()
                 .enumerate()
@@ -4183,11 +4227,16 @@ impl RawFontResolver {
 
     /// The `/CIDToGIDMap` stream of a CIDFontType2 as a table (CID `i` -> the big-endian `u16`
     /// at byte `2 * i`), or `None` for `/Identity` or no entry: the CID is then the glyph index.
-    fn cid_to_gid_table(doc: &RawDocument, cid_font: &RawPdfDict) -> Option<Vec<u16>> {
+    fn cid_to_gid_table(
+        &self,
+        doc: &RawDocument,
+        font: &FontRef<'_>,
+        cid_font: &RawPdfDict,
+    ) -> Option<Vec<u16>> {
         let stream = raw_dict_get(cid_font, b"CIDToGIDMap")
             .map(|m| doc.resolve(m))
             .and_then(|m| m.as_stream())?;
-        let bytes = raw_stream::decompress(stream).unwrap_or_default();
+        let bytes = self.font_stream(font, stream).unwrap_or_default();
         Some(
             bytes
                 .as_chunks::<2>()
@@ -4213,7 +4262,7 @@ impl RawFontResolver {
             }
             let cid_font = self.cid_font_dict(doc, font)?;
             let (format, data) = embedded_font_program(doc, cid_font)?;
-            let cid_to_gid = Self::cid_to_gid_table(doc, cid_font);
+            let cid_to_gid = self.cid_to_gid_table(doc, font, cid_font);
             return Some(FontProgram {
                 format,
                 data,

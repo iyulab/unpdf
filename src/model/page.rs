@@ -104,6 +104,14 @@ pub struct Page {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable_fonts: Vec<UnreadableFont>,
 
+    /// Fonts whose text on this page was read with damaged data, by the name
+    /// [`UnreadableFont::name`] gives: a `/ToUnicode`, an `/Encoding` CMap or a font program that
+    /// does not decode, or whose compressed data stops before its end or fails its checksum. Their
+    /// text is read with what is left, so it may hold wrong characters or miss some. Omitted from
+    /// JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub damaged_fonts: Vec<String>,
+
     /// Text a viewer does not show, with why: it is in the page's text all the same, for the
     /// caller to judge. Not judged, and so not listed: text over an image, a shading, a pattern or
     /// a shape that is not a rectangle, or painted over with one; text drawn sideways or only
@@ -286,6 +294,7 @@ impl Page {
             ocr_text_suppressed: false,
             suppressed_text_runs: 0,
             unreadable_fonts: Vec::new(),
+            damaged_fonts: Vec::new(),
             unseen_text: Vec::new(),
             suppressed_text_codes: 0,
             undecodable_content_streams: 0,

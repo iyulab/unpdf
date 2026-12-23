@@ -73,6 +73,13 @@ public sealed class ExtractionQuality
     public long UndecodableContentStreams { get; init; }
 
     /// <summary>
+    /// Pages with text in a font whose data is damaged (see <see cref="PageStats.DamagedFonts"/>).
+    /// Any non-zero value means text may be wrong or missing.
+    /// </summary>
+    [JsonPropertyName("damaged_font_pages")]
+    public long DamagedFontPages { get; init; }
+
+    /// <summary>
     /// Whether pages are known to be missing from the output.
     /// <para>
     /// <c>true</c> means the parser recovered what it could from a damaged document and
@@ -220,6 +227,14 @@ public sealed class PageStats
     /// </summary>
     [JsonPropertyName("unreadable_fonts")]
     public IReadOnlyList<UnreadableFont> UnreadableFonts { get; init; } = System.Array.Empty<UnreadableFont>();
+
+    /// <summary>
+    /// Fonts whose text on this page was read with damaged data -- a <c>/ToUnicode</c>, an
+    /// <c>/Encoding</c> CMap or a font program that does not decode, or whose compressed data is
+    /// cut short or fails its checksum -- so may be wrong.
+    /// </summary>
+    [JsonPropertyName("damaged_fonts")]
+    public IReadOnlyList<string> DamagedFonts { get; init; } = System.Array.Empty<string>();
 
     /// <summary>
     /// Codes in the runs counted by <see cref="SuppressedTextRuns"/>, whatever their rendering

@@ -1080,7 +1080,7 @@ unparser_shared::export_string_getter!(
     ///
     /// Fields are those of `ExtractionQuality`: `char_count`, `word_count`,
     /// `replacement_char_count`, `encrypted`, `is_scan_pdf`, `suppressed_ocr_pages`,
-    /// `suppressed_text_runs`, `undecodable_content_streams`, `pages_incomplete`,
+    /// `suppressed_text_runs`, `undecodable_content_streams`, `damaged_font_pages`, `pages_incomplete`,
     /// `declared_page_count`, `unresolved_page_nodes`, `skipped_object_count`,
     /// `unsupported_image_count`, `ai_fallback_count`. `is_scan_pdf` is `true` when sampled
     /// pages draw images with no text-showing operators — the document-level
@@ -1105,6 +1105,7 @@ unparser_shared::export_string_getter!(
     ///
     /// Returns `{"page":N,"rotation":N,"text_op_count":N,"image_op_count":N,"form_op_count":N,
     /// "fill_op_count":N,"ocr_text_suppressed":bool,"suppressed_text_runs":N,"unreadable_fonts":[...],
+    /// "damaged_fonts":[...],
     /// "unseen_text":[{"reason":"...","text":"..."}],
     /// "suppressed_text_codes":N,"undecoded_text_codes":N,
     /// "undecodable_content_streams":N,"image_coverage":F,"bilevel_image_coverage":F,
@@ -1131,6 +1132,10 @@ unparser_shared::export_string_getter!(
     ///   "unreadable". The `runs` of all entries sum to `suppressed_text_runs`, their `codes`
     ///   to `suppressed_text_codes`, so `"unmapped_codes"` entries, whose glyphs the page may
     ///   show, can be left out.
+    /// - `damaged_fonts`: names of the fonts whose text on the page was read with damaged data (a
+    ///   `/ToUnicode`, an `/Encoding` CMap or a font program that does not decode, or whose
+    ///   compressed data is cut short or fails its checksum), so may be wrong; always present,
+    ///   `[]` when there is none.
     /// - `suppressed_text_codes`: the codes in the discarded runs, whatever their rendering
     ///   mode, to weigh the text lost against `painted_text_chars` and `invisible_text_chars`.
     ///   A simple font's code is a byte; a composite font's is as long as its `/Encoding` makes
@@ -1229,6 +1234,7 @@ unparser_shared::export_string_getter!(
             "unseen_text": page.unseen_text,
             "suppressed_text_codes": page.suppressed_text_codes,
             "undecoded_text_codes": page.undecoded_text_codes,
+            "damaged_fonts": page.damaged_fonts,
             "undecodable_content_streams": page.undecodable_content_streams,
             "image_coverage": page.image_coverage,
             "bilevel_image_coverage": page.bilevel_image_coverage,

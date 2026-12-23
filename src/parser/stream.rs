@@ -451,6 +451,9 @@ where
                     }
                     quality.note_suppressed_text_runs(page.suppressed_text_runs);
                     quality.note_undecodable_content_streams(page.undecodable_content_streams);
+                    if !page.damaged_fonts.is_empty() {
+                        quality.note_damaged_font_page();
+                    }
                     quality.note_unsupported_images(page.unsupported_image_count);
                     for block in &page.elements {
                         let mut buf = String::new();

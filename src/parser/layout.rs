@@ -854,6 +854,8 @@ pub struct LayoutAnalyzer<'a> {
     suppressed_text_runs: Cell<usize>,
     /// The fonts those runs were discarded for, reset together with the count.
     unreadable_fonts: RefCell<Vec<UnreadableFont>>,
+    /// The fonts text of that page was read in with damaged data.
+    damaged_fonts: RefCell<Vec<String>>,
     /// The text of the page last analysed that does not show.
     unseen_text: RefCell<Vec<UnseenText>>,
     /// Content streams of the page last analysed that could not be decoded.
@@ -1453,6 +1455,7 @@ impl<'a> LayoutAnalyzer<'a> {
             form_op_count: Cell::new(0),
             suppressed_text_runs: Cell::new(0),
             unreadable_fonts: RefCell::new(Vec::new()),
+            damaged_fonts: RefCell::new(Vec::new()),
             unseen_text: RefCell::new(Vec::new()),
             undecodable_content_streams: Cell::new(0),
             page_facts: Cell::new(PageFacts::default()),
@@ -1489,6 +1492,12 @@ impl<'a> LayoutAnalyzer<'a> {
     /// entry per font and reason, in order of first occurrence.
     pub fn unreadable_fonts(&self) -> Vec<UnreadableFont> {
         self.unreadable_fonts.borrow().clone()
+    }
+
+    /// Fonts of the page last analysed whose text was read with damaged data
+    /// (see [`Page::damaged_fonts`](crate::model::Page::damaged_fonts)).
+    pub fn damaged_fonts(&self) -> Vec<String> {
+        self.damaged_fonts.borrow().clone()
     }
 
     /// The text of the page last analysed that a viewer does not show, with why.
@@ -1870,6 +1879,7 @@ impl<'a> LayoutAnalyzer<'a> {
         self.image_op_count.set(0);
         self.suppressed_text_runs.set(0);
         self.unreadable_fonts.borrow_mut().clear();
+        self.damaged_fonts.borrow_mut().clear();
         self.unseen_text.borrow_mut().clear();
         let mut facts = self.page_facts.get();
         facts.omitted_page_number_chars = 0;
@@ -2307,6 +2317,16 @@ impl<'a> LayoutAnalyzer<'a> {
                             continue;
                         }
                         undecoded_text_codes += undecoded_codes;
+                        if self
+                            .backend
+                            .read_damaged_font(op.scope(page_id), &text_state.font_resource)
+                        {
+                            let name = font_identity(&text_state);
+                            let mut damaged = self.damaged_fonts.borrow_mut();
+                            if !damaged.contains(&name) {
+                                damaged.push(name);
+                            }
+                        }
                         for (reason, codes) in suppressions {
                             note_suppression(
                                 reason,
@@ -4444,6 +4464,17 @@ fn concat_matrix(a: &[f32; 6], b: &[f32; 6]) -> [f32; 6] {
     ]
 }
 
+/// What a page's report names the font of the text state by.
+fn font_identity(text_state: &TextState) -> String {
+    // A font without `/BaseFont` is listed as "Unknown" by the font table; the
+    // resource name is the only identity it has.
+    if text_state.font.is_empty() || text_state.font == "Unknown" {
+        String::from_utf8_lossy(&text_state.font_resource).into_owned()
+    } else {
+        text_state.font.clone()
+    }
+}
+
 /// Tally a decoded run that the font decoder discarded.
 ///
 /// The run counts once, whatever its length: the discarded text was never decoded, so its
@@ -4459,13 +4490,7 @@ fn note_suppression(
     unreadable_fonts: &mut Vec<UnreadableFont>,
 ) {
     *suppressed_runs += 1;
-    // A font without `/BaseFont` is listed as "Unknown" by the font table; the
-    // resource name is the only identity it has.
-    let name = if text_state.font.is_empty() || text_state.font == "Unknown" {
-        String::from_utf8_lossy(&text_state.font_resource).into_owned()
-    } else {
-        text_state.font.clone()
-    };
+    let name = font_identity(text_state);
     match unreadable_fonts
         .iter_mut()
         .find(|f| f.reason == reason && f.name == name)

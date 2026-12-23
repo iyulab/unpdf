@@ -13,6 +13,10 @@
 - **`unseen_text` lists the text of a page that nobody sees, with why**: drawn in an invisible mode, transparent, at most
   1 point high, in the color of a plain background, or painted over with a box. It stays in the output, for the caller to judge; a scan's OCR
   layer is not listed, and text over an image, a shading or a pattern is not judged.
+- **Text read with damaged font data is reported.** Where the `/ToUnicode`, `/Encoding` CMap or font program that a
+  font's text comes from is cut short, fails its checksum or does not decode, a page's `damaged_fonts` names the font and
+  the document's `damaged_font_pages` counts the page -- in every binding, in `warning_message()` and in `unpdf info`.
+  The text came out wrong with nothing to say so.
 
 ### Changed
 

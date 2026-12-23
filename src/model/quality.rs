@@ -57,6 +57,12 @@ pub struct ExtractionQuality {
     #[serde(default)]
     pub undecodable_content_streams: usize,
 
+    /// Pages with text in a font whose data is damaged (see
+    /// [`Page::damaged_fonts`](crate::model::Page::damaged_fonts)). Non-zero means text may be
+    /// wrong or missing.
+    #[serde(default)]
+    pub damaged_font_pages: usize,
+
     /// Whether pages are known to be missing from the output.
     ///
     /// `true` means the parser recovered what it could from a damaged document and some
@@ -200,6 +206,13 @@ impl ExtractionQuality {
                 self.undecodable_content_streams
             ));
         }
+        if self.damaged_font_pages > 0 {
+            return Some(format!(
+                "Text on {} page(s) was read with damaged font data. It may hold wrong \
+                 characters or be incomplete.",
+                self.damaged_font_pages
+            ));
+        }
         // Ahead of the empty-text branch: that message lists "unsupported font
         // encoding" among several *guesses*, and a non-zero count here means we
         // observed exactly that and know it. Reporting the guess-list over the
@@ -267,6 +280,7 @@ pub struct QualityAccumulator {
     suppressed_ocr_pages: usize,
     suppressed_text_runs: usize,
     undecodable_content_streams: usize,
+    damaged_font_pages: usize,
     unsupported_image_count: usize,
     ai_fallback_count: usize,
 }
@@ -307,6 +321,11 @@ impl QualityAccumulator {
         self.undecodable_content_streams += streams;
     }
 
+    /// Record a page with text read with damaged font data.
+    pub fn note_damaged_font_page(&mut self) {
+        self.damaged_font_pages += 1;
+    }
+
     /// Record images a page recognized as image XObjects but could not extract.
     pub fn note_unsupported_images(&mut self, count: usize) {
         self.unsupported_image_count += count;
@@ -326,6 +345,7 @@ impl QualityAccumulator {
             suppressed_ocr_pages: self.suppressed_ocr_pages,
             suppressed_text_runs: self.suppressed_text_runs,
             undecodable_content_streams: self.undecodable_content_streams,
+            damaged_font_pages: self.damaged_font_pages,
             unsupported_image_count: self.unsupported_image_count,
             ai_fallback_count: self.ai_fallback_count,
             ..Default::default()

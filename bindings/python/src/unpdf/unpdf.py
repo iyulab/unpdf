@@ -363,7 +363,7 @@ def get_extraction_quality(
         Dictionary with ``char_count``, ``word_count``, ``replacement_char_count``,
         ``encrypted``, ``is_scan_pdf``, ``suppressed_ocr_pages``,
         ``suppressed_text_runs``, ``undecodable_content_streams``,
-        ``pages_incomplete``, ``declared_page_count``,
+        ``damaged_font_pages``, ``pages_incomplete``, ``declared_page_count``,
         ``unresolved_page_nodes``, ``skipped_object_count``, ``xref_reconstructed``,
         ``unsupported_image_count``, ``ai_fallback_count``.
 
@@ -382,6 +382,11 @@ def get_extraction_quality(
         was the page's only one), and the decoded part of one whose compressed
         data stops before its end or fails its checksum — so any non-zero value
         means content is missing or wrong. Strict parsing fails instead.
+
+        ``damaged_font_pages`` counts pages with text in a font whose data (a
+        ``/ToUnicode``, an ``/Encoding`` CMap or a font program) is damaged: the
+        text is read with what is left, and may be wrong or missing. A page's
+        ``damaged_fonts`` (:func:`get_page_stats`) names the fonts.
 
         ``unresolved_page_nodes`` counts unreadable page-tree *nodes*, not lost
         pages — one unreadable node can cost a whole subtree. Treat any non-zero
@@ -438,7 +443,7 @@ def get_page_stats(
         ``form_op_count``, ``fill_op_count`` (path fills: many with no text
         operator can be glyphs drawn as outlines), ``ocr_text_suppressed``,
         ``suppressed_text_runs``,
-        ``unreadable_fonts``, ``undecodable_content_streams``. Text and images inside the Form XObjects
+        ``unreadable_fonts``, ``damaged_fonts``, ``undecodable_content_streams``. Text and images inside the Form XObjects
         the page paints are counted in ``text_op_count`` / ``image_op_count``;
         ``form_op_count`` counts the form paints themselves. ``suppressed_text_runs`` and
         ``undecodable_content_streams`` are this page's share of the

@@ -1078,6 +1078,17 @@ fn cmd_info(input: &Path, quiet: bool) -> Result<bool, Box<dyn std::error::Error
             .yellow()
         );
     }
+    if q.damaged_font_pages > 0 {
+        println!(
+            "{}: {}",
+            "Font data".bold(),
+            format!(
+                "damaged on {} page(s); their text may be wrong",
+                q.damaged_font_pages
+            )
+            .yellow()
+        );
+    }
     println!(
         "{}: {}",
         "Encrypted".bold(),
