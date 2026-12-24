@@ -52,6 +52,7 @@ pub mod raster;
 #[cfg(feature = "raster")]
 mod raster_text;
 pub mod raw;
+mod replacement;
 mod ruled_rows;
 pub(crate) mod sanitize;
 #[cfg(feature = "standard-fonts")]

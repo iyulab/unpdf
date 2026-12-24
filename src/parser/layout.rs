@@ -2168,6 +2168,7 @@ impl<'a> LayoutAnalyzer<'a> {
         let mut ctm: [f32; 6] = turn.ctm;
         let mut ctm_stack: Vec<[f32; 6]> = Vec::new();
 
+        let mut replacements = super::replacement::Replacements::new();
         let mut unseen = super::unseen::UnseenTracker::new(self.backend, page_id);
         for (at, op) in operations.iter().enumerate() {
             unseen.observe(op, &ctm, &clip);
@@ -2260,6 +2261,23 @@ impl<'a> LayoutAnalyzer<'a> {
                         operand(5).unwrap_or(0.0),
                     ];
                     ctm = apply_cm(&ctm, &cm);
+                }
+                "BMC" | "BDC" => {
+                    let scope = op.scope(page_id);
+                    replacements.begin(self.backend, scope, op, spans.len(), || {
+                        (
+                            undecoded_text_codes,
+                            suppressed_runs,
+                            unreadable_fonts.clone(),
+                        )
+                    });
+                }
+                "EMC" => {
+                    // What the fonts did not say of these runs, their text does.
+                    if let Some(before) = replacements.end(op, &mut spans) {
+                        (undecoded_text_codes, suppressed_runs, unreadable_fonts) = before;
+                        run_gaps.retain(|gap| gap.span + 1 < spans.len());
+                    }
                 }
                 "BT" => in_text_block = true,
                 "ET" => {
@@ -2607,8 +2625,10 @@ impl<'a> LayoutAnalyzer<'a> {
                             );
                         }
 
-                        if !text.trim().is_empty() {
-                            if !reads_left_to_right(&text_matrix.tm, &ctm) {
+                        let blank = text.trim().is_empty();
+                        // A run without text still has a place in what a text stands for.
+                        if !blank || replacements.is_open() {
+                            if !blank && !reads_left_to_right(&text_matrix.tm, &ctm) {
                                 rotated_text_runs += 1;
                             }
                             if !matches!(text_state.params.render_mode, 3 | 7) && in_margin((x, y))
@@ -2617,24 +2637,26 @@ impl<'a> LayoutAnalyzer<'a> {
                                     text.chars().filter(|c| !c.is_whitespace()).count();
                             }
                             painted.text(&text, text_state.params.render_mode);
-                            unseen.text(
-                                op,
-                                &text_state.font_resource,
-                                super::unseen::Run {
-                                    text: &text,
-                                    start: (x, y),
-                                    end,
-                                    ink_end: advance.map(|_| {
-                                        let ink = ink_advance + origin;
-                                        let (ix, iy) = text_matrix.point(ink.tx, rise + ink.ty);
-                                        apply_ctm(&ctm, ix, iy).0
-                                    }),
-                                    size: effective_size,
-                                    render_mode: text_state.params.render_mode,
-                                    upright: !vertical
-                                        && reads_left_to_right(&text_matrix.tm, &ctm),
-                                },
-                            );
+                            if !blank {
+                                unseen.text(
+                                    op,
+                                    &text_state.font_resource,
+                                    super::unseen::Run {
+                                        text: &text,
+                                        start: (x, y),
+                                        end,
+                                        ink_end: advance.map(|_| {
+                                            let ink = ink_advance + origin;
+                                            let (ix, iy) = text_matrix.point(ink.tx, rise + ink.ty);
+                                            apply_ctm(&ctm, ix, iy).0
+                                        }),
+                                        size: effective_size,
+                                        render_mode: text_state.params.render_mode,
+                                        upright: !vertical
+                                            && reads_left_to_right(&text_matrix.tm, &ctm),
+                                    },
+                                );
+                            }
                             let mut span =
                                 TextSpan::new(text, x, y, effective_size, text_state.font.clone());
                             span.links = text_links;
@@ -2693,8 +2715,7 @@ impl<'a> LayoutAnalyzer<'a> {
                                 };
                             attach_word_space(
                                 &mut spans,
-                                x,
-                                y,
+                                (x, y),
                                 effective_size,
                                 measured_width,
                                 direction,
@@ -2754,6 +2775,8 @@ impl<'a> LayoutAnalyzer<'a> {
         self.page_facts.set(facts);
 
         let mut spans = split_runs_at_filled_gaps(spans, run_gaps);
+        // Left by a marked-content sequence that has a text and no end.
+        spans.retain(|span| !span.text.trim().is_empty());
         if self.clear_page_links() {
             for span in &mut spans {
                 span.links.clear();
@@ -5216,10 +5239,9 @@ fn estimate_text_width(text: &str, font_size: f32) -> f32 {
 ///
 /// `x` and `measured_width` place the whitespace run itself: when the font's widths
 /// are known, the preceding run's extent grows to cover it exactly.
-fn attach_word_space(
+pub(super) fn attach_word_space(
     spans: &mut [TextSpan],
-    x: f32,
-    y: f32,
+    (x, y): (f32, f32),
     font_size: f32,
     measured_width: Option<f32>,
     direction: [f32; 2],
@@ -5787,7 +5809,7 @@ mod tests {
     #[test]
     fn a_word_space_in_rotated_text_joins_its_run() {
         let mut spans = vec![up("Homes", 54.0, 148.0, 70.0)];
-        attach_word_space(&mut spans, 54.0, 218.9, 9.0, Some(4.9), [0.0, 1.0]);
+        attach_word_space(&mut spans, (54.0, 218.9), 9.0, Some(4.9), [0.0, 1.0]);
         assert_eq!(spans[0].text, "Homes ");
         assert!((spans[0].width - 75.8).abs() < 0.01, "{}", spans[0].width);
     }
@@ -7404,10 +7426,10 @@ mod tests {
             "Helvetica".to_string(),
         )];
 
-        attach_word_space(&mut spans, 0.0, 500.0, 12.0, None, TextSpan::LEFT_TO_RIGHT);
+        attach_word_space(&mut spans, (0.0, 500.0), 12.0, None, TextSpan::LEFT_TO_RIGHT);
         assert_eq!(spans[0].text, "Hello ");
 
-        attach_word_space(&mut spans, 0.0, 500.0, 12.0, None, TextSpan::LEFT_TO_RIGHT);
+        attach_word_space(&mut spans, (0.0, 500.0), 12.0, None, TextSpan::LEFT_TO_RIGHT);
         assert_eq!(spans[0].text, "Hello ", "must not accumulate spaces");
     }
 
@@ -7421,7 +7443,7 @@ mod tests {
             "Helvetica".to_string(),
         )];
 
-        attach_word_space(&mut spans, 0.0, 400.0, 12.0, None, TextSpan::LEFT_TO_RIGHT);
+        attach_word_space(&mut spans, (0.0, 400.0), 12.0, None, TextSpan::LEFT_TO_RIGHT);
         assert_eq!(spans[0].text, "Hello", "indentation is not a word gap");
     }
 

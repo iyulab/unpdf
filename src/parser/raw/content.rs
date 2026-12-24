@@ -36,8 +36,15 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<ContentOp>> {
             continue;
         }
 
+        // Dictionary <<...>>, a marked-content sequence's property list: its keys and values are
+        // operands one after another.
+        if data[i..].starts_with(b"<<") {
+            i += 2;
+            continue;
+        }
+
         // Hex string <...>
-        if data[i] == b'<' && i + 1 < len && data[i + 1] != b'<' {
+        if data[i] == b'<' && i + 1 < len {
             let (val, next) = parse_hex_string(data, i);
             operand_stack.push(val);
             i = next;
@@ -368,8 +375,13 @@ fn parse_array(data: &[u8], start: usize, depth: usize) -> (PdfValue, usize) {
             continue;
         }
 
+        if data[i..].starts_with(b"<<") {
+            i += 2;
+            continue;
+        }
+
         // Hex string
-        if data[i] == b'<' && i + 1 < len && data[i + 1] != b'<' {
+        if data[i] == b'<' && i + 1 < len {
             let (val, next) = parse_hex_string(data, i);
             elements.push(val);
             i = next;

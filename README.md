@@ -1337,6 +1337,7 @@ Complete document structure with metadata:
 | CJK text (Korean, Chinese, Japanese) | Supported (Adobe CMap) |
 | RTL text (Arabic, Hebrew) | Supported (BiDi) |
 | CIDFont / ToUnicode CMap decoding | Supported |
+| Replacement text (`/ActualText`) | Supported |
 | Embedded TrueType font decoding | Supported |
 | Multi-column layout detection | Supported (XY-Cut) |
 | Table detection | Supported |

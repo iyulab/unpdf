@@ -947,6 +947,12 @@ pub trait PdfBackend: Send + Sync {
         false
     }
 
+    /// The `/ActualText` of the property list the `Properties` resource `name` names in `scope`:
+    /// what the content marked with it says (ISO 32000-1 §14.9.4). Defaults to none.
+    fn replacement_text(&self, _scope: ResourceScope, _name: &[u8]) -> Option<String> {
+        None
+    }
+
     /// Whether the XObject `name` names in `scope` has an `/OC` entry that hides it.
     fn hides_xobject(&self, _scope: ResourceScope, _name: &[u8]) -> bool {
         false
@@ -1764,6 +1770,18 @@ impl PdfBackend for RawBackend {
                 .find_map(|res| raw_dict_get(res.category(&self.doc, b"Properties")?.dict, name))
                 .is_some_and(|content| layers.hides(&self.doc, content))
         })
+    }
+
+    fn replacement_text(&self, scope: ResourceScope, name: &[u8]) -> Option<String> {
+        let chain = resource_chain(&self.doc, scope);
+        let list = chain
+            .into_iter()
+            .find_map(|res| raw_dict_get(res.category(&self.doc, b"Properties")?.dict, name))?;
+        let text = raw_dict_get(self.doc.resolve(list).as_dict()?, b"ActualText")?;
+        match self.doc.resolve(text) {
+            RawPdfObject::Str(bytes) => Some(sanitize_text_string(bytes)),
+            _ => None,
+        }
     }
 
     fn hides_xobject(&self, scope: ResourceScope, name: &[u8]) -> bool {
@@ -3238,7 +3256,7 @@ impl RawBackend {
         // pdf.js read them: a field whose type, name or flags are indirect is still that field.
         let partial_name = raw_dict_get(dict, b"T")
             .and_then(|o| self.doc.resolve(o).as_str_bytes())
-            .map(sanitize_field_string);
+            .map(sanitize_text_string);
 
         let qualified_name = match &partial_name {
             Some(name) if parent_name.is_empty() => name.clone(),
@@ -3331,18 +3349,18 @@ impl RawBackend {
         match field_type {
             FieldType::Text => obj
                 .as_str_bytes()
-                .map(|s| FieldValue::Text(sanitize_field_string(s))),
+                .map(|s| FieldValue::Text(sanitize_text_string(s))),
             FieldType::Checkbox | FieldType::RadioButton => {
                 obj.as_name().map(|n| FieldValue::Boolean(n != b"Off"))
             }
             FieldType::Dropdown | FieldType::ListBox => {
                 if let Some(s) = obj.as_str_bytes() {
-                    Some(FieldValue::Choice(sanitize_field_string(s)))
+                    Some(FieldValue::Choice(sanitize_text_string(s)))
                 } else if let Some(arr) = obj.as_array() {
                     let choices: Vec<String> = arr
                         .iter()
                         .filter_map(|o| self.doc.resolve(o).as_str_bytes())
-                        .map(sanitize_field_string)
+                        .map(sanitize_text_string)
                         .collect();
                     Some(FieldValue::Choices(choices))
                 } else {
@@ -4785,7 +4803,7 @@ fn raw_resolve_dict<'a>(doc: &'a RawDocument, obj: &'a RawPdfObject) -> Option<&
 ///
 /// So the decode has to happen before the sanitiser sees the string, and it has to
 /// handle both the BOM-carrying and BOM-less forms — see [`decode_text_string`].
-fn sanitize_field_string(bytes: &[u8]) -> String {
+pub(crate) fn sanitize_text_string(bytes: &[u8]) -> String {
     sanitize_extracted_text(decode_text_string_lossy(bytes))
 }
 
@@ -4857,8 +4875,8 @@ mod tests {
     /// single-byte string carries are removed rather than turning it into UTF-16.
     #[test]
     fn field_strings_drop_stray_nuls_without_being_read_as_utf16() {
-        assert_eq!(sanitize_field_string(b"CHAP\0TER"), "CHAPTER");
-        assert_eq!(sanitize_field_string(b"HELLO\0WORLD\0"), "HELLOWORLD");
+        assert_eq!(sanitize_text_string(b"CHAP\0TER"), "CHAPTER");
+        assert_eq!(sanitize_text_string(b"HELLO\0WORLD\0"), "HELLOWORLD");
     }
 }
 

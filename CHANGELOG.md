@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Where a document says what its glyphs stand for (`/ActualText`), that is the text.** Browsers write it around every
+  cluster a font has no single character for, and it was not read: Hindi, Bengali, Tamil, Thai and Urdu pages printed
+  from a browser lost vowel signs and letters or had them out of order. Numbers set in figures the font does not map
+  are there as well (`200 psi` was read as `00 psi`), and small capitals have the case they were written in. A
+  replacement that shows nothing, as for a hyphen at a line's end, changes nothing.
+- The operands of a marked-content operator that carries a property list were misread, its first key taken for a
+  hexadecimal string.
+
 ## 0.62.0 — 2026-12-25
 
 ### Added
