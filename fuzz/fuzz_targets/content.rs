@@ -20,6 +20,7 @@ fuzz_target!(|data: &[u8]| {
         let options = unpdf::parser::raster::RasterOptions {
             dpi: 12.0,
             region: unpdf::parser::raster::PageRegion::Crop,
+            ..Default::default()
         };
         let _ = parser.render_page(1, &options);
     }
