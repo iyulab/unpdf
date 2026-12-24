@@ -287,6 +287,25 @@ fn local_line_pitch(spacings: &[f32], sizes: &[f32], i: usize) -> Option<f32> {
         .min_by(f32::total_cmp)
 }
 
+/// Whether line `i` stands as far below the line before it as lines of its size do on the page,
+/// under three times that size apart. The text beside them has no say: notes set close
+/// measure nothing of a body set wide.
+fn at_the_pitch_of_its_size(spacings: &[f32], sizes: &[f32], i: usize) -> bool {
+    /// The fewest gaps between lines of one size that tell how far apart they are set.
+    const MIN_GAPS: usize = 2;
+    let size = sizes[i];
+    let same = |j: usize| (sizes[j] - size).abs() < 0.5 && (sizes[j - 1] - size).abs() < 0.5;
+    if !same(i) || spacings[i] > size * 3.0 {
+        return false;
+    }
+    let mut own: Vec<f32> = (1..sizes.len())
+        .filter(|&j| same(j))
+        .map(|j| spacings[j])
+        .collect();
+    own.sort_by(f32::total_cmp);
+    own.len() >= MIN_GAPS && spacings[i] <= own[(own.len() - 1) / 2] * 1.1
+}
+
 /// The size a line of faux small capitals is set at, or `None` for any other line.
 ///
 /// A word processor without a small-caps face fakes one: each word's initial at the type size
@@ -3205,6 +3224,9 @@ impl<'a> LayoutAnalyzer<'a> {
         lines: Vec<TextLine>,
         tables: &[TakenTable],
     ) -> Vec<TextBlock> {
+        /// The shortest line of running text that fills its column, in multiples of the font size:
+        /// the labels of an axis and the parts of an equation are as long as one another too.
+        const RUNNING_LINE_EM: f32 = 18.0;
         if lines.is_empty() {
             return vec![];
         }
@@ -3243,6 +3265,10 @@ impl<'a> LayoutAnalyzer<'a> {
                 .iter()
                 .any(|t| t.parts(&LinePlace::of(prev_line), &LinePlace::of(&line)));
             let full = ends_at_its_columns_edge(&rights, &sizes, i - 1);
+            // A line of text as long as its column goes on below, at the pitch such lines have.
+            let runs_on = (prev_wraps || full)
+                && prev_line.ink_right() - prev_line.x >= prev_line.font_size * RUNNING_LINE_EM
+                && at_the_pitch_of_its_size(&spacings, &sizes, i);
             let should_break = parted
                 || ends_a_paragraph(prev_line, &line, column_right, full)
                 || entries[i - 1]
@@ -3260,6 +3286,7 @@ impl<'a> LayoutAnalyzer<'a> {
                     avg_spacing,
                     local_pitch,
                     prev_wraps,
+                    runs_on,
                     // Below a full line, a line set further in hangs from it and opens nothing.
                     current_block_lines.len() == 1
                         && (i < 2 || column_right - rights[i - 2] >= sizes[i - 2] * FLUSH_EM),
@@ -3413,6 +3440,7 @@ impl<'a> LayoutAnalyzer<'a> {
         avg_spacing: f32,
         local_pitch: Option<f32>,
         prev_wraps: bool,
+        at_own_pitch: bool,
         prev_opens_paragraph: bool,
     ) -> bool {
         /// The deepest indent of a first line, as a share of its length. What is centered or
@@ -3497,7 +3525,7 @@ impl<'a> LayoutAnalyzer<'a> {
 
         // Large spacing indicates new paragraph
         let spacing = (prev_line.y - curr_line.y).abs();
-        if spacing > avg_spacing * 1.5 {
+        if !at_own_pitch && spacing > avg_spacing * 1.5 {
             return true;
         }
         // Set off from the lines around it: half as far again as the pitch of the neighbouring
@@ -3505,7 +3533,8 @@ impl<'a> LayoutAnalyzer<'a> {
         // included. A page with few lines has no typical spacing to compare against (a title, two
         // lines of text, a figure), and its lines are still set off from one another.
         let size = prev_line.font_size.max(curr_line.font_size);
-        if local_pitch.is_some_and(|pitch| spacing > pitch * 1.5 && spacing > size * 2.0) {
+        let set_off = |pitch| spacing > pitch * 1.5 && spacing > size * 2.0;
+        if !at_own_pitch && local_pitch.is_some_and(set_off) {
             return true;
         }
 
@@ -7426,10 +7455,22 @@ mod tests {
             "Helvetica".to_string(),
         )];
 
-        attach_word_space(&mut spans, (0.0, 500.0), 12.0, None, TextSpan::LEFT_TO_RIGHT);
+        attach_word_space(
+            &mut spans,
+            (0.0, 500.0),
+            12.0,
+            None,
+            TextSpan::LEFT_TO_RIGHT,
+        );
         assert_eq!(spans[0].text, "Hello ");
 
-        attach_word_space(&mut spans, (0.0, 500.0), 12.0, None, TextSpan::LEFT_TO_RIGHT);
+        attach_word_space(
+            &mut spans,
+            (0.0, 500.0),
+            12.0,
+            None,
+            TextSpan::LEFT_TO_RIGHT,
+        );
         assert_eq!(spans[0].text, "Hello ", "must not accumulate spaces");
     }
 
@@ -7443,7 +7484,13 @@ mod tests {
             "Helvetica".to_string(),
         )];
 
-        attach_word_space(&mut spans, (0.0, 400.0), 12.0, None, TextSpan::LEFT_TO_RIGHT);
+        attach_word_space(
+            &mut spans,
+            (0.0, 400.0),
+            12.0,
+            None,
+            TextSpan::LEFT_TO_RIGHT,
+        );
         assert_eq!(spans[0].text, "Hello", "indentation is not a word gap");
     }
 

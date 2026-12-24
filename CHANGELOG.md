@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- **The line over the last table of a page is read before it where the table does not reach that far.** The unit of a
+  table narrower than the text, set at the right margin, came after the table when nothing stood below it.
+- **A title over a ruled table is no row of the table under that one.** Where it stood over that table's columns it
+  became its first row, and the two tables changed places.
+- **The lines of a paragraph set with wide leading stay together beside small text set close.** How far apart lines
+  are was measured by the notes on the page too, and each line became a paragraph.
 - **Where a document says what its glyphs stand for (`/ActualText`), that is the text.** Browsers write it around every
   cluster a font has no single character for, and it was not read: Hindi, Bengali, Tamil, Thai and Urdu pages printed
   from a browser lost vowel signs and letters or had them out of order. Numbers set in figures the font does not map
