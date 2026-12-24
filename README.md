@@ -718,9 +718,12 @@ flagged Hidden or NoView, Invisible ones of a type the standard does not define,
 Not yet: mesh and function-based shadings and a soft mask's transfer function — each is
 counted in `gaps`, as is an annotation appearance that cannot be painted
 (`gaps.annotations`), and the rest of the page is still painted.
-Text filled with a pattern that is not painted is painted in black. Text it cannot draw — a glyph
-with no outline whose text does not decode or is more than whitespace and default-ignorable
-characters, a Type 3 glyph nested past four deep, text shown before any `Tf` — and forms nested
+Text in a font the PDF does not embed is painted in a standard Latin face, or in the first of
+`RasterOptions::fallback_fonts` that has the character — fonts the caller gives, for text such as
+Korean; the machine's own are not looked for — and counted in `substituted_text_runs`.
+Text filled with a pattern that is not painted is painted in black. Text it cannot draw — in a font
+that nothing stands in for, a glyph
+with no outline whose text is more than whitespace and default-ignorable characters, a Type 3 glyph nested past four deep, text shown before any `Tf` — and forms nested
 past 32 deep are counted in `gaps` too.
 A color in a space it does not read (a `DeviceN` or `Separation` whose transform or alternate
 space it cannot evaluate) is painted in the shade of its ink and counted in `gaps.colors`.

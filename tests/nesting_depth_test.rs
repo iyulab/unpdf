@@ -61,6 +61,7 @@ fn an_inline_image_dictionary_nested_too_deeply_leaves_the_rest_of_the_page() {
     let options = RasterOptions {
         dpi: 72.0,
         region: PageRegion::Crop,
+        ..Default::default()
     };
     let page = on_small_stack(move || {
         unpdf::parser::PdfParser::from_bytes(&pdf)

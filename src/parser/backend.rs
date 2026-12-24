@@ -549,9 +549,9 @@ pub enum FontFormat {
 /// How a font's codes select glyphs in its program (ISO 32000-1 §9.6.6, §9.7.4.2).
 #[derive(Debug, Clone, PartialEq)]
 pub enum GlyphSelection {
-    /// A composite font under `Identity-H`/`-V`: two-byte codes are CIDs, and `cid_to_gid`
-    /// maps a CID to a glyph index (`None`: the CID is the index — `/CIDToGIDMap /Identity`,
-    /// or a CFF font, whose charset maps CIDs itself).
+    /// A composite font, whose `/Encoding` CMap turns codes into CIDs
+    /// ([`PdfBackend::glyph_codes`]): `cid_to_gid` maps a CID to a glyph index (`None`: the CID
+    /// is the index — `/CIDToGIDMap /Identity`, or a CFF font, whose charset maps CIDs itself).
     Cid { cid_to_gid: Option<Vec<u16>> },
     /// A simple font: one-byte codes.
     Simple {
@@ -827,7 +827,7 @@ impl DecodedText {
 
 /// Whitespace, or a default-ignorable code point (Unicode's `Default_Ignorable_Code_Point`,
 /// such as a zero-width space or a soft hyphen): text a glyph shows nothing for.
-fn draws_nothing(c: char) -> bool {
+pub(super) fn draws_nothing(c: char) -> bool {
     c.is_whitespace()
         || matches!(
             c,
@@ -971,14 +971,18 @@ pub trait PdfBackend: Send + Sync {
 
     /// Whether the single code `code` in the font `font_name` names in `scope` is blank: it has
     /// a character, whatever its advance, and only whitespace, control and default-ignorable
-    /// ones. With it, the bytes of text decoding the code gave, control characters included:
-    /// `(blank, decoded)`. The default judges [`decode_text`](Self::decode_text), which drops
+    /// ones; `None` when it has no character this reads. With it, the bytes of text decoding the
+    /// code gave, control characters included: `(blank, decoded)`. The default judges [`decode_text`](Self::decode_text), which drops
     /// control characters and does not report a code without a character that does not advance.
-    fn blank_code(&self, scope: ResourceScope, font_name: &[u8], code: &[u8]) -> (bool, usize) {
+    fn blank_code(
+        &self,
+        scope: ResourceScope,
+        font_name: &[u8],
+        code: &[u8],
+    ) -> (Option<bool>, usize) {
         let decoded = self.decode_text(scope, font_name, code);
-        let blank = decoded.suppressed.is_none()
-            && decoded.undecoded_codes == 0
-            && decoded.text.chars().all(draws_nothing);
+        let read = decoded.suppressed.is_none() && decoded.undecoded_codes == 0;
+        let blank = read.then(|| decoded.text.chars().all(draws_nothing));
         (blank, decoded.text.len())
     }
 
@@ -995,6 +999,19 @@ pub trait PdfBackend: Send + Sync {
         _font_name: &[u8],
         _bytes: &[u8],
     ) -> Option<Vec<GlyphAdvance>> {
+        None
+    }
+
+    /// The codes of `bytes` in the font `font_name` names in `scope`, in order and one for each
+    /// of [`glyph_advances`](Self::glyph_advances): where each lies, and what it selects a glyph
+    /// of the font's program by -- the CID in a composite font, the code itself in a simple one.
+    /// `None` when the advances are not known either; the default.
+    fn glyph_codes(
+        &self,
+        _scope: ResourceScope,
+        _font_name: &[u8],
+        _bytes: &[u8],
+    ) -> Option<Vec<(std::ops::Range<usize>, u32)>> {
         None
     }
 
@@ -1245,7 +1262,7 @@ pub trait PdfBackend: Send + Sync {
 
     /// The embedded program of the font `font_name` refers to in `scope`, with how its codes
     /// select glyphs. `None` for a font with no program this reads (not embedded, Type 3)
-    /// or a composite font under a CMap other than `Identity-H`/`-V`.
+    /// or a composite font under a CMap that does not resolve its codes to CIDs.
     fn font_program(&self, _scope: ResourceScope, _font_name: &[u8]) -> Option<FontProgram> {
         None
     }
@@ -1534,6 +1551,16 @@ impl PdfBackend for RawBackend {
             .glyph_advances(&self.doc, scope, font_name, bytes)
     }
 
+    fn glyph_codes(
+        &self,
+        scope: ResourceScope,
+        font_name: &[u8],
+        bytes: &[u8],
+    ) -> Option<Vec<(std::ops::Range<usize>, u32)>> {
+        self.font_resolver
+            .with_metrics(&self.doc, scope, font_name, |m| m.codes(bytes))
+    }
+
     fn decode_run(&self, scope: ResourceScope, font_name: &[u8], bytes: &[u8]) -> DecodedRun {
         let mut mapping = Some(Vec::new());
         let decoded =
@@ -1559,16 +1586,22 @@ impl PdfBackend for RawBackend {
         super::decoded_run::finish(decoded, mapping, measured, bytes.len())
     }
 
-    fn blank_code(&self, scope: ResourceScope, font_name: &[u8], code: &[u8]) -> (bool, usize) {
+    fn blank_code(
+        &self,
+        scope: ResourceScope,
+        font_name: &[u8],
+        code: &[u8],
+    ) -> (Option<bool>, usize) {
         let decoded = self
             .font_resolver
             .decode_text(&self.doc, scope, font_name, code);
         let read = decoded.suppressed.is_none() && !decoded.text.is_empty();
-        let blank = read
-            && decoded
+        let blank = read.then(|| {
+            decoded
                 .text
                 .chars()
-                .all(|c| is_non_text_control(c) || draws_nothing(c));
+                .all(|c| is_non_text_control(c) || draws_nothing(c))
+        });
         (blank, decoded.text.len())
     }
 
@@ -4272,9 +4305,8 @@ impl RawFontResolver {
         let font = &self.find_font(doc, scope, font_name)?;
         let font_dict = font.dict;
         if font.is_composite(doc) {
-            if !font.has_identity_cmap(doc) {
-                return None;
-            }
+            // The metrics are read for the fonts whose codes resolve to CIDs.
+            self.with_font_metrics(doc, font, |_| ())?;
             let cid_font = self.cid_font_dict(doc, font)?;
             let (format, data) = embedded_font_program(doc, cid_font)?;
             let cid_to_gid = self.cid_to_gid_table(doc, font, cid_font);

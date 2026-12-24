@@ -2,7 +2,7 @@
 #![cfg(feature = "raster")]
 
 use common::{assemble, page_pdf, page_pdf_with_xobjects, stream_object, to_unicode};
-use unpdf::parser::raster::{PageRegion, RasterGaps, RasterOptions, RasteredPage};
+use unpdf::parser::raster::{FallbackFont, PageRegion, RasterGaps, RasterOptions, RasteredPage};
 use unpdf::parser::PdfParser;
 
 mod common;
@@ -13,6 +13,7 @@ const A4: &str = "/MediaBox[0 0 595 842]";
 const PT: RasterOptions = RasterOptions {
     dpi: 72.0,
     region: PageRegion::Crop,
+    fallback_fonts: Vec::new(),
 };
 
 fn render(pdf: &[u8], options: &RasterOptions) -> RasteredPage {
@@ -3771,6 +3772,126 @@ fn a_glyph_without_an_outline_whose_code_does_not_decode_is_reported() {
             page.gaps.text_runs, expected,
             "/DW {dw}, {texts:?}: {content}"
         );
+    }
+}
+
+/// A page showing `shown` in a composite font under `encoding`, a CIDFontType2 of the Adobe-Korea1
+/// collection with `cid_font` added to its dictionary and `descriptor` to its descriptor.
+fn korean_font_page(
+    encoding: &str,
+    cid_font: &str,
+    descriptor: &str,
+    extra: Vec<Vec<u8>>,
+    shown: &str,
+    fallback_fonts: Vec<FallbackFont>,
+) -> RasteredPage {
+    let font = format!(
+        "<</Type/Font/Subtype/Type0/BaseFont/Gothic/Encoding/{encoding}/DescendantFonts[6 0 R]>>"
+    );
+    let mut objects = vec![
+        format!(
+            "<</Type/Font/Subtype/CIDFontType2/BaseFont/Gothic\
+              /CIDSystemInfo<</Registry(Adobe)/Ordering(Korea1)/Supplement 1>>\
+              /FontDescriptor 7 0 R/DW 1000{cid_font}>>"
+        )
+        .into_bytes(),
+        format!(
+            "<</Type/FontDescriptor/FontName/Gothic/Flags 4/FontBBox[0 -200 1000 900]\
+              /ItalicAngle 0/Ascent 850/Descent -150/CapHeight 700/StemV 80{descriptor}>>"
+        )
+        .into_bytes(),
+    ];
+    objects.extend(extra);
+    let content = format!("BT /F1 100 Tf 100 100 Td {shown} Tj ET");
+    render(
+        &font_page(&font, objects, content.as_bytes()),
+        &RasterOptions {
+            fallback_fonts,
+            ..PT
+        },
+    )
+}
+
+#[test]
+fn an_embedded_font_under_a_predefined_cmap_is_drawn_from_its_program() {
+    // `A` is CID 34 of Adobe-Korea1 in both encodings, and glyph 2 of the font.
+    let mut cid_to_gid = [0u8; 70];
+    cid_to_gid[34 * 2 + 1] = 2;
+    for (encoding, shown) in [("UniKS-UTF16-H", "<0041>"), ("KSCms-UHC-H", "<41>")] {
+        let page = korean_font_page(
+            encoding,
+            "/CIDToGIDMap 9 0 R",
+            "/FontFile2 8 0 R",
+            vec![font_file("", SQUARE_TTF), font_file("", &cid_to_gid)],
+            shown,
+            Vec::new(),
+        );
+        assert_square_painted(&page);
+        assert_eq!(page.substituted_text_runs, 0, "{encoding}");
+    }
+}
+
+#[test]
+fn text_whose_font_is_not_in_the_file_is_drawn_in_a_fallback_font_that_has_it() {
+    let page = |shown: &str, fonts: &[&[u8]]| {
+        let fonts = fonts.iter().map(|f| FallbackFont::new(*f).unwrap());
+        korean_font_page("UniKS-UTF16-H", "", "", vec![], shown, fonts.collect())
+    };
+    let drawn = page("<0041>", &[SQUARE_TTF]);
+    assert_square_painted(&drawn);
+    assert_eq!(drawn.substituted_text_runs, 1);
+
+    // A space draws nothing, and takes no font.
+    let blank = page("<0020>", &[SQUARE_TTF]);
+    assert_eq!((blank.gaps.text_runs, blank.substituted_text_runs), (0, 0));
+
+    // U+AC00 is in neither: the run is painted in part, and both counts say so.
+    let part = page("<0041AC00>", &[SQUARE_TTF]);
+    assert!(near(px(&part, 150, 842 - 140), [0, 0, 0]));
+    assert_eq!((part.gaps.text_runs, part.substituted_text_runs), (1, 1));
+
+    let without = page("<0041>", &[]);
+    assert!(near(px(&without, 150, 842 - 140), WHITE));
+    assert_eq!(
+        (without.gaps.text_runs, without.substituted_text_runs),
+        (1, 0)
+    );
+}
+
+#[test]
+fn a_fallback_font_must_be_a_font() {
+    assert!(FallbackFont::new(b"not a font".as_slice()).is_err());
+    assert!(FallbackFont::new(without_cmap()).is_err());
+}
+
+/// `SQUARE_TTF` without its `cmap`: nothing in it says what character a glyph is.
+fn without_cmap() -> Vec<u8> {
+    let mut font = SQUARE_TTF.to_vec();
+    let at = font.windows(4).position(|w| w == b"cmap").unwrap();
+    font[at..at + 4].copy_from_slice(b"cmaq");
+    font
+}
+
+#[test]
+fn a_glyph_the_font_leaves_empty_is_blank_when_its_character_is_not_known() {
+    let font = "<</Type/Font/Subtype/Type0/BaseFont/UnpdfSquare/Encoding/Identity-H\
+          /DescendantFonts[6 0 R]>>";
+    // Glyph 1 is the font's space, glyph 0 its `.notdef`, and there is no glyph 9.
+    for (shown, expected) in [("<000200010002>", 0), ("<00020000>", 1), ("<00020009>", 1)] {
+        let extra = vec![
+            b"<</Type/Font/Subtype/CIDFontType2/BaseFont/UnpdfSquare\
+               /CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>\
+               /FontDescriptor 7 0 R/DW 1000>>"
+                .to_vec(),
+            b"<</Type/FontDescriptor/FontName/UnpdfSquare/Flags 4/FontBBox[0 0 1000 800]\
+               /ItalicAngle 0/Ascent 800/Descent -200/CapHeight 800/StemV 80/FontFile2 8 0 R>>"
+                .to_vec(),
+            font_file("", &without_cmap()),
+        ];
+        let content = format!("BT /F1 100 Tf 100 100 Td {shown} Tj ET");
+        let page = render(&font_page(font, extra, content.as_bytes()), &PT);
+        assert!(near(px(&page, 150, 842 - 140), [0, 0, 0]), "{shown}");
+        assert_eq!(page.gaps.text_runs, expected, "{shown}");
     }
 }
 

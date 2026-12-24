@@ -149,17 +149,21 @@ impl FontMetrics {
         }
     }
 
-    pub(crate) fn advances_with_ranges(
-        &self,
-        bytes: &[u8],
-    ) -> Vec<(std::ops::Range<usize>, GlyphAdvance)> {
-        let glyphs = self.advances(bytes);
-        let lengths: Vec<usize> = match self {
-            Self::Simple { .. } => vec![1; glyphs.len()],
+    /// The codes of `bytes`, in order: where each lies, and what it selects a glyph by -- the
+    /// CID in a composite font, the code itself in a simple one.
+    pub(crate) fn codes(&self, bytes: &[u8]) -> Vec<(std::ops::Range<usize>, u32)> {
+        let codes: Vec<(usize, u32)> = match self {
+            Self::Simple { .. } => bytes.iter().map(|&b| (1, u32::from(b))).collect(),
             Self::Cid {
                 coding: CidCoding::Identity,
                 ..
-            } => bytes.chunks(2).map(<[u8]>::len).collect(),
+            } => bytes
+                .chunks(2)
+                .map(|pair| {
+                    let cid = pair.iter().fold(0, |cid, &b| cid << 8 | u32::from(b));
+                    (pair.len(), cid)
+                })
+                .collect(),
             Self::Cid {
                 coding: CidCoding::Map { cmap, ordering },
                 ..
@@ -167,18 +171,28 @@ impl FontMetrics {
                 .codes(ordering, bytes)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|c| c.len)
+                .map(|c| (c.len, c.cid))
                 .collect(),
         };
         let mut at = 0;
-        lengths
+        codes
             .into_iter()
-            .zip(glyphs)
-            .map(|(len, glyph)| {
+            .map(|(len, code)| {
                 let range = at..at + len;
                 at += len;
-                (range, glyph)
+                (range, code)
             })
+            .collect()
+    }
+
+    pub(crate) fn advances_with_ranges(
+        &self,
+        bytes: &[u8],
+    ) -> Vec<(std::ops::Range<usize>, GlyphAdvance)> {
+        self.codes(bytes)
+            .into_iter()
+            .map(|(range, _)| range)
+            .zip(self.advances(bytes))
             .collect()
     }
 }

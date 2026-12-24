@@ -57,6 +57,17 @@ public sealed class RenderPageOptions
     /// <see cref="UnpdfErrorKind.RasterStopped"/>. <c>null</c> (the default) is unbounded.
     /// </summary>
     public ulong? MaxWork { get; init; }
+
+    /// <summary>
+    /// Paths of fonts for text whose own font is not in the PDF and which no standard face can
+    /// show, such as Korean: TrueType or OpenType files (of a collection, its first font). Each
+    /// character is painted with the first that has it, and its run is counted in
+    /// <see cref="RenderedPage.SubstitutedTextRuns"/>. Without them such text is left out and
+    /// counted in <see cref="RenderGaps.TextRuns"/>: fonts installed on the machine are not
+    /// looked for. A file that cannot be read, or is not such a font, fails the call with
+    /// <see cref="UnpdfErrorKind.InvalidArgument"/>.
+    /// </summary>
+    public IReadOnlyList<string> FallbackFonts { get; init; } = [];
 }
 
 /// <summary>
@@ -67,8 +78,8 @@ public sealed class RenderGaps
 {
     /// <summary>
     /// Text runs not painted, or painted in part: the font is not embedded and no standard
-    /// face stands in for it, a code selects no glyph in it or one with no outline whose text
-    /// does not decode or is more than whitespace and default-ignorable characters, a Type 3
+    /// face or fallback font stands in for it, a code selects no glyph in it or one with no
+    /// outline whose text is more than whitespace and default-ignorable characters, a Type 3
     /// glyph is nested more than four deep, or the text is shown before any font is set.
     /// </summary>
     [JsonPropertyName("text_runs")]
@@ -175,4 +186,7 @@ internal sealed class RenderOptionsPayload
 
     [JsonPropertyName("max_work")]
     public ulong? MaxWork { get; init; }
+
+    [JsonPropertyName("fallback_fonts")]
+    public IReadOnlyList<string> FallbackFonts { get; init; } = [];
 }

@@ -51,6 +51,16 @@ public class RenderTests
     }
 
     [Fact]
+    public void RenderPage_AFallbackFontThatCannotBeRead_IsAnInvalidArgument()
+    {
+        using var doc = UnpdfDocument.ParseBytes(PdfFixtures.TextPdf());
+        var ex = Assert.Throws<UnpdfException>(
+            () => doc.RenderPage(1, new RenderPageOptions { FallbackFonts = ["no-such-font.ttf"] }));
+        Assert.Equal(UnpdfErrorKind.InvalidArgument, ex.Kind);
+        Assert.Contains("no-such-font.ttf", ex.Message);
+    }
+
+    [Fact]
     public void RenderPage_AStandardFontThatIsNotEmbedded_IsDrawnInAStandInFace()
     {
         using var doc = UnpdfDocument.ParseBytes(PdfFixtures.TextPdf());

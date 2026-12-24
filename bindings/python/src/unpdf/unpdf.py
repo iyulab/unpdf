@@ -7,7 +7,7 @@ import json
 import os
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Any, Union
+from typing import Any, Sequence, Union
 
 from ._native import (
     get_library,
@@ -730,8 +730,11 @@ def _render(
     dpi: float,
     region: str,
     max_work: "int | None",
+    fallback_fonts: "Sequence[str | os.PathLike[str]]",
 ) -> RenderedPage:
     payload: "dict[str, Any]" = {"dpi": ctypes.c_float(dpi).value, "region": region}
+    if fallback_fonts:
+        payload["fallback_fonts"] = [os.fspath(path) for path in fallback_fonts]
     if max_work is not None:
         payload["max_work"] = max_work
     options = json.dumps(payload).encode("utf-8")
@@ -820,6 +823,7 @@ class Document:
         dpi: float = 150.0,
         region: str = "crop",
         max_work: "int | None" = None,
+        fallback_fonts: "Sequence[str | os.PathLike[str]]" = (),
     ) -> RenderedPage:
         """Render a page (1-indexed) to a PNG — painted from the content this document
         was parsed from, so it is the same page text extraction reads.
@@ -831,13 +835,23 @@ class Document:
             max_work: The most work painting may take, in the pixels each step is
                 charged — the page's own pixels, then what each fill, stroke, glyph,
                 image, clip and layer covers. ``None`` (the default) is unbounded.
+            fallback_fonts: Paths of fonts for text whose own font is not in the PDF
+                and which no standard face can show, such as Korean: TrueType or
+                OpenType files (of a collection, its first font). The first that has a
+                character paints it, and the run is counted in
+                ``substituted_text_runs``. Without them such text is left out and
+                counted in ``gaps["text_runs"]``: fonts installed on the machine are
+                not looked for.
 
         Raises:
             UnpdfError: ``kind == ErrorKind.PAGE_OUT_OF_RANGE`` for a page the
                 document does not have; ``RASTER_STOPPED`` for a page that would take
-                more than ``max_work``; ``INVALID_ARGUMENT`` for options it cannot use.
+                more than ``max_work``; ``INVALID_ARGUMENT`` for options it cannot use,
+                a fallback font it cannot read among them.
         """
-        return _render(self._lib, self._live(), page_number, dpi, region, max_work)
+        return _render(
+            self._lib, self._live(), page_number, dpi, region, max_work, fallback_fonts
+        )
 
     def get_page_stats(self, page_number: int) -> "dict[str, Any]":
         """Statistics for a page — see :func:`get_page_stats`."""
@@ -878,13 +892,14 @@ def render_page(
     region: str = "crop",
     options: "dict[str, Any] | None" = None,
     max_work: "int | None" = None,
+    fallback_fonts: "Sequence[str | os.PathLike[str]]" = (),
 ) -> RenderedPage:
     """Render one page to a PNG. Opens the document for this call — to render
     several pages of one document, open it once with :class:`Document`. Rendering
     needs no text extraction, so none is done.
     """
     with Document(source, options) as doc:
-        return doc.render_page(page_number, dpi, region, max_work)
+        return doc.render_page(page_number, dpi, region, max_work, fallback_fonts)
 
 
 def get_page_count(

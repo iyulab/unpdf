@@ -18,25 +18,33 @@ use std::ops::ControlFlow;
 use std::rc::Rc;
 
 use super::backend::{
-    CodecParms, ContentOp, ExtGState, GlyphAdvance, ImageColorSpace, ObjectId, PageBox, PageId,
-    PdfBackend, PdfValue, RawXObject, ResourceScope, Shading, ShadingGeometry, SoftMaskEntry,
-    SoftMaskRef, TilingPattern, Type3Font,
+    draws_nothing, CodecParms, ContentOp, ExtGState, GlyphAdvance, ImageColorSpace, ObjectId,
+    PageBox, PageId, PdfBackend, PdfValue, RawXObject, ResourceScope, Shading, ShadingGeometry,
+    SoftMaskEntry, SoftMaskRef, TilingPattern, Type3Font,
 };
 use super::cmyk::cmyk_to_rgb_unit;
 use super::form_xobject;
 use super::paint_space::{PaintSpace, Rgb};
 use super::png_encode::{self, PngColorType};
-use super::raster_text::LoadedFont;
+use super::raster_text::{FallbackFace, GlyphOutline, LoadedFont};
 use super::text_state::{TextMatrix, TextParams};
 use crate::error::{Error, Result};
 
+pub use super::raster_text::FallbackFont;
+
 /// How to rasterize a page.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RasterOptions {
     /// Resolution in dots per inch; a page point is `dpi / 72` pixels. Default 150.
     pub dpi: f32,
     /// Which of the page's boxes is painted. Default [`PageRegion::Crop`].
     pub region: PageRegion,
+    /// Fonts for text whose own font is not in the file and which no standard face can show --
+    /// Korean, Chinese or Japanese text set in a font the reader's machine was to have. Each
+    /// character is painted with the first of these that has it, fitted to the width the page
+    /// gives it, and its run is counted in [`RasteredPage::substituted_text_runs`]; one that none
+    /// has is a gap, as without them. Default none: fonts installed on the machine are not used.
+    pub fallback_fonts: Vec<FallbackFont>,
 }
 
 impl Default for RasterOptions {
@@ -44,6 +52,7 @@ impl Default for RasterOptions {
         Self {
             dpi: 150.0,
             region: PageRegion::Crop,
+            fallback_fonts: Vec::new(),
         }
     }
 }
@@ -98,15 +107,16 @@ impl PageSize {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RasterGaps {
     /// Text runs whose paint or text clipping could not be fully applied: the font's program
-    /// is not embedded and no standard face stands in for it, or is one this does not read, or a code
+    /// is not embedded and neither a standard face nor a font of
+    /// [`RasterOptions::fallback_fonts`] stands in for it, or is one this does not read, or a code
     /// selects no glyph in it (in a Type 3 font: no glyph procedure) or one with no outline
-    /// whose text does not decode or has a character that is neither whitespace nor
-    /// default-ignorable, or a Type 3 glyph procedure is nested more than four deep, or the
+    /// whose text has a character that is neither whitespace nor default-ignorable, or a Type 3 glyph procedure is nested more than four deep, or the
     /// text is shown before any `Tf`. Glyphs wholly outside the raster or its clip are excluded
     /// when their declared bounds are known.
     pub text_runs: u32,
     /// Images not painted: a codec this does not decode, a color
-    /// space it does not convert, or data that did not decode, the soft mask's included.
+    /// space it does not convert, or data that did not decode, the image's `/SMask` or `/Mask`
+    /// included.
     pub images: u32,
     /// Inline images (`BI … EI`) not painted: a dictionary that does not read. One that reads
     /// but is in a codec or color space this does not decode is counted in `images`.
@@ -172,8 +182,8 @@ pub struct RasteredPage {
     pub rgba: Vec<u8>,
     pub gaps: RasterGaps,
     /// Text runs painted in a standard face standing in for a font the PDF does not embed
-    /// (feature `standard-fonts`): readable, but not the page's own typeface. Not a gap —
-    /// the text is there.
+    /// (feature `standard-fonts`), or in one of [`RasterOptions::fallback_fonts`]: readable, but
+    /// not the page's own typeface. Not a gap — the text is there.
     pub substituted_text_runs: u32,
 }
 
@@ -280,6 +290,13 @@ pub(crate) fn render_page(
     pixmap.fill(tiny_skia::Color::WHITE);
 
     let shared = Shared::default();
+    shared.fallbacks.borrow_mut().extend(
+        options
+            .fallback_fonts
+            .iter()
+            .cloned()
+            .map(FallbackFace::new),
+    );
     let painted = form_xobject::page_operations_with(backend, page, &shared.forms)?;
     let mut painter = Painter::new(backend, page, pixmap, base, budget);
     painter.shared = shared;
@@ -472,7 +489,7 @@ type Named = (Option<ObjectId>, Vec<u8>);
 type GraphicsState = (ExtGState, Option<SoftMaskRef>);
 
 /// What the painters of a page read once and share: its Form XObjects, and the `/ExtGState` and
-/// tiling pattern resources they name.
+/// tiling pattern resources they name -- and the fonts the caller gave to fall back on.
 #[derive(Clone, Default)]
 struct Shared {
     forms: form_xobject::Forms,
@@ -480,6 +497,17 @@ struct Shared {
     patterns: Rc<RefCell<HashMap<ObjectId, Option<Rc<TilingPattern>>>>>,
     shading_patterns: Rc<RefCell<HashMap<ObjectId, Option<Rc<ShadingPattern>>>>>,
     shadings: Rc<RefCell<HashMap<ObjectId, Option<Rc<Shading>>>>>,
+    /// The caller's fonts, and their glyphs built so far.
+    fallbacks: Rc<RefCell<Vec<FallbackFace>>>,
+}
+
+/// What [`Painter::paint_fallback`] did with a character: painted it, unless it is blank, and
+/// whether in a pattern this does not paint or a color it does not convert.
+#[derive(Default)]
+struct FallbackPainted {
+    drawn: bool,
+    unpainted_color: bool,
+    unconverted_color: bool,
 }
 
 /// A shading pattern: its shading, and its matrix.
@@ -1205,17 +1233,40 @@ impl Painter<'_> {
                 self.text_clip.get_or_insert_with(PathBuilder::new);
             }
             let advances = self.backend.glyph_advances(scope, &key.1, bytes);
+            let codes = self.backend.glyph_codes(scope, &key.1, bytes);
             let Some(font) = loaded.as_mut() else {
                 match &advances {
                     Some(advances) => {
                         let start = self.text_matrix.clone();
-                        for measured in advances {
+                        for (i, measured) in advances.iter().enumerate() {
                             if self.stopped {
                                 break 'run;
                             }
-                            missing = missing
-                                || !invisible
-                                    && self.missing_glyph_visible(bounds, &text, measured, true);
+                            let code = codes.as_ref().and_then(|codes| codes.get(i));
+                            let fallback = match code {
+                                Some((range, _)) if !invisible => self.paint_fallback(
+                                    scope,
+                                    &key.1,
+                                    &bytes[range.clone()],
+                                    &text,
+                                    measured,
+                                ),
+                                _ => None,
+                            };
+                            match fallback {
+                                Some(painted) => {
+                                    substituted |= painted.drawn;
+                                    unpainted_color |= painted.unpainted_color;
+                                    unconverted_color |= painted.unconverted_color;
+                                }
+                                None => {
+                                    missing = missing
+                                        || !invisible
+                                            && self.missing_glyph_visible(
+                                                bounds, &text, measured, true,
+                                            )
+                                }
+                            }
                             self.text_matrix.advance(text.glyph_advance(measured));
                         }
                         self.text_matrix = start;
@@ -1231,11 +1282,23 @@ impl Painter<'_> {
                 continue;
             };
             let width = font.code_bytes();
-            for (i, chunk) in bytes.chunks(width).enumerate() {
+            let codes = codes.unwrap_or_else(|| {
+                let mut at = 0;
+                bytes
+                    .chunks(width)
+                    .map(|chunk| {
+                        let range = at..at + chunk.len();
+                        at = range.end;
+                        let code = chunk.iter().fold(0u32, |acc, &b| acc << 8 | u32::from(b));
+                        (range, code)
+                    })
+                    .collect()
+            });
+            for (i, (range, code)) in codes.into_iter().enumerate() {
                 if self.stopped {
                     break 'run;
                 }
-                let code = chunk.iter().fold(0u32, |acc, &b| acc << 8 | u32::from(b));
+                let chunk = &bytes[range];
                 let gid = font.glyph(code);
                 // The width extraction measures with; the program's own when the font
                 // dictionary declares none.
@@ -1267,18 +1330,22 @@ impl Painter<'_> {
                             }
                             substituted = true;
                         }
-                        if let Some(outline) = font.outline(gid).cloned() {
+                        let outline = font.outline(gid).clone();
+                        if let GlyphOutline::Path(outline) = &outline {
                             let transform = self
                                 .glyph_transform(&text, &measured)
                                 .pre_concat(glyph_space);
                             unpainted_color |=
-                                !self.paint_glyph(&outline, transform, text.render_mode);
+                                !self.paint_glyph(outline, transform, text.render_mode);
                             unconverted_color |= self.paints_unconverted_color(text.render_mode);
                         } else if !missing {
                             let blank = *blank_codes.entry(code).or_insert_with(|| {
                                 let (blank, decoded) =
                                     self.backend.blank_code(scope, &key.1, chunk);
-                                self.admit(decoded as u64) && blank
+                                // A code no character is known for: the program says that its
+                                // glyph draws nothing.
+                                let empty = matches!(outline, GlyphOutline::Empty);
+                                self.admit(decoded as u64) && blank.unwrap_or(empty)
                             });
                             missing = !blank
                                 && self.missing_glyph_visible(bounds, &text, &measured, true);
@@ -1286,10 +1353,21 @@ impl Painter<'_> {
                     }
                     Some(_) => {}
                     None => {
-                        missing = missing
-                            || !invisible
-                                && code != 32
-                                && self.missing_glyph_visible(bounds, &text, &measured, true)
+                        let fallback = if font.stand_in && !invisible {
+                            self.paint_fallback(scope, &key.1, chunk, &text, &measured)
+                        } else {
+                            None
+                        };
+                        if let Some(painted) = fallback {
+                            substituted |= painted.drawn;
+                            unpainted_color |= painted.unpainted_color;
+                            unconverted_color |= painted.unconverted_color;
+                        } else {
+                            missing = missing
+                                || !invisible
+                                    && code != 32
+                                    && self.missing_glyph_visible(bounds, &text, &measured, true)
+                        }
                     }
                 }
                 self.text_matrix.advance(text.glyph_advance(&measured));
@@ -1308,6 +1386,53 @@ impl Painter<'_> {
         if substituted {
             self.substituted_text_runs += 1;
         }
+    }
+
+    /// Paint the character `code` stands for with the first of the caller's fonts that has it,
+    /// fitted to the width the page gives it. `None` when the caller gave no fonts, none has it,
+    /// or the code is not known to stand for one character.
+    fn paint_fallback(
+        &mut self,
+        scope: ResourceScope,
+        font_name: &[u8],
+        code: &[u8],
+        text: &TextParams,
+        measured: &GlyphAdvance,
+    ) -> Option<FallbackPainted> {
+        if self.shared.fallbacks.borrow().is_empty() {
+            return None;
+        }
+        let decoded = self.backend.decode_text(scope, font_name, code);
+        if decoded.suppressed.is_some() || !self.admit(decoded.text.len() as u64) {
+            return None;
+        }
+        let mut chars = decoded.text.chars();
+        let (Some(c), None) = (chars.next(), chars.next()) else {
+            return None;
+        };
+        if draws_nothing(c) {
+            return Some(FallbackPainted::default());
+        }
+        let (outline, own) = self
+            .shared
+            .fallbacks
+            .borrow_mut()
+            .iter_mut()
+            .find_map(|face| face.glyph(c))?;
+        let set = measured.width / 1000.0;
+        let fit = if own > 0.0 && set > 0.0 {
+            (set / own).clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        let transform = self
+            .glyph_transform(text, measured)
+            .pre_concat(Transform::from_scale(fit, 1.0));
+        Some(FallbackPainted {
+            drawn: true,
+            unpainted_color: !self.paint_glyph(&outline, transform, text.render_mode),
+            unconverted_color: self.paints_unconverted_color(text.render_mode),
+        })
     }
 
     /// [`Self::admit`] one item of a text-showing operator: a string's codes, or one.
@@ -3261,6 +3386,7 @@ mod tests {
         let options = RasterOptions {
             dpi: 72.0,
             region: PageRegion::Crop,
+            ..Default::default()
         };
         let page = render_page(&backend, 1, &options, &mut |_| ControlFlow::Continue(())).unwrap();
         assert!(page.gaps.is_empty(), "{:?}", page.gaps);
@@ -3311,6 +3437,7 @@ mod tests {
         let options = RasterOptions {
             dpi: 72.0,
             region: PageRegion::Crop,
+            ..Default::default()
         };
         for (case, backend) in cases.iter().enumerate() {
             render_page(backend, 1, &options, &mut |_| ControlFlow::Continue(())).unwrap();
@@ -3346,6 +3473,7 @@ mod tests {
         let options = RasterOptions {
             dpi: 72.0,
             region: PageRegion::Crop,
+            ..Default::default()
         };
         render_page(&backend, 1, &options, &mut |_| ControlFlow::Continue(())).unwrap();
         assert_eq!(backend.take_read(), 3);
@@ -3378,6 +3506,7 @@ mod tests {
         let options = RasterOptions {
             dpi: 72.0,
             region: PageRegion::Crop,
+            ..Default::default()
         };
         render_page(&backend, 1, &options, &mut |_| ControlFlow::Continue(())).unwrap();
         assert_eq!(backend.take_read(), 3);
@@ -3399,6 +3528,7 @@ mod tests {
         let options = RasterOptions {
             dpi: 72.0,
             region: PageRegion::Crop,
+            ..Default::default()
         };
         render_page(&backend, 1, &options, &mut |_| ControlFlow::Continue(())).unwrap();
         backend.take_read()

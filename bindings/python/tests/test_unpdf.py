@@ -3,6 +3,7 @@ Tests for unpdf Python bindings.
 """
 
 import os
+import pathlib
 import sys
 from pathlib import Path
 import pytest
@@ -976,6 +977,13 @@ class TestRenderPage:
                 doc.render_page(1, dpi=72, max_work=1000)
             assert err.value.kind == unpdf.ErrorKind.RASTER_STOPPED
             assert doc.render_page(1, dpi=72, max_work=100_000_000).width == 595
+
+    def test_a_fallback_font_that_cannot_be_read_is_an_invalid_argument(self):
+        with unpdf.Document(_image_only_pdf()) as doc:
+            with pytest.raises(unpdf.UnpdfError) as err:
+                doc.render_page(1, fallback_fonts=[pathlib.Path("no-such-font.ttf")])
+            assert err.value.kind == unpdf.ErrorKind.INVALID_ARGUMENT
+            assert "no-such-font.ttf" in str(err.value)
 
     def test_a_closed_document_refuses_further_calls(self):
         doc = unpdf.Document(_image_only_pdf())

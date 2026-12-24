@@ -20,6 +20,7 @@ use unpdf::{Error, Result};
 const PT: RasterOptions = RasterOptions {
     dpi: 72.0,
     region: PageRegion::Crop,
+    fallback_fonts: Vec::new(),
 };
 /// The pixels of a [`square_page`] at [`PT`].
 const PAGE: u64 = 100 * 100;

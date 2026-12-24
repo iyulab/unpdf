@@ -1335,8 +1335,8 @@ unparser_shared::export_string_getter!(
 );
 
 /// Deserializable mirror of [`RasterOptions`](crate::parser::raster::RasterOptions) for
-/// `unpdf_render_page`: `{"dpi": 150, "region": "crop", "max_work": N}`. Every field is
-/// optional.
+/// `unpdf_render_page`: `{"dpi": 150, "region": "crop", "max_work": N,
+/// "fallback_fonts": ["path", ...]}`. Every field is optional.
 #[derive(serde::Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct FfiRasterOptions {
@@ -1346,6 +1346,24 @@ struct FfiRasterOptions {
     /// The most work, in the pixels `PdfParser::render_page_with` charges, the page may take;
     /// unbounded when absent.
     max_work: Option<u64>,
+    /// Paths of the fonts for `RasterOptions::fallback_fonts`.
+    fallback_fonts: Vec<std::path::PathBuf>,
+}
+
+impl FfiRasterOptions {
+    /// The fonts the paths name, or which of them cannot be used and why.
+    fn read_fallback_fonts(&self) -> Result<Vec<crate::parser::raster::FallbackFont>, FfiError> {
+        self.fallback_fonts
+            .iter()
+            .map(|path| {
+                let unusable = |why: String| {
+                    invalid_argument(format!("fallback font {}: {why}", path.display()))
+                };
+                let data = std::fs::read(path).map_err(|e| unusable(e.to_string()))?;
+                crate::parser::raster::FallbackFont::new(data).map_err(|e| unusable(e.to_string()))
+            })
+            .collect()
+    }
 }
 
 /// A region name as `unpdf_render_page` and `unpdf_page_size` take it: `"crop"` (default
@@ -1446,17 +1464,22 @@ pub unsafe extern "C" fn unpdf_page_pixels(
 /// some image codecs, mesh shadings) is left out and counted in `out_info`; the rest of the page
 /// is painted.
 ///
-/// `options_json`: null, or `{"dpi": 150, "region": "crop" | "media", "max_work": N}` —
+/// `options_json`: null, or `{"dpi": 150, "region": "crop" | "media", "max_work": N,
+/// "fallback_fonts": ["path", ...]}` —
 /// resolution in dots per inch (default 150), the box painted (default the crop box, what a
 /// viewer shows), and the most work painting may take, in the pixels
 /// `PdfParser::render_page_with` charges for each step (default unbounded). A page whose
 /// painting would take more fails with `RasterStopped` before the step that exceeds it.
+/// `fallback_fonts` are TrueType or OpenType files (of a collection, its first font) for text
+/// whose own font is not in the file and which no standard face can show, such as Korean: the
+/// first that has the character paints it. A file that cannot be read or is not such a font fails
+/// the call with `InvalidArgument`. Fonts installed on the machine are not looked for.
 ///
 /// `out_info`, when not null, receives `{"width":N,"height":N,"gaps":{"text_runs":N,
 /// "images":N,"inline_images":N,"shadings":N,"soft_masks":N,
 /// "undecodable_content_streams":N,"colors":N,"annotations":N}, "substituted_text_runs":N}` —
 /// free it with `unpdf_free_string`. `substituted_text_runs` counts text painted in a standard
-/// face standing in for a font the PDF does not embed: readable, not the page's own typeface,
+/// face or a fallback font standing in for a font the PDF does not embed: readable, not the page's own typeface,
 /// and not a gap.
 ///
 /// # Safety
@@ -1495,6 +1518,7 @@ pub unsafe extern "C" fn unpdf_render_page(
         let raster_options = crate::parser::raster::RasterOptions {
             dpi: options.dpi.unwrap_or(150.0),
             region: page_region(options.region.as_deref())?,
+            fallback_fonts: options.read_fallback_fonts()?,
         };
         let parser = (*doc).inner.parser()?;
         let page_number = u32::try_from(page_number).unwrap_or(0);

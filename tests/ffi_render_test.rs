@@ -10,7 +10,7 @@ use unpdf::error::ErrorKind;
 use unpdf::ffi::{
     unpdf_free_bytes, unpdf_free_document, unpdf_free_string, unpdf_last_error_kind,
     unpdf_open_bytes_with_options, unpdf_page_pixels, unpdf_page_size, unpdf_parse_bytes,
-    unpdf_render_page,
+    unpdf_render_page, UNPDF_ERROR_INVALID_ARGUMENT,
 };
 
 mod common;
@@ -90,6 +90,52 @@ fn text_in_a_standard_font_that_is_not_embedded_is_drawn_in_a_stand_in_face() {
         );
         // 150 dpi by default.
         assert_eq!(info["width"], 1240);
+        unpdf_free_document(doc);
+    }
+}
+
+#[test]
+fn a_fallback_font_is_read_from_its_path_and_one_that_cannot_be_used_fails_the_call() {
+    // `A` in a Korean font that is not in the file.
+    let content = b"BT /F1 100 Tf 100 100 Td <0041> Tj ET";
+    let bytes = assemble(vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 5 0 R>>>>\
+          /Contents 4 0 R>>"
+            .to_vec(),
+        stream_object(&format!("<</Length {}>>", content.len()), content),
+        b"<</Type/Font/Subtype/Type0/BaseFont/Gothic/Encoding/UniKS-UTF16-H\
+          /DescendantFonts[6 0 R]>>"
+            .to_vec(),
+        b"<</Type/Font/Subtype/CIDFontType2/BaseFont/Gothic\
+          /CIDSystemInfo<</Registry(Adobe)/Ordering(Korea1)/Supplement 1>>/DW 1000>>"
+            .to_vec(),
+    ]);
+    unsafe {
+        let doc = unpdf_parse_bytes(bytes.as_ptr(), bytes.len());
+        assert!(!doc.is_null());
+        for (font, expected) in [
+            ("tests/fixtures/square.ttf", Some((0, 1))),
+            ("tests/fixtures/README.md", None),
+            ("tests/fixtures/no-such-font.ttf", None),
+        ] {
+            let options =
+                CString::new(format!(r#"{{"dpi": 72, "fallback_fonts": ["{font}"]}}"#)).unwrap();
+            let mut len = 0usize;
+            let mut info: *mut c_char = ptr::null_mut();
+            let png = unpdf_render_page(doc, 1, options.as_ptr(), &mut len, &mut info);
+            let Some((missing, substituted)) = expected else {
+                assert!(png.is_null(), "{font}");
+                assert_eq!(unpdf_last_error_kind(), UNPDF_ERROR_INVALID_ARGUMENT);
+                continue;
+            };
+            assert!(!png.is_null(), "{font}");
+            unpdf_free_bytes(png, len);
+            let info: serde_json::Value = serde_json::from_str(&take_string(info)).unwrap();
+            assert_eq!(info["gaps"]["text_runs"], missing, "{info}");
+            assert_eq!(info["substituted_text_runs"], substituted, "{info}");
+        }
         unpdf_free_document(doc);
     }
 }

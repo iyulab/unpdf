@@ -23,7 +23,14 @@ fn size(page_entries: &str, region: PageRegion) -> (f32, f32) {
 
 fn painted(page_entries: &str, region: PageRegion, dpi: f32) -> (u32, u32) {
     let page = parser("", page_entries)
-        .render_page(1, &RasterOptions { dpi, region })
+        .render_page(
+            1,
+            &RasterOptions {
+                dpi,
+                region,
+                ..Default::default()
+            },
+        )
         .unwrap();
     (page.width, page.height)
 }

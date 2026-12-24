@@ -4,6 +4,13 @@
 
 ### Added
 
+- **`fallback_fonts` paints text whose font is not in the file.** A rendered page left out Korean, Chinese and Japanese
+  text set in a font the PDF only names. Give the renderer fonts of your own (`RasterOptions::fallback_fonts`,
+  `RenderPageOptions.FallbackFonts`, `render_page(fallback_fonts=...)`) and each character is painted with the first that
+  has it, and counted in `substituted_text_runs`. Fonts installed on the machine are not looked for, so a page renders
+  the same everywhere; text nothing can show is still counted in `gaps.text_runs`.
+- **`stroke_op_count`** in a page's statistics counts the paths it strokes, next to `fill_op_count`: a chart or a diagram
+  drawn in lines otherwise reads as a page of text.
 - **Linux on arm64 and Windows on arm64.** The NuGet and PyPI packages carry native libraries for `linux-arm64`,
   `linux-musl-arm64` and `win-arm64` -- the first is what a container on an Apple Silicon machine runs, where loading
   the library failed -- and each release has a command-line binary and a C-ABI library for them. The Linux (glibc)
@@ -31,6 +38,11 @@
   a fine mask over a few pixels of color came out as a plain bar. The image is enlarged to the mask instead.
 - **An image's `/Mask` stencil is applied** when a page is rendered. It was ignored, and the hidden part of the image was
   painted, with nothing in `gaps`.
+- **Text in an embedded font under a CMap other than `Identity-H` is rendered** -- `KSCms-UHC-H`, `UniJIS-UTF16-H`, or one
+  in the file. It was left out and counted in `gaps.text_runs`.
+- **A space in a font without `/ToUnicode` is no longer a gap.** A rendered page that showed all its text reported
+  `gaps.text_runs` for each run with a space in it, because the space has no outline and its character is not known. A
+  glyph the font itself leaves empty is now taken as blank.
 - **Tables without rules whose columns are narrow or close together.** Columns had to start 20 points apart, and rows
   whose cells hold several words with even room between them passed for lines of text. Rows that start their cells at the
   same places after cells that end at different ones are a table now, whatever the room.

@@ -136,6 +136,7 @@ fn a_differences_code_past_a_byte_paints_the_page() {
                 &RasterOptions {
                     dpi: 18.0,
                     region: PageRegion::Crop,
+                    ..Default::default()
                 },
             )
         })

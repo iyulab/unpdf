@@ -74,6 +74,7 @@ fn rasterizing_an_operator_with_missing_or_mistyped_operands_does_not_panic() {
     let options = RasterOptions {
         dpi: 18.0,
         region: PageRegion::Crop,
+        ..Default::default()
     };
     let mut panicked = Vec::new();
     for operator in OPERATORS {

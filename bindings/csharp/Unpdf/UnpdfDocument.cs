@@ -934,6 +934,7 @@ public class UnpdfDocument : IDisposable
                 Dpi = options.Dpi,
                 Region = options.Region == PageRegion.Media ? "media" : "crop",
                 MaxWork = options.MaxWork,
+                FallbackFonts = options.FallbackFonts,
             },
             UnpdfJsonContext.Default.RenderOptionsPayload);
         var ptr = NativeMethods.unpdf_render_page(_handle, pageNumber, json, out var length, out var info);

@@ -447,14 +447,19 @@ int unpdf_page_pixels(float width, float height, float dpi,
  *
  * @param page_number 1-indexed page number.
  * @param options_json NULL, or {"dpi": 150, "region": "crop" | "media",
- *        "max_work": N}. max_work bounds the work painting may take, in the
+ *        "max_work": N, "fallback_fonts": ["path", ...]}. max_work bounds the work painting may take, in the
  *        pixels each step is charged (see PdfParser::render_page_with); past it
  *        painting stops and the call fails with RasterStopped. Default unbounded.
+ *        fallback_fonts are TrueType or OpenType files (of a collection, its first
+ *        font) for text whose own font is not in the file and which no standard face
+ *        can show, such as Korean: the first that has the character paints it. A file
+ *        that cannot be used fails the call with InvalidArgument. Fonts installed on
+ *        the machine are not looked for.
  * @param out_len Receives the PNG length in bytes.
  * @param out_info NULL, or receives {"width":N,"height":N,"gaps":{"text_runs":N,
  *        "images":N,"inline_images":N,"shadings":N,"soft_masks":N,
- *        "undecodable_content_streams":N,"colors":N,"annotations":N}}
- *        (must be freed with unpdf_free_string).
+ *        "undecodable_content_streams":N,"colors":N,"annotations":N},
+ *        "substituted_text_runs":N} (must be freed with unpdf_free_string).
  * @return PNG bytes (must be freed with unpdf_free_bytes), or NULL on error
  *         (PageOutOfRange, Render, RasterStopped, InvalidArgument).
  */

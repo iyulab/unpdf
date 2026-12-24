@@ -10,6 +10,8 @@
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
@@ -22,6 +24,7 @@ use tiny_skia::{Path, PathBuilder, Transform};
 use super::backend::{FontFormat, FontProgram, GlyphSelection};
 use super::encoding::glyph_name_to_unicode;
 use super::type1::{OutlineSink, Type1Font};
+use crate::error::{Error, Result};
 
 /// A font ready to paint: its program, how codes select glyphs, and outlines already built.
 pub(super) struct LoadedFont {
@@ -38,7 +41,18 @@ pub(super) struct LoadedFont {
     type1: Option<Type1Font>,
     /// The program is a standard face standing in for one the font does not embed.
     pub(super) stand_in: bool,
-    outlines: HashMap<u16, Option<Path>>,
+    outlines: HashMap<u16, GlyphOutline>,
+}
+
+/// What the program draws for a glyph.
+#[derive(Clone)]
+pub(super) enum GlyphOutline {
+    Path(Path),
+    /// The glyph is there and has no outline, as a space has none.
+    Empty,
+    /// The program has no such glyph, or one that does not read. Its first glyph, `.notdef`, is
+    /// what a code without a glyph selects, so without an outline it is this and not `Empty`.
+    Missing,
 }
 
 impl LoadedFont {
@@ -89,7 +103,7 @@ impl LoadedFont {
         })
     }
 
-    /// How many bytes one code takes.
+    /// How many bytes one code takes when its font does not say where codes end.
     pub(super) fn code_bytes(&self) -> usize {
         match self.program.selection {
             GlyphSelection::Cid { .. } => 2,
@@ -97,7 +111,7 @@ impl LoadedFont {
         }
     }
 
-    /// The glyph `code` selects, if the program has one for it.
+    /// The glyph `code` (in a composite font, a CID) selects, if the program has one for it.
     pub(super) fn glyph(&self, code: u32) -> Option<u16> {
         match &self.program.selection {
             GlyphSelection::Cid { cid_to_gid } => {
@@ -216,8 +230,8 @@ impl LoadedFont {
         }
     }
 
-    /// The glyph's outline in glyph space; `None` for a glyph with none (a space).
-    pub(super) fn outline(&mut self, gid: u16) -> Option<&Path> {
+    /// The glyph's outline in glyph space.
+    pub(super) fn outline(&mut self, gid: u16) -> &GlyphOutline {
         if !self.outlines.contains_key(&gid) {
             let mut builder = Outline(PathBuilder::new());
             let id = GlyphId::new(u32::from(gid));
@@ -236,18 +250,97 @@ impl LoadedFont {
                     .is_some(),
                 FontFormat::TrueType | FontFormat::OpenType => FontRef::new(&self.program.data)
                     .ok()
-                    .and_then(|face| {
-                        let glyph = face.outline_glyphs().get(id)?;
-                        let settings =
-                            DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
-                        glyph.draw(settings, &mut builder).ok()
-                    })
+                    .and_then(|face| draw_glyph(&face, id, &mut builder))
                     .is_some(),
             };
-            let path = if drawn { builder.0.finish() } else { None };
-            self.outlines.insert(gid, path);
+            let outline = match builder.0.finish() {
+                Some(path) if drawn => GlyphOutline::Path(path),
+                None if drawn && gid != 0 => GlyphOutline::Empty,
+                _ => GlyphOutline::Missing,
+            };
+            self.outlines.insert(gid, outline);
         }
-        self.outlines.get(&gid)?.as_ref()
+        &self.outlines[&gid]
+    }
+}
+
+fn draw_glyph(face: &FontRef<'_>, id: GlyphId, pen: &mut Outline) -> Option<()> {
+    let glyph = face.outline_glyphs().get(id)?;
+    let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+    glyph.draw(settings, pen).ok().map(|_| ())
+}
+
+/// A font the caller gives to paint text in where a page's own font is not in the file: a
+/// TrueType or OpenType file, or the first font of a collection.
+#[derive(Clone, PartialEq)]
+pub struct FallbackFont(Arc<[u8]>);
+
+impl FallbackFont {
+    /// Fails with [`Error::Render`] when `data` is not a font that maps characters to glyphs.
+    pub fn new(data: impl Into<Arc<[u8]>>) -> Result<Self> {
+        let data = data.into();
+        let maps_characters = FontRef::from_index(&data, 0).is_ok_and(|face| {
+            face.head().is_ok()
+                && face.outline_glyphs().format().is_some()
+                && face.charmap().has_map()
+        });
+        if maps_characters {
+            Ok(Self(data))
+        } else {
+            Err(Error::Render(
+                "a fallback font must be a TrueType or OpenType font with a character map".into(),
+            ))
+        }
+    }
+}
+
+impl std::fmt::Debug for FallbackFont {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FallbackFont({} bytes)", self.0.len())
+    }
+}
+
+/// A [`FallbackFont`] being painted with, and the glyphs already built.
+pub(super) struct FallbackFace {
+    font: FallbackFont,
+    /// By character: the outline and its own advance, both in ems. `None` when the font has no
+    /// glyph for it.
+    glyphs: HashMap<char, Option<(Rc<Path>, f32)>>,
+}
+
+impl FallbackFace {
+    pub(super) fn new(font: FallbackFont) -> Self {
+        Self {
+            font,
+            glyphs: HashMap::new(),
+        }
+    }
+
+    /// The outline of `c` in ems, and how far it advances.
+    pub(super) fn glyph(&mut self, c: char) -> Option<(Rc<Path>, f32)> {
+        if let Some(glyph) = self.glyphs.get(&c) {
+            return glyph.clone();
+        }
+        let glyph = self.build(c);
+        self.glyphs.insert(c, glyph.clone());
+        glyph
+    }
+
+    fn build(&self, c: char) -> Option<(Rc<Path>, f32)> {
+        let face = FontRef::from_index(&self.font.0, 0).ok()?;
+        let id = face.charmap().map(c).filter(|id| id.to_u32() != 0)?;
+        let mut builder = Outline(PathBuilder::new());
+        draw_glyph(&face, id, &mut builder)?;
+        let em = 1.0 / f32::from(face.head().ok()?.units_per_em().max(1));
+        let path = builder
+            .0
+            .finish()?
+            .transform(Transform::from_scale(em, em))?;
+        let advance = face
+            .glyph_metrics(Size::unscaled(), LocationRef::default())
+            .advance_width(id)
+            .unwrap_or(0.0);
+        Some((Rc::new(path), advance * em))
     }
 }
 
