@@ -63,6 +63,13 @@ pub struct ParseOptions {
     /// Rendered pages follow the same setting.
     pub include_hidden_layers: bool,
 
+    /// Whether to keep each page's text runs, with their positions, in `Page::text_spans`.
+    ///
+    /// `false` by default: they take memory for as long as the page is held. The blocks are built
+    /// from these runs, so keeping them saves reading the page a second time to learn where its text
+    /// is, to highlight a search result for example.
+    pub keep_text_spans: bool,
+
     /// VLM-based image understanding — text/table scans get structured extraction,
     /// other images get a context-aware description filled into `alt_text`.
     /// `None` (the default) leaves parsing unchanged; the AI endpoint is only
@@ -90,6 +97,12 @@ impl ParseOptions {
     /// Omit or keep a page's running heads and feet (default: keep).
     pub fn with_omit_running_heads(mut self, enabled: bool) -> Self {
         self.omit_running_heads = enabled;
+        self
+    }
+
+    /// Keep each page's positioned text runs in `Page::text_spans` (default: do not).
+    pub fn with_text_spans(mut self, keep: bool) -> Self {
+        self.keep_text_spans = keep;
         self
     }
 
@@ -189,6 +202,7 @@ impl Default for ParseOptions {
             suppress_low_confidence_ocr: true,
             omit_running_heads: false,
             include_hidden_layers: false,
+            keep_text_spans: false,
             #[cfg(feature = "ai")]
             ai: None,
         }

@@ -7,6 +7,10 @@
 - **An image block says where the page paints the image.** `placements` lists the box of each paint -- `x`, `y`,
   `width` and `height` in points from the lower left corner of the page as shown, less what clipping hides -- so a
   picture can be cut out of a rendered page or matched with the text around it.
+- **`keep_text_spans` keeps the positioned text of a page together with its blocks** (Rust). `Page::text_spans` holds the
+  runs the blocks are built from, measured from the same corner as an image's `placements`, so highlighting a search
+  result no longer takes reading each page a second time. Off by default, on `ParseOptions` and `PageStreamOptions`, and
+  never part of the JSON (#51).
 
 ### Changed
 

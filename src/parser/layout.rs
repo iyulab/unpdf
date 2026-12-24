@@ -1727,6 +1727,18 @@ impl<'a> LayoutAnalyzer<'a> {
         )
     }
 
+    /// Measure `spans` from the lower left corner of the page as shown, where a crop box may stand
+    /// away from the origin the page's content is drawn from.
+    pub(crate) fn place_on_shown_page(&self, spans: &mut [TextSpan], page_num: u32) {
+        if let Some(&page_id) = self.backend.pages().get(&page_num) {
+            let shown = self.page_turn(page_id).shown;
+            for span in spans {
+                span.x -= shown.llx;
+                span.y -= shown.lly;
+            }
+        }
+    }
+
     /// Filter header/footer spans in-place using page dimensions.
     ///
     /// Exposed so callers that operate on raw spans (e.g., the table-detection

@@ -303,7 +303,9 @@ pub(crate) fn parse_single_page(
             .with_ocr_suppression(options.suppress_low_confidence_ocr)
             .with_running_head_omission(options.omit_running_heads);
 
-        match extract_page_with_tables_fn(&mut analyzer, page_num) {
+        let mut kept = Vec::new();
+        let keep = options.keep_text_spans.then_some(&mut kept);
+        match extract_page_with_tables_fn(&mut analyzer, page_num, keep) {
             Ok(blocks) if !blocks.is_empty() => {
                 for (block, mark) in blocks {
                     page.add_block(block);
@@ -315,6 +317,7 @@ pub(crate) fn parse_single_page(
             }
         }
 
+        page.text_spans = kept;
         page.ocr_text_suppressed = analyzer.ocr_text_suppressed();
         page.suppressed_text_runs = analyzer.suppressed_text_runs();
         page.unreadable_fonts = analyzer.unreadable_fonts();
@@ -333,6 +336,9 @@ pub(crate) fn parse_single_page(
         page.link_annotations_incomplete = facts.link_annotations_incomplete;
         if analyzer.clear_page_links() {
             super::inline::clear_links(&mut page);
+            for span in &mut page.text_spans {
+                span.links.clear();
+            }
         }
         page.image_coverage = facts.image_coverage;
         page.bilevel_image_coverage = facts.bilevel_image_coverage;
@@ -1097,8 +1103,13 @@ fn body_text_sizes(
 fn extract_page_with_tables_fn(
     analyzer: &mut super::layout::LayoutAnalyzer,
     page_num: u32,
+    keep: Option<&mut Vec<super::layout::TextSpan>>,
 ) -> Result<Vec<(Block, Option<HeadingMark>)>> {
     let (mut spans, rulings) = analyzer.extract_page_spans_and_lattice_grids(page_num)?;
+    if let Some(kept) = keep {
+        kept.clone_from(&spans);
+        analyzer.place_on_shown_page(kept, page_num);
+    }
 
     // Apply header/footer filter before table detection so page numbers
     // in margins don't end up as spurious table rows or body paragraphs.

@@ -2,6 +2,7 @@
 
 use super::{Paragraph, Resource, Table};
 use crate::parser::backend::TextSuppression;
+use crate::parser::TextSpan;
 use serde::{Deserialize, Serialize};
 
 /// A font whose text runs were discarded on a page, and why.
@@ -86,6 +87,15 @@ pub struct Page {
     /// 가 페이지 파싱 직후 즉시 디스크로 flush 할 수 있도록 제공.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<(String, Resource)>,
+
+    /// The page's text runs with their positions, when `ParseOptions::keep_text_spans` asks for
+    /// them: the runs `elements` is built from, before they are put in reading order. A page number,
+    /// which no block holds, is among them.
+    ///
+    /// `x` and `y` are in points from the lower left corner of the page as shown (its `/CropBox` and
+    /// `/Rotate` applied), as an image block's `placements` are. Never part of the JSON.
+    #[serde(skip)]
+    pub text_spans: Vec<TextSpan>,
 
     /// 이 페이지의 OCR 텍스트 레이어가 읽을 수 없다고 판단되어 폐기된 경우 `true`.
     /// 스캔 이미지 위의 투명 텍스트가 아무 의미도 이루지 못할 때만 설정된다.
@@ -297,6 +307,7 @@ impl Page {
             elements: Vec::new(),
             rotation: 0,
             images: Vec::new(),
+            text_spans: Vec::new(),
             ocr_text_suppressed: false,
             suppressed_text_runs: 0,
             unreadable_fonts: Vec::new(),
