@@ -437,3 +437,63 @@ fn contents_entries_set_as_headings_stay_apart() {
     assert_ne!(of("Introduction"), of("Architecture"), "{order:#?}");
     assert_eq!(of("Architecture"), of("were tried"), "{order:#?}");
 }
+
+/// A ruled grid of two columns: `rows` at its left edges, ruled from `top` down.
+fn ruled_pairs(xs: [i32; 3], top: i32, rows: &[[&str; 2]]) -> String {
+    let bottom = top - 24 * rows.len() as i32;
+    let mut content = String::new();
+    for i in 0..=rows.len() as i32 {
+        let y = top - 24 * i;
+        content.push_str(&format!("{} {y} m {} {y} l S ", xs[0], xs[2]));
+    }
+    for x in xs {
+        content.push_str(&format!("{x} {top} m {x} {bottom} l S "));
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let y = top - 24 * i as i32 - 16;
+        for (x, text) in xs.iter().zip(row) {
+            content.push_str(&format!("BT /F1 10 Tf {} {y} Td ({text}) Tj ET ", x + 6));
+        }
+    }
+    content
+}
+
+/// The unit of a table narrower than the text stands past the table's right edge, over it -- also
+/// where the table is the last thing on the page.
+#[test]
+fn a_unit_past_the_edge_of_the_last_table_is_read_before_it() {
+    let table = ruled_pairs(
+        [63, 200, 330],
+        690,
+        &[["Item", "Count"], ["Bolt", "12"], ["Nut", "31"]],
+    );
+    let content = lines_at(&[(63, 760, "Stock report"), (470, 700, "Unit: won")]) + &table;
+    let doc = page_pdf("", A4, content.as_bytes());
+    assert_in_order(
+        &reading_order(&doc),
+        &["Stock report", "Unit: won", "[table: Item]"],
+    );
+
+    let two = ruled_pairs([63, 200, 330], 740, &[["Part", "Count"], ["Belt", "3"]])
+        + &ruled_pairs(
+            [63, 200, 330],
+            600,
+            &[["Item", "Count"], ["Bolt", "12"], ["Nut", "31"]],
+        );
+    let content = lines_at(&[
+        (63, 780, "Stock report"),
+        (470, 750, "Unit: each"),
+        (470, 610, "Unit: won"),
+    ]) + &two;
+    let doc = page_pdf("", A4, content.as_bytes());
+    assert_in_order(
+        &reading_order(&doc),
+        &[
+            "Stock report",
+            "Unit: each",
+            "[table: Part]",
+            "Unit: won",
+            "[table: Item]",
+        ],
+    );
+}

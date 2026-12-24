@@ -905,15 +905,15 @@ fn place_tables_in_reading_order(
         }
     }
     let starts_below = |block: &Extent, table: &Extent| block.top <= table.top + 1.0;
+    let level_beside = |e: &Extent, table: &Extent| {
+        e.bottom < table.top && e.top > table.bottom && !e.overlaps_horizontally(table)
+    };
     // A line between the foot of the table and that block, set at the edge the table does not reach -- its
     // unit, at the right margin -- comes after it too. Not in columns, where what comes before a
     // block may be the foot of the column beside it: a table there has text level with it, and the
     // blocks do not follow one another down the page.
     let past_lines_beyond_its_edge = |table: &Extent, mut at: usize| -> usize {
-        let beside = |e: &Extent| {
-            e.bottom < table.top && e.top > table.bottom && !e.overlaps_horizontally(table)
-        };
-        if text.iter().any(|(e, ..)| beside(e)) {
+        if text.iter().any(|(e, ..)| level_beside(e, table)) {
             return at;
         }
         while at > 0
@@ -925,6 +925,21 @@ fn place_tables_in_reading_order(
         }
         at
     };
+    // The last table of a page has no such block: the lines between the text over it and the table
+    // stand at that edge.
+    let past_lines_over_it = |table: &Extent, mut at: usize| -> usize {
+        if text.iter().any(|(e, ..)| level_beside(e, table)) {
+            return at;
+        }
+        while at > 0
+            && at < text.len()
+            && text[at].0.bottom >= table.top - 1.0
+            && text[at].0.top < text[at - 1].0.top
+        {
+            at += 1;
+        }
+        at
+    };
     let position = |table: &Extent| -> usize {
         text.iter()
             .position(|(e, ..)| starts_below(e, table) && e.overlaps_horizontally(table))
@@ -932,7 +947,7 @@ fn place_tables_in_reading_order(
             .or_else(|| {
                 text.iter()
                     .rposition(|(e, ..)| e.overlaps_horizontally(table))
-                    .map(|i| i + 1)
+                    .map(|i| past_lines_over_it(table, i + 1))
             })
             .or_else(|| text.iter().position(|(e, ..)| starts_below(e, table)))
             .unwrap_or(text.len())
