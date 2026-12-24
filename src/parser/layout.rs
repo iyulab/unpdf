@@ -803,6 +803,8 @@ pub struct TakenTable {
     pub top: f32,
     pub left: f32,
     pub right: f32,
+    /// Drawn with rules, not told from how its text lines up.
+    pub ruled: bool,
 }
 
 /// Where a line of text stands: its baseline and the edges of its ink.
@@ -3029,6 +3031,8 @@ impl<'a> LayoutAnalyzer<'a> {
             } else if is_bold_run_in_title(line, trimmed, body_size)
                 && (i == 0
                     || !has_bold[i - 1]
+                    // A table stands between them, or did before it was taken out.
+                    || tables.iter().any(|t| t.parts(&places[i - 1], &places[i]))
                     // The line above is a bold title set larger (a chapter title over its first
                     // section title): the one is not a sibling of the other.
                     || (titled[i - 1] && sizes[i - 1] >= line.font_size + TITLE_STEP))
@@ -3089,10 +3093,13 @@ impl<'a> LayoutAnalyzer<'a> {
                 let same = |a: f32, b: f32| (a - b).abs() < 0.5;
                 // A neighbour in the list is not a sibling across a table taken out of the text
                 // between them: the titles above and below it are next to each other only in
-                // the list.
+                // the list. Only a ruled one -- a table guessed from aligned text (a page of
+                // displayed equations) is not evidence enough to part lines of one size.
                 let sibling = |j: usize| {
                     same(sizes[j], line.font_size)
-                        && !tables.iter().any(|t| t.parts(&places[i], &places[j]))
+                        && !tables
+                            .iter()
+                            .any(|t| t.ruled && t.parts(&places[i], &places[j]))
                         && !is_bare_section_number(&texts[j])
                         && !(if j < i {
                             wraps_into(&texts[j], ys[j], trimmed, line.y, line.font_size)
@@ -6969,6 +6976,7 @@ mod tests {
             top: 690.0,
             left,
             right: left + 1000.0,
+            ruled: true,
         };
         let result = LayoutAnalyzer::detect_headings_around(&stats, lines(), &[table(0.0)]);
         assert!(result[0].is_heading && result[1].is_heading);
@@ -6977,6 +6985,29 @@ mod tests {
         assert!(!result[0].is_heading && !result[1].is_heading);
         let result = LayoutAnalyzer::detect_headings(&stats, lines());
         assert!(!result[0].is_heading && !result[1].is_heading);
+    }
+
+    /// A bold column head left over a table is not the line above the bold title under it.
+    #[test]
+    fn test_detect_headings_keeps_a_bold_title_under_a_table_with_a_bold_head() {
+        let stats = body_12pt_stats(&[]);
+        let lines = || {
+            vec![
+                line_at("Tube Water Glucose Yeast", 700.0, 12.0, "Helvetica-Bold"),
+                line_at("Steps of the method:", 560.0, 12.0, "Helvetica-Bold"),
+                line_at("Body text follows the title.", 545.0, 12.0, "Helvetica"),
+            ]
+        };
+        let table = TakenTable {
+            top: 690.0,
+            left: 0.0,
+            right: 1000.0,
+            ruled: false,
+        };
+        let result = LayoutAnalyzer::detect_headings_around(&stats, lines(), &[table]);
+        assert!(result[1].is_heading);
+        let result = LayoutAnalyzer::detect_headings(&stats, lines());
+        assert!(!result[1].is_heading);
     }
 
     /// A title wrapped over two lines is one heading, not two siblings: the second line opens

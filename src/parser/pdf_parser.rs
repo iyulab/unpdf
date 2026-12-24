@@ -868,11 +868,12 @@ impl Extent {
         }
     }
 
-    fn taken_table(&self) -> super::layout::TakenTable {
+    fn taken_table(&self, ruled: bool) -> super::layout::TakenTable {
         super::layout::TakenTable {
             top: self.top,
             left: self.left,
             right: self.right,
+            ruled,
         }
     }
 
@@ -1233,13 +1234,13 @@ fn extract_page_with_tables_fn(
         // Tables (and the rows of tables too uncertain to keep, as paragraphs) — each one
         // unit, placed into the text's reading order below.
         let mut tables: Vec<(Extent, Vec<Element>)> = Vec::new();
-        // Where the ruled tables stand: lines above and below one are not neighbours for
-        // heading detection. Only ruled ones -- a table guessed from aligned text (a page of
-        // displayed equations) is not evidence enough to part its neighbours.
-        let ruled: Vec<super::layout::TakenTable> = lattice_tables
+        // Where every table stands, ruled or not: its text was taken out from between the lines
+        // above and below it, which are therefore not one paragraph.
+        let mut taken: Vec<super::layout::TakenTable> = lattice_tables
             .iter()
-            .map(|(extent, _)| extent.taken_table())
+            .map(|(extent, _)| extent.taken_table(true))
             .collect();
+        taken.extend(ruled_lines.iter().map(|(at, _)| at.taken_table(false)));
 
         tables.extend(ruled_lines.into_iter().map(|(at, line)| (at, vec![line])));
         for (extent, table) in lattice_tables {
@@ -1273,22 +1274,17 @@ fn extract_page_with_tables_fn(
                     })
                     .collect();
                 if !rows.is_empty() {
+                    taken.push(extent.taken_table(false));
                     tables.push((extent, rows));
                 }
             } else {
                 let table = table_detector.to_table_model(detected);
                 if !table.is_empty() {
+                    taken.push(extent.taken_table(false));
                     tables.push((extent, table_elements(extent.top, table)));
                 }
             }
         }
-
-        // Where every table stands, ruled or not: its text was taken out from between the lines
-        // above and below it, which are therefore not one paragraph.
-        let taken: Vec<super::layout::TakenTable> = tables
-            .iter()
-            .map(|(extent, _)| extent.taken_table())
-            .collect();
 
         // The text around the tables, in the reading order XY-Cut gave it.
         let mut text: Vec<(Extent, Element)> = Vec::new();
@@ -1309,7 +1305,7 @@ fn extract_page_with_tables_fn(
                 .flatten();
             table_rows.retain(|row| !gutter.is_some_and(|at| row.x < at && at < row.right()));
             let lines = a.group_spans_into_lines_around(remaining_spans, &table_rows);
-            let lines = a.detect_headings_around_pub(lines, &ruled);
+            let lines = a.detect_headings_around_pub(lines, &taken);
             let text_blocks = a.group_lines_into_blocks_around_pub(lines, &taken);
 
             for mut block in text_blocks {
