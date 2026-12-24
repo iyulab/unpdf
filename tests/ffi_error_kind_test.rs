@@ -91,9 +91,7 @@ fn error_kind_is_thread_local() {
         assert_eq!(unpdf_last_error_kind(), UNPDF_ERROR_INVALID_ARGUMENT);
     }
 
-    let other = std::thread::spawn(|| unpdf_last_error_kind())
-        .join()
-        .unwrap();
+    let other = std::thread::spawn(unpdf_last_error_kind).join().unwrap();
     assert_eq!(other, UNPDF_ERROR_NONE);
 }
 

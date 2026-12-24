@@ -5490,6 +5490,16 @@ fn merge_fragmented_spans(spans: Vec<TextSpan>) -> Vec<TextSpan> {
     result
 }
 
+/// What a page's rules say about tables: grids ruled on both axes, and stacks of horizontal
+/// rules that share an extent (tables ruled across but not down — see `ruled_rows`).
+#[derive(Debug, Default)]
+pub(crate) struct PageRulings {
+    pub grids: Vec<super::lattice::LatticeGrid>,
+    /// Rows of ruled cells that meet no other row.
+    pub strips: Vec<super::lattice::LatticeGrid>,
+    pub rule_stacks: Vec<super::ruled_rows::RuleStack>,
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -7501,14 +7511,4 @@ mod tests {
         assert_eq!((runs, fonts.len(), fonts[0].runs), (2, 1, 2));
         assert_eq!(fonts[0].codes, u32::MAX);
     }
-}
-
-/// What a page's rules say about tables: grids ruled on both axes, and stacks of horizontal
-/// rules that share an extent (tables ruled across but not down — see `ruled_rows`).
-#[derive(Debug, Default)]
-pub(crate) struct PageRulings {
-    pub grids: Vec<super::lattice::LatticeGrid>,
-    /// Rows of ruled cells that meet no other row.
-    pub strips: Vec<super::lattice::LatticeGrid>,
-    pub rule_stacks: Vec<super::ruled_rows::RuleStack>,
 }
