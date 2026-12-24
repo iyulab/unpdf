@@ -1234,7 +1234,15 @@ fn extract_page_with_tables_fn(
     };
 
     let table_detector = super::table_detector::TableDetector::new();
-    let (detected_tables, remaining_spans) = table_detector.detect(spans.clone());
+    // Where a ruled table stood with no text beside it.
+    let cuts: Vec<f32> = lattice_tables
+        .iter()
+        .map(|(extent, _)| extent)
+        .chain(ruled_lines.iter().map(|(extent, _)| extent))
+        .filter(|at| !spans.iter().any(|s| s.y < at.top && s.y > at.bottom))
+        .map(|at| (at.top + at.bottom) / 2.0)
+        .collect();
+    let (detected_tables, remaining_spans) = table_detector.detect_around(spans.clone(), &cuts);
 
     let mut blocks: Vec<(Block, Option<HeadingMark>)> = Vec::new();
 

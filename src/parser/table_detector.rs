@@ -182,6 +182,16 @@ impl TableDetector {
     ///
     /// Returns detected tables and the spans that were NOT part of tables.
     pub fn detect(&self, spans: Vec<TextSpan>) -> (Vec<DetectedTable>, Vec<TextSpan>) {
+        self.detect_around(spans, &[])
+    }
+
+    /// [`detect`](Self::detect) for text that ruled tables were taken out of. A height in `cuts`
+    /// is one such a table stood at with nothing beside it: no line of text joins a table across it.
+    pub(crate) fn detect_around(
+        &self,
+        spans: Vec<TextSpan>,
+        cuts: &[f32],
+    ) -> (Vec<DetectedTable>, Vec<TextSpan>) {
         log::debug!("TableDetector: starting with {} spans", spans.len());
 
         if spans.len() < self.config.min_rows * self.config.min_columns {
@@ -236,6 +246,17 @@ impl TableDetector {
             if !overlaps {
                 table_regions.push(local);
                 local_regions.insert(local);
+            }
+        }
+        for region in std::mem::take(&mut table_regions) {
+            let local = local_regions.remove(&region);
+            let kept = without_lines_past_cuts(&rows, region.0..region.1 + 1, cuts);
+            if kept.len() >= self.config.min_rows {
+                let region = (kept.start, kept.end - 1);
+                table_regions.push(region);
+                if local {
+                    local_regions.insert(region);
+                }
             }
         }
         table_regions.sort_unstable();
@@ -304,7 +325,7 @@ impl TableDetector {
                         .filter(|&i| (spans[i].x + spans[i].width / 2.0 < boundary) == left)
                         .collect();
                     let (tables, _) =
-                        self.detect(picks.iter().map(|&i| spans[i].clone()).collect());
+                        self.detect_around(picks.iter().map(|&i| spans[i].clone()).collect(), cuts);
                     for mut table in tables {
                         for row in &mut table.rows {
                             for source in &mut row.sources {
@@ -2057,6 +2078,33 @@ fn is_number_marker(text: &str) -> bool {
     // but produce only 1 element in the chars vec, causing index-out-of-bounds.
     let chars: Vec<char> = cleaned.chars().collect();
     chars.len() == 2 && chars[0].is_alphabetic() && (chars[1] == '.' || chars[1] == ')')
+}
+
+/// The rows `range` without those at either end that stand past a height of `cuts` and are not
+/// rows of cells: a title over a ruled table is no row of the table under that one, also where
+/// its words stand as far apart as cells. Rows of cells on both sides are one table, of which a
+/// part is ruled.
+fn without_lines_past_cuts(
+    rows: &[TableRowData],
+    range: std::ops::Range<usize>,
+    cuts: &[f32],
+) -> std::ops::Range<usize> {
+    let (mut start, mut end) = (range.start, range.end);
+    let holds_cells = |part: std::ops::Range<usize>| {
+        let of_cells = rows[part].iter().filter(|row| separated_runs(row) >= 2);
+        of_cells.count() >= 2
+    };
+    for i in range.start + 1..range.end {
+        if !cuts.iter().any(|&y| rows[i - 1].y > y && y > rows[i].y) {
+            continue;
+        }
+        if !holds_cells(range.start..i) {
+            start = i;
+        } else if !holds_cells(i..range.end) {
+            end = end.min(i);
+        }
+    }
+    start..end.max(start)
 }
 
 /// Group spans into rows by baseline, top row first and left to right within a

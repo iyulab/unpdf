@@ -497,3 +497,34 @@ fn a_unit_past_the_edge_of_the_last_table_is_read_before_it() {
         ],
     );
 }
+
+/// A title over a ruled table is no row of the table without rules under that one, whichever of
+/// its columns the title stands over.
+#[test]
+fn a_title_does_not_join_a_table_past_a_ruled_one() {
+    for left in [246, 251, 256] {
+        let content = lines_at(&[(left, 510, "Cost of checks")])
+            + &ruled_pairs(
+                [186, 360, 408],
+                476,
+                &[["Kind:", "Lift"], ["Cost:", "68,195"]],
+            )
+            + &["No", "1", "2"]
+                .iter()
+                .zip(["Checked on", "2031-04-02", "2032-04-02"])
+                .zip(["Rate", "0.8783", "0.8466"])
+                .enumerate()
+                .map(|(i, ((no, day), rate))| {
+                    let y = 406 - 12 * i as i32;
+                    [(208, *no), (253, day), (365, rate)]
+                        .map(|(x, t)| format!("BT /F1 9.7 Tf {x} {y} Td ({t}) Tj ET "))
+                        .concat()
+                })
+                .collect::<String>();
+        let doc = page_pdf("", A4, content.as_bytes());
+        assert_in_order(
+            &reading_order(&doc),
+            &["Cost of checks", "[table: Kind:]", "[table: No]"],
+        );
+    }
+}
