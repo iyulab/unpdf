@@ -295,6 +295,7 @@ pub(crate) fn parse_single_page(
         page.rotation = backend.page_rotation(*page_id);
     }
 
+    let mut image_placements = Vec::new();
     if options.extract_text {
         // One analyzer per page: the text paths below share its font statistics and
         // its record of whether an unreadable OCR layer was dropped.
@@ -319,6 +320,7 @@ pub(crate) fn parse_single_page(
         page.unreadable_fonts = analyzer.unreadable_fonts();
         page.damaged_fonts = analyzer.damaged_fonts();
         page.unseen_text = analyzer.unseen_text();
+        image_placements = analyzer.image_placements();
         page.suppressed_text_codes = page
             .unreadable_fonts
             .iter()
@@ -369,8 +371,7 @@ pub(crate) fn parse_single_page(
     }
 
     // 이미지(XObject) 수집 — extract_resources 가 활성화된 경우.
-    // 현재는 정확한 Y 좌표 해석이 안 되어 페이지 말미에 순서대로 append.
-    // 향후 Phase 2 에서 content-stream 의 Do 연산자 위치 해석으로 interleave 예정.
+    // 블록은 페이지 말미에 순서대로 append 하고, 그려진 자리는 `placements` 가 말한다.
     // id 는 확장자 포함: `page{N}_{name}.{ext}`. 이 id 를 곧 이미지의
     // 파일명으로도 사용하므로 writer 측에서 별도 suggested_filename 호출 불필요.
     if options.extract_resources {
@@ -379,6 +380,7 @@ pub(crate) fn parse_single_page(
             if let Ok(xobjects) = backend.page_xobjects(*page_id) {
                 for xobj in xobjects {
                     let base_id = format!("page{}_{}", page_num, xobj.name);
+                    let object = xobj.id;
                     let (resource, unsupported) =
                         convert_resource_xobject(xobj, page_num, options.min_image_dimension);
                     if unsupported {
@@ -388,13 +390,19 @@ pub(crate) fn parse_single_page(
                         let id = resource.suggested_filename(&base_id);
                         let mut img_block = Block::image(id.clone());
                         if let Block::Image {
-                            width: bw,
-                            height: bh,
+                            pixel_width,
+                            pixel_height,
+                            placements,
                             ..
                         } = &mut img_block
                         {
-                            *bw = resource.width.map(|w| w as f32);
-                            *bh = resource.height.map(|h| h as f32);
+                            *pixel_width = resource.width;
+                            *pixel_height = resource.height;
+                            *placements = image_placements
+                                .iter()
+                                .filter(|(id, _)| Some(*id) == object)
+                                .map(|&(_, placement)| placement)
+                                .collect();
                         }
                         page.add_block(img_block);
                         page.images.push((id, resource));

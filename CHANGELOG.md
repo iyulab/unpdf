@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **An image block says where the page paints the image.** `placements` lists the box of each paint -- `x`, `y`,
+  `width` and `height` in points from the lower left corner of the page as shown, less what clipping hides -- so a
+  picture can be cut out of a rendered page or matched with the text around it.
+
+### Changed
+
+- **An image block's `width` and `height` are `pixel_width` and `pixel_height`**, which is what they held, and its `x`
+  and `y`, which were always null, are gone. To upgrade, read the size in pixels under the new names, and the place on
+  the page from `placements`. `Block::image_with_size` is removed.
+
 ## 0.60.0 — 2026-12-24
 
 ### Added

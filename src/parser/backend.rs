@@ -386,6 +386,8 @@ pub const UNDECODED_IMAGE: &str = "undecoded";
 /// A raw XObject (image) extracted from a PDF page.
 #[derive(Debug, Clone)]
 pub struct RawXObject {
+    /// The image's object, where [`PdfBackend::page_xobjects`] lists it; `None` elsewhere.
+    pub id: Option<ObjectId>,
     pub name: String,
     pub subtype: String,
     pub data: Vec<u8>,
@@ -1125,6 +1127,13 @@ pub trait PdfBackend: Send + Sync {
         false
     }
 
+    /// The object id of the image XObject `name` refers to in `scope`: the
+    /// [`RawXObject::id`] [`page_xobjects`](Self::page_xobjects) lists it under. `None` when the
+    /// name is not an image; the default.
+    fn image_xobject_id(&self, _scope: ResourceScope, _name: &[u8]) -> Option<ObjectId> {
+        None
+    }
+
     /// [`bilevel_image_xobject`] for the inline image whose `BI` operator carries `body`.
     ///
     /// [`bilevel_image_xobject`]: PdfBackend::bilevel_image_xobject
@@ -1861,6 +1870,11 @@ impl PdfBackend for RawBackend {
             .is_some_and(|stream| self.is_bilevel(&stream.dict))
     }
 
+    fn image_xobject_id(&self, scope: ResourceScope, name: &[u8]) -> Option<ObjectId> {
+        let (id, stream) = self.xobject_stream(scope, name)?;
+        (self.doc.dict_name(&stream.dict, b"Subtype") == Some(b"Image")).then_some(id)
+    }
+
     fn bilevel_inline_image(&self, body: &[u8]) -> bool {
         inline_image_parts(body).is_some_and(|(dict, _)| self.is_bilevel(&dict))
     }
@@ -2505,6 +2519,7 @@ impl RawBackend {
             Box::new(mask)
         });
         RawXObject {
+            id: None,
             name,
             subtype: "Image".to_string(),
             data,
@@ -2619,7 +2634,10 @@ impl RawBackend {
                 continue;
             }
 
-            out.push(self.read_image(stream, label, 0, &mut |_| true));
+            out.push(RawXObject {
+                id: Some(id),
+                ..self.read_image(stream, label, 0, &mut |_| true)
+            });
         }
 
         for (name, obj) in patterns.iter().flat_map(|category| category.dict) {

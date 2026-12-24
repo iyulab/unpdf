@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::backend::{
-    get_number_from_value, ContentOp, DecodedRun, PdfBackend, PdfValue, ResourceScope,
+    get_number_from_value, ContentOp, DecodedRun, ObjectId, PdfBackend, PdfValue, ResourceScope,
     TextSuppression,
 };
 use super::clip::{Bounds, ClipTracker};
@@ -19,7 +19,7 @@ use super::page_turn::PageTurn;
 use super::text_ranges::{copy_ranges, push_range};
 use super::text_state::Shift;
 use crate::error::{Error, Result};
-use crate::model::{UnreadableFont, UnseenText};
+use crate::model::{ImagePlacement, UnreadableFont, UnseenText};
 
 /// A text span with position and style information.
 #[derive(Debug, Clone)]
@@ -860,6 +860,8 @@ pub struct LayoutAnalyzer<'a> {
     damaged_fonts: RefCell<Vec<String>>,
     /// The text of the page last analysed that does not show.
     unseen_text: RefCell<Vec<UnseenText>>,
+    /// The image XObjects the page last analysed paints, and where, in painting order.
+    image_placements: RefCell<Vec<(ObjectId, ImagePlacement)>>,
     /// Content streams of the page last analysed that could not be decoded.
     ///
     /// Set each time the page's content is read, so it reports the last pass.
@@ -1459,6 +1461,7 @@ impl<'a> LayoutAnalyzer<'a> {
             unreadable_fonts: RefCell::new(Vec::new()),
             damaged_fonts: RefCell::new(Vec::new()),
             unseen_text: RefCell::new(Vec::new()),
+            image_placements: RefCell::new(Vec::new()),
             undecodable_content_streams: Cell::new(0),
             page_facts: Cell::new(PageFacts::default()),
             links: RefCell::new(None),
@@ -1505,6 +1508,11 @@ impl<'a> LayoutAnalyzer<'a> {
     /// The text of the page last analysed that a viewer does not show, with why.
     pub fn unseen_text(&self) -> Vec<UnseenText> {
         self.unseen_text.borrow().clone()
+    }
+
+    /// The image XObjects the page last analysed paints, and where, in painting order.
+    pub fn image_placements(&self) -> Vec<(ObjectId, ImagePlacement)> {
+        self.image_placements.borrow().clone()
     }
 
     /// Content streams of the page last analysed that could not be decoded.
@@ -1899,6 +1907,7 @@ impl<'a> LayoutAnalyzer<'a> {
         };
         // Where each image paint shows on the page, in page space.
         let mut image_rects: Vec<Bounds> = Vec::new();
+        let mut image_placements = Vec::new();
         let mut bilevel_rects: Vec<Bounds> = Vec::new();
         let mut rotated_text_runs = 0u32;
         let mut clipped_text_runs = 0u32;
@@ -1957,6 +1966,21 @@ impl<'a> LayoutAnalyzer<'a> {
                     self.image_op_count.set(self.image_op_count.get() + 1);
                     if let Some(shown) = clip.visible_part(&unit_square_on_page(&ctm)) {
                         image_rects.push(shown);
+                        let id = match op.operands.first() {
+                            Some(PdfValue::Name(name)) => {
+                                self.backend.image_xobject_id(op.scope(page_id), name)
+                            }
+                            _ => None,
+                        };
+                        if let Some(id) = id {
+                            let placement = ImagePlacement {
+                                x: shown.x0 - visible.llx,
+                                y: shown.y0 - visible.lly,
+                                width: shown.x1 - shown.x0,
+                                height: shown.y1 - shown.y0,
+                            };
+                            image_placements.push((id, placement));
+                        }
                         let bilevel = match op.operands.first() {
                             Some(PdfValue::Name(name)) => {
                                 self.backend.bilevel_image_xobject(op.scope(page_id), name)
@@ -2469,6 +2493,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 .iter()
                 .any(|r| r.area() / page_area >= PageTextLayerSignals::PAGE_COVERAGE);
         }
+        *self.image_placements.borrow_mut() = image_placements;
         *self.unseen_text.borrow_mut() = unseen.finish(signals.has_page_covering_image);
         let coverage = |rects: &[Bounds]| {
             if visible_area > 0.0 {

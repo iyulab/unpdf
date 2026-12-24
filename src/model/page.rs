@@ -395,6 +395,23 @@ impl Default for Page {
     }
 }
 
+/// Where a page paints an image: the box around it as shown, less what clipping or the edge of
+/// the page hides.
+///
+/// In points from the lower left corner of the page as shown -- the page [`Page::width`] by
+/// [`Page::height`] describes, `/Rotate` applied -- with y going up.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ImagePlacement {
+    /// Left edge.
+    pub x: f32,
+    /// Lower edge.
+    pub y: f32,
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+}
+
 /// A content block on a page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -411,14 +428,16 @@ pub enum Block {
         resource_id: String,
         /// Alternative text
         alt_text: Option<String>,
-        /// Image width in points
-        width: Option<f32>,
-        /// Image height in points
-        height: Option<f32>,
-        /// X position on page
-        x: Option<f32>,
-        /// Y position on page
-        y: Option<f32>,
+        /// Width of the image itself, in pixels.
+        #[serde(default)]
+        pixel_width: Option<u32>,
+        /// Height of the image itself, in pixels.
+        #[serde(default)]
+        pixel_height: Option<u32>,
+        /// Where the page paints the image, once for each time it does, in painting order.
+        /// Empty for an image only a tiling pattern paints.
+        #[serde(default)]
+        placements: Vec<ImagePlacement>,
     },
 
     /// A horizontal rule / separator
@@ -467,22 +486,9 @@ impl Block {
         Block::Image {
             resource_id: resource_id.into(),
             alt_text: None,
-            width: None,
-            height: None,
-            x: None,
-            y: None,
-        }
-    }
-
-    /// Create an image block with dimensions.
-    pub fn image_with_size(resource_id: impl Into<String>, width: f32, height: f32) -> Self {
-        Block::Image {
-            resource_id: resource_id.into(),
-            alt_text: None,
-            width: Some(width),
-            height: Some(height),
-            x: None,
-            y: None,
+            pixel_width: None,
+            pixel_height: None,
+            placements: Vec::new(),
         }
     }
 

@@ -334,10 +334,9 @@ mod tests {
         page.elements.push(Block::Image {
             resource_id: "page1_Im1.jpg".to_string(),
             alt_text: Some("A photo".to_string()),
-            width: None,
-            height: None,
-            x: None,
-            y: None,
+            pixel_width: None,
+            pixel_height: None,
+            placements: Vec::new(),
         });
         doc.add_page(page);
 
@@ -358,10 +357,9 @@ mod tests {
         page.elements.push(Block::Image {
             resource_id: "page1_Im1.jpg".to_string(),
             alt_text: Some("First line\n\nsecond [line]".to_string()),
-            width: None,
-            height: None,
-            x: None,
-            y: None,
+            pixel_width: None,
+            pixel_height: None,
+            placements: Vec::new(),
         });
         let mut para = Paragraph::new();
         para.content.push(InlineContent::Link {
