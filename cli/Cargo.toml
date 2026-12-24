@@ -62,7 +62,7 @@ env_logger = "0.11"
 log = "0.4"
 
 # The update notice and the `update` command, shared by the family's CLIs.
-unparser-shared = { version = "0.13", default-features = false, features = ["cli-update"] }
+unparser-shared = { version = "0.13.1", default-features = false, features = ["cli-update"] }
 
 [dev-dependencies]
 tempfile = "3"
