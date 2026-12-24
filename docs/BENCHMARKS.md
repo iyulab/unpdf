@@ -2,14 +2,14 @@
 
 # Benchmarks
 
-Measured on **unpdf 0.56.0** (the published package) on 2026-12-05. Scores come from each benchmark's own evaluator; nothing here is re-implemented.
+Measured on **unpdf 0.61.1** (the published package) on 2026-12-25. Scores come from each benchmark's own evaluator; nothing here is re-implemented.
 
 The benchmarks on this page are also run during development, as regression checks, and no held-out set exists: read the scores as results on public test sets the library has been developed against.
 
 ## In short
 
-- opendataloader-bench: overall 0.905, rank 2 of 16 engines; the highest MHS of the engines ranked (0.844); furthest behind on TEDS 0.878 (highest ranked: 0.928).
-- olmOCR-Bench: 39.9% on the scorer's average; apart from the math and old-scan files, pass rates run from long_tiny_text 41.4% to multi_column 69.7%.
+- opendataloader-bench: overall 0.906, rank 2 of 16 engines; the highest MHS of the engines ranked (0.848); furthest behind on TEDS 0.878 (highest ranked: 0.928).
+- olmOCR-Bench: 40.4% on the scorer's average; apart from the math and old-scan files, pass rates run from headers_footers 45.9% to multi_column 70.1%.
 - unpdf reads the PDF's text layer on a CPU.
 
 ## opendataloader-bench
@@ -18,10 +18,10 @@ The benchmarks on this page are also run during development, as regression check
 
 | Metric | Score | Documents scored |
 |---|---|---|
-| Overall | **0.905** | 200 |
+| Overall | **0.906** | 200 |
 | NID | 0.930 | 200 |
 | TEDS | 0.878 | 42 |
-| MHS | 0.844 | 107 |
+| MHS | 0.848 | 107 |
 
 ### Compared with other engines (rank 2 of 16)
 
@@ -29,16 +29,16 @@ Other engines' scores are the runs the benchmark repository itself publishes, ci
 
 Each engine is ranked once, at the newest version listed; its other rows are shown without a rank.
 
-Against opendataloader-hybrid 2.2.1, the highest-ranked other engine, the mean per-document difference in overall score (this library minus that engine) is -0.002, 95% bootstrap interval -0.014 to +0.010 (200 documents, paired, resampled 10,000 times): the interval includes zero, so these documents do not separate the two.
+Against opendataloader-hybrid 2.2.1, the highest-ranked other engine, the mean per-document difference in overall score (this library minus that engine) is -0.001, 95% bootstrap interval -0.013 to +0.011 (200 documents, paired, resampled 10,000 times): the interval includes zero, so these documents do not separate the two.
 
 Rows marked "measured here" were converted on a CPU with each engine's Python API, as called here (docling `DocumentConverter().convert(path).document.export_to_markdown()`, liteparse `LiteParse(output_format="markdown", ocr_enabled=False).parse(path).text`, pdf-inspector `pdf_inspector.process_pdf(path).markdown`, pymupdf4llm `pymupdf4llm.to_markdown(path)`, markitdown `MarkItDown().convert(path).text_content`; default options except OCR, which is off, since this page compares reading the text layer; a document that fails to convert is scored as empty output) and scored with the same evaluator and dataset revision as this page.
 
-ms/page is conversion time per page on one machine (AMD Ryzen 5 3500U with Radeon Vega Mobile Gfx (8 threads)): one document at a time in one process, each document's fastest of several conversions, summed over the corpus. It is shown only for this library and the engines measured here on the same machine; every page in this corpus is a one-page document, so it does not show multi-page parallelism. "not timed here" marks an engine measured here whose conversion was not timed on this machine. Taking each document's median conversion instead of its fastest gives 29.2 ms/page for this library.
+ms/page is conversion time per page on one machine (AMD Ryzen 5 3500U with Radeon Vega Mobile Gfx (8 threads)): one document at a time in one process, each document's fastest of several conversions, summed over the corpus. It is shown only for this library and the engines measured here on the same machine; every page in this corpus is a one-page document, so it does not show multi-page parallelism. "not timed here" marks an engine measured here whose conversion was not timed on this machine. Taking each document's median conversion instead of its fastest gives 32.8 ms/page for this library.
 
 | Rank | Engine | Version | Overall | NID | TEDS | MHS | ms/page | Measured |
 |---|---|---|---|---|---|---|---|---|
 | 1 | opendataloader-hybrid | 2.2.1 | 0.907 | 0.934 | 0.928 | 0.821 | -- | 2026-04-06 |
-| 2 | **unpdf** | 0.56.0 | 0.905 | 0.930 | 0.878 | 0.844 | 20.5 | 2026-12-05 |
+| 2 | **unpdf** | 0.61.1 | 0.906 | 0.930 | 0.878 | 0.848 | 21.7 | 2026-12-25 |
 | 3 | docling | 2.135.0 | 0.891 | 0.905 | 0.925 | 0.830 | not timed here | 2026-10-08 (measured here) |
 | 4 | nutrient | 1.0.1 | 0.885 | 0.925 | 0.708 | 0.819 | -- | 2026-04-30 |
 | 5 | liteparse | 2.15.1 | 0.883 | 0.912 | 0.818 | 0.821 | 8.6 | 2026-10-09 (measured here) |
@@ -65,7 +65,7 @@ Reproduce:
 ```bash
 # Python 3.13 or newer (what the evaluator declares)
 git clone https://github.com/opendataloader-project/opendataloader-bench && cd opendataloader-bench && git checkout 7af1d8f4d0c09f51ea1a5c6ba5f66e993286d109
-pip install unpdf-markdown==0.56.0 apted rapidfuzz beautifulsoup4 lxml
+pip install unpdf-markdown==0.61.1 apted rapidfuzz beautifulsoup4 lxml
 python - <<'EOF'
 import pathlib, unpdf
 out = pathlib.Path('prediction/unpdf/markdown')
@@ -81,17 +81,17 @@ python src/evaluator.py --prediction-root prediction --engine unpdf
 
 [olmOCR-Bench](https://huggingface.co/datasets/allenai/olmOCR-bench) (ODC-BY): 1,403 PDF pages checked by unit tests (text present/absent, reading order, tables). Scored with the official [`olmocr.bench`](https://github.com/allenai/olmocr) scorer.
 
-Average of the 8 per-file scores below, as the official scorer reports it: **39.9%** (the scorer's 95% bootstrap interval: 38.9% to 41.0%). Read it by file: `arxiv_math` and `old_scans_math` require LaTeX math output, and `old_scans` requires OCR of scanned pages -- both outside what a text-layer extractor does. `baseline` is the benchmark's sanity check that each page's output is not blank, not endlessly repeating, and in the expected character sets.
+Average of the 8 per-file scores below, as the official scorer reports it: **40.4%** (the scorer's 95% bootstrap interval: 39.4% to 41.5%). Read it by file: `arxiv_math` and `old_scans_math` require LaTeX math output, and `old_scans` requires OCR of scanned pages -- both outside what a text-layer extractor does. `baseline` is the benchmark's sanity check that each page's output is not blank, not endlessly repeating, and in the expected character sets.
 
 | Test file | Pass rate | Tests |
 |---|---|---|
 | arxiv_math | 0.6% | 17/2927 |
-| headers_footers | 47.6% | 362/760 |
-| long_tiny_text | 41.4% | 183/442 |
-| multi_column | 69.7% | 616/884 |
+| headers_footers | 45.9% | 349/760 |
+| long_tiny_text | 45.9% | 203/442 |
+| multi_column | 70.1% | 620/884 |
 | old_scans | 13.3% | 70/526 |
 | old_scans_math | 0.0% | 0/458 |
-| table_tests | 59.5% | 608/1022 |
+| table_tests | 60.1% | 614/1022 |
 | baseline (the benchmark's sanity check) | 87.3% | 1217/1394 |
 
 Dataset revision `54a96a6fb6a2bd3b297e59869491db4d3625b711`, scorer revision `f7cfe4c22098b154c76b6ec950d1c0a464eecf8d`.
@@ -120,7 +120,7 @@ Overall scores as their sources publish them, not re-run here. The sources diffe
 # Python 3.11 or newer, on Linux or macOS: the scorer looks outputs up by forward-slash paths,
 # so on Windows it finds none and every test fails
 git clone https://github.com/allenai/olmocr && git -C olmocr checkout f7cfe4c22098b154c76b6ec950d1c0a464eecf8d
-pip install -e "./olmocr[bench]" unpdf-markdown==0.56.0 huggingface_hub
+pip install -e "./olmocr[bench]" unpdf-markdown==0.61.1 huggingface_hub
 playwright install chromium
 python - <<'EOF'
 import pathlib, unpdf
@@ -136,4 +136,4 @@ EOF
 python -m olmocr.bench.benchmark --dir olmOCR-bench/bench_data --candidate unpdf --bootstrap_samples 200
 ```
 
-<!-- benchmark-data {"benchmarks": ["odl", "olmocr"], "odl": {"mhs": 0.844, "nid": 0.93, "overall": 0.905, "teds": 0.878}, "olmocr": {"categories": {"arxiv_math": 0.6, "baseline": 87.3, "headers_footers": 47.6, "long_tiny_text": 41.4, "multi_column": 69.7, "old_scans": 13.3, "old_scans_math": 0.0, "table_tests": 59.5}, "mean": 39.9}, "rank": [2, 16], "rank_basis": "engines", "speed": {"ms_per_page": 20.5}, "version": "0.56.0"} -->
+<!-- benchmark-data {"benchmarks": ["odl", "olmocr"], "odl": {"mhs": 0.848, "nid": 0.93, "overall": 0.906, "teds": 0.878}, "olmocr": {"categories": {"arxiv_math": 0.6, "baseline": 87.3, "headers_footers": 45.9, "long_tiny_text": 45.9, "multi_column": 70.1, "old_scans": 13.3, "old_scans_math": 0.0, "table_tests": 60.1}, "mean": 40.4}, "rank": [2, 16], "rank_basis": "engines", "speed": {"ms_per_page": 21.7}, "version": "0.61.1"} -->
