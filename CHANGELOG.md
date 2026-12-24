@@ -9,6 +9,13 @@
   labels stood there, and in earlier versions when lines as wide as the page stood above or below. The paragraph is read
   whole now and the label apart from it. A line at the right edge of a one-column page is still read where it stands, and
   the page numbers of a contents list with their titles.
+- **The last digits of an amount or a telephone number are kept.** Where a line is drawn in pieces, digits that lay in
+  the side margin or near the top or bottom edge by themselves were taken for the page number and left out: `1,250,000`
+  could end at `1,250,`, and a running head lose its year. Only a number that stands apart from the rest of its line is
+  a page number now, and one drawn a digit at a time is recognised. A running head or foot that lost its digits before
+  comes out whole.
+- **The unit or date over the right end of a table stays with its table.** With two such lines on a page both were read
+  together, away from the tables, as if they were letters stacked down the margin.
 
 ## 0.61.0 — 2026-12-24
 

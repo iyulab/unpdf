@@ -665,7 +665,9 @@ pub const MARGIN_STRIP_MAX_SHARE: f32 = 0.12;
 /// lines: markers and line numbers sit on the baselines of the text beside them, a tab's
 /// letters mostly do not. So the strip — at most [`MARGIN_STRIP_MAX_SHARE`] of the region,
 /// at least [`GUTTER_MIN_SIDE_BLOCKS`] short blocks, across a channel at least
-/// `min_gutter` wide — is cut off when most of its blocks share no baseline with the text.
+/// `min_gutter` wide — is cut off when most of its blocks share no baseline with the text and
+/// it stands beside that text. Lines at the edge above or below the text's lines, as the units
+/// of the tables taken out from under them are, belong where they stand.
 fn margin_strip(blocks: &[Block], min_x: f32, max_x: f32, config: &XyCutConfig) -> Option<f32> {
     let range = max_x - min_x;
     if range <= 0.0 {
@@ -695,7 +697,8 @@ fn margin_strip(blocks: &[Block], min_x: f32, max_x: f32, config: &XyCutConfig) 
                 && hi - lo <= range * MARGIN_STRIP_MAX_SHARE
                 && aligned * 2 < strip.len()
         });
-        is_strip
+        let whole = |side: Vec<&Block>| side.into_iter().copied().collect::<Vec<Block>>();
+        is_strip && stand_side_by_side(&whole(left), &whole(right), type_size(blocks, config))
     })
 }
 
@@ -986,6 +989,8 @@ fn labelled_passage(
 ) -> Option<std::ops::Range<usize>> {
     /// The lines of a passage for each label beside it.
     const LINES_PER_LABEL: usize = 2;
+    /// The most pairs of lines compared for a passage beside a passage: two columns of a hundred.
+    const OWN_PASSAGE_MAX_PAIRS: usize = 10_000;
     /// How far from the passage a label stands, in ems.
     const LABEL_ROOM: f32 = 2.0;
 
@@ -1011,10 +1016,10 @@ fn labelled_passage(
         .collect();
     let labels = beside.len() * LINES_PER_LABEL <= passage.len() && room(label) >= em * LABEL_ROOM;
     let own_passage = || {
-        passage
-            .iter()
-            .filter(|line| (centre(line) - centre(label)).abs() < em * ROOM_FOR_A_LINE)
-            .any(|line| paragraph_beside(&beside, line, em).is_some())
+        passage.len() * beside.len() <= OWN_PASSAGE_MAX_PAIRS
+            && passage
+                .iter()
+                .any(|line| paragraph_beside(&beside, line, em).is_some())
     };
     (labels || own_passage()).then_some(range)
 }

@@ -855,3 +855,27 @@ fn a_paragraph_is_not_cut_under_a_line_set_in_pieces() {
     let of = |i: usize| groups.iter().position(|g| g.contains(&i));
     assert_eq!(of(2), of(3), "{groups:?}");
 }
+
+/// The units of two tables, set at the right edge over each and drawn in pieces, stand where
+/// they are: they are above and below the headings, not a strip of letters beside them.
+#[test]
+fn lines_at_the_edge_between_other_lines_are_no_margin_strip() {
+    let mut blocks = Vec::new();
+    for top in [765.0, 623.0] {
+        blocks.push(make_block(57.0, top, 12.0, 16.5));
+        blocks.push(make_block(73.0, top, 30.0, 16.5));
+        for (x, width) in [(496.0, 3.0), (499.0, 20.0), (520.0, 3.0), (526.0, 10.0)] {
+            blocks.push(make_block(x, top - 38.0, width, 11.0));
+        }
+    }
+    let config = XyCutConfig {
+        min_gutter: 5.5,
+        ..BODY_11PT
+    };
+    let order = xycut_partition(&blocks, &config).groups.concat();
+    let at = |i: usize| order.iter().position(|&x| x == i);
+    assert!(
+        at(2) < at(6),
+        "the first unit before the second heading: {order:?}"
+    );
+}

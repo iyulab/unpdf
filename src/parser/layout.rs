@@ -3561,6 +3561,82 @@ fn turned_links(links: LinkAnnotations, turn: &PageTurn) -> LinkAnnotations {
     links
 }
 
+/// For each of `spans`, the text of the stretch of line it is drawn in, when that is a page
+/// number as a whole.
+///
+/// A producer may draw a line in pieces, down to a letter each, and the last digits of
+/// `Total 1,250,000` are then a run of digits by themselves. Pieces close together on
+/// one baseline are one stretch: a number is a page number only with nothing that close to it.
+/// The words of running heads and feet stand up to four tenths of an em apart, a page number set
+/// in line with them half an em or more.
+fn page_numbers(spans: &[TextSpan]) -> Vec<Option<String>> {
+    /// Pieces this far apart, in ems, stand apart.
+    const APART_EM: f32 = 0.42;
+    /// The narrowest gap, in ems, that is a space where none is drawn.
+    const SPACE_GAP_EM: f32 = 0.2;
+    /// How far apart, in ems, the baselines of one line's pieces may be.
+    const LEVEL_EM: f32 = 0.3;
+
+    let mut order: Vec<usize> = (0..spans.len())
+        .filter(|&i| {
+            spans[i].direction == TextSpan::LEFT_TO_RIGHT && !spans[i].text.trim().is_empty()
+        })
+        .collect();
+    order.sort_by(|&a, &b| spans[b].y.total_cmp(&spans[a].y));
+    let mut stretches: Vec<Vec<usize>> = (0..spans.len())
+        .filter(|&i| spans[i].direction != TextSpan::LEFT_TO_RIGHT)
+        .map(|i| vec![i])
+        .collect();
+    let mut start = 0;
+    while start < order.len() {
+        let first = &spans[order[start]];
+        let level =
+            |i: usize| first.y - spans[i].y <= first.font_size.max(spans[i].font_size) * LEVEL_EM;
+        // At least the first, whose place may be no number at all in a damaged file.
+        let on_it = order[start..].iter().take_while(|&&i| level(i)).count();
+        let end = start + on_it.max(1);
+        let mut line = order[start..end].to_vec();
+        line.sort_by(|&a, &b| spans[a].x.total_cmp(&spans[b].x));
+        let mut reach = f32::MIN;
+        for i in line {
+            let (x0, x1) = spans[i].ink_extent();
+            match stretches.last_mut() {
+                Some(stretch) if x0 - reach < spans[i].font_size * APART_EM => stretch.push(i),
+                _ => stretches.push(vec![i]),
+            }
+            reach = if x0 - reach < spans[i].font_size * APART_EM {
+                reach.max(x1)
+            } else {
+                x1
+            };
+        }
+        start = end;
+    }
+
+    let mut numbers = vec![None; spans.len()];
+    for stretch in stretches {
+        let mut text = String::new();
+        let mut reach = f32::MAX;
+        for &i in &stretch {
+            let (x0, x1) = spans[i].ink_extent();
+            if x0 - reach > spans[i].font_size * SPACE_GAP_EM {
+                text.push(' ');
+            }
+            text.push_str(&spans[i].text);
+            reach = x1;
+        }
+        let text = text.trim();
+        if !text.is_empty()
+            && (text.chars().all(|c| c.is_ascii_digit()) || is_page_number_pattern(text))
+        {
+            for i in stretch {
+                numbers[i] = Some(text.to_string());
+            }
+        }
+    }
+    numbers
+}
+
 /// Filter out header/footer text spans (page numbers, running headers).
 ///
 /// Removes spans in the top/bottom margin that contain only numbers or short
@@ -3586,7 +3662,10 @@ fn filter_header_footer_spans(spans: &mut Vec<TextSpan>, page_box: super::backen
     let top_threshold = page_box.ury - margin; // Near the top edge
     let bottom_threshold = page_box.lly + margin; // Near the bottom edge
 
+    let numbers = page_numbers(spans);
+    let mut numbers = numbers.iter();
     spans.retain(|span| {
+        let is_page_num = numbers.next().is_some_and(Option::is_some);
         let in_header = span.y >= top_threshold;
         let in_footer = span.y <= bottom_threshold;
 
@@ -3594,15 +3673,8 @@ fn filter_header_footer_spans(spans: &mut Vec<TextSpan>, page_box: super::backen
             return true; // Keep spans that are not in the margins
         }
 
-        let text = span.text.trim();
-        if text.is_empty() {
-            return false; // Remove empty spans in margins
-        }
-
-        // Keep the span unless it looks like a bare page number
-        let is_page_num = text.chars().all(|c| c.is_ascii_digit()) || is_page_number_pattern(text);
-
-        !is_page_num
+        // Neither an empty span nor a bare page number.
+        !span.text.trim().is_empty() && !is_page_num
     });
     remove_folio_lines(spans, page_box);
     remove_side_margin_numbers(spans, page_box);
@@ -3744,11 +3816,7 @@ fn remove_folio_lines(spans: &mut Vec<TextSpan>, page_box: super::backend::PageB
     if spans.len() < 2 || height <= 0.0 {
         return;
     }
-    let is_bare_number = |s: &TextSpan| {
-        let text = s.text.trim();
-        !text.is_empty()
-            && (text.chars().all(|c| c.is_ascii_digit()) || is_page_number_pattern(text))
-    };
+    let numbers = page_numbers(spans);
     // Alone on its baseline, or set apart from what shares it — a running footer's title at
     // one side and the folio at the other — with no other number there, as a table row would
     // have.
@@ -3762,12 +3830,16 @@ fn remove_folio_lines(spans: &mut Vec<TextSpan>, page_box: super::backend::PageB
             }
             let (o0, o1) = o.ink_extent();
             let gap = (o0 - x1).max(x0 - o1);
-            !is_bare_number(o) && gap >= width * 0.15
+            // The other pieces of the number itself stand against it.
+            if numbers[i].is_some() && numbers[j] == numbers[i] && gap < s.font_size {
+                return true;
+            }
+            numbers[j].is_none() && gap >= width * 0.15
         })
     };
     let mut drop = Vec::new();
     for (i, s) in spans.iter().enumerate() {
-        if !is_bare_number(s) || !alone(i) {
+        if numbers[i].is_none() || !alone(i) {
             continue;
         }
         // What is on other lines; what shares the folio's baseline was judged by `alone`.
@@ -3813,25 +3885,39 @@ fn remove_side_margin_numbers(spans: &mut Vec<TextSpan>, page_box: super::backen
         };
         (s.x, s.x + w)
     };
-    let is_number = |s: &TextSpan| {
-        let text = s.text.trim();
-        !text.is_empty()
-            && ((text.len() <= 4 && text.chars().all(|c| c.is_ascii_digit()))
-                || is_page_number_pattern(text))
-    };
-    let text: Vec<&TextSpan> = spans.iter().filter(|s| !is_number(s)).collect();
+    let is_number: Vec<bool> = page_numbers(spans)
+        .iter()
+        .map(|n| {
+            n.as_ref()
+                .is_some_and(|n| n.len() <= 4 || !n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .collect();
+    let text: Vec<&TextSpan> = spans
+        .iter()
+        .zip(&is_number)
+        .filter(|(_, &number)| !number)
+        .map(|(s, _)| s)
+        .collect();
     if text.is_empty() {
         return;
     }
     let left = text.iter().map(|s| extent(s).0).fold(f32::MAX, f32::min);
     let right = text.iter().map(|s| extent(s).1).fold(f32::MIN, f32::max);
-    let mut sizes: Vec<f32> = text.iter().map(|s| s.font_size).collect();
+    // Numbers aside: a table of small figures, a run each, is not what the page is set in.
+    let figures = |s: &&TextSpan| s.text.trim().bytes().all(|b| b.is_ascii_digit());
+    let mut sizes: Vec<f32> = text
+        .iter()
+        .filter(|s| !figures(s))
+        .map(|s| s.font_size)
+        .collect();
     sizes.sort_by(f32::total_cmp);
-    let body = sizes[sizes.len() / 2];
+    let Some(&body) = sizes.get(sizes.len() / 2) else {
+        return;
+    };
 
     // -1 for the left margin, 1 for the right, 0 for neither.
-    let side = |s: &TextSpan| -> i8 {
-        if !is_number(s) || s.font_size > body * 1.05 {
+    let side = |s: &TextSpan, number: bool| -> i8 {
+        if !number || s.font_size > body * 1.05 {
             return 0;
         }
         let (x0, x1) = extent(s);
@@ -3852,13 +3938,25 @@ fn remove_side_margin_numbers(spans: &mut Vec<TextSpan>, page_box: super::backen
     };
     let sides: Vec<i8> = spans
         .iter()
-        .map(|s| match side(s) {
+        .zip(&is_number)
+        .map(|(s, &number)| match side(s, number) {
             0 => 0,
             _ if beside_a_heading(s) => 0,
             d => d,
         })
         .collect();
-    let down = |d: i8| sides.iter().filter(|&&x| x == d).count();
+    // How many numbers stand down a margin; one drawn in pieces is one.
+    let down = |d: i8| {
+        let mut baselines: Vec<f32> = spans
+            .iter()
+            .zip(&sides)
+            .filter(|(_, &side)| side == d)
+            .map(|(s, _)| s.y)
+            .collect();
+        baselines.sort_by(f32::total_cmp);
+        baselines.dedup_by(|a, b| (*a - *b).abs() <= body * 0.3);
+        baselines.len()
+    };
     let (left_count, right_count) = (down(-1), down(1));
     let mut i = 0;
     spans.retain(|_| {
@@ -7258,6 +7356,69 @@ mod tests {
 
     /// The folio on the outer edge shares a body line's baseline; it goes, as a folio at the
     /// foot of the page does.
+    /// `text` drawn a letter at a time from `x`, each half an em wide, a space moving on by
+    /// `space` ems.
+    fn in_letters(text: &str, x: f32, y: f32, size: f32, space: f32) -> Vec<TextSpan> {
+        let mut at = x;
+        let mut spans = Vec::new();
+        for c in text.chars() {
+            if c == ' ' {
+                at += size * space;
+                continue;
+            }
+            let mut span = TextSpan::new(c.to_string(), at, y, size, "F".into());
+            span.width = size * 0.5;
+            at += span.width;
+            spans.push(span);
+        }
+        spans
+    }
+
+    fn joined(spans: &[TextSpan]) -> String {
+        spans.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    /// The last digits of a line drawn in pieces lie in the side margin or the edge band by
+    /// themselves; they are no page number.
+    #[test]
+    fn digits_of_a_line_drawn_in_pieces_are_kept() {
+        for (line, space) in [
+            ("Total 1,250,000", 0.25),
+            ("Call 02-1234-5671", 0.25),
+            ("No. 2026-031", 0.4),
+            ("Extension 317", 0.25),
+        ] {
+            for y in [546.0, 20.0] {
+                let mut spans = margin_page(vec![]);
+                let body = spans.len();
+                spans.extend(in_letters(line, 440.0, y, 9.0, space));
+                filter_header_footer_spans(&mut spans, REPORT_PAGE);
+                assert_eq!(joined(&spans[body..]), line.replace(' ', ""), "at {y}");
+            }
+        }
+    }
+
+    /// A page number drawn a digit at a time is one, on its own or set apart from the title of
+    /// a running foot.
+    #[test]
+    fn a_page_number_drawn_in_pieces_is_removed() {
+        for (line, kept) in [("121", ""), ("Finance 121", "Finance")] {
+            let mut spans = margin_page(vec![]);
+            let body = spans.len();
+            spans.extend(in_letters(line, 300.0, 20.0, 9.0, 0.55));
+            filter_header_footer_spans(&mut spans, REPORT_PAGE);
+            assert_eq!(joined(&spans[body..]), kept, "{line}");
+        }
+    }
+
+    /// A damaged file can place a run nowhere.
+    #[test]
+    fn a_run_without_a_place_does_not_hold_up_the_page_numbers() {
+        let mut spans = margin_page(vec![number("46", f32::NAN, f32::NAN, 8.6)]);
+        filter_header_footer_spans(&mut spans, REPORT_PAGE);
+        assert!(spans.len() >= 3);
+    }
+
     #[test]
     fn a_page_number_in_the_side_margin_is_removed() {
         let mut spans = margin_page(vec![
