@@ -1452,7 +1452,8 @@ impl TableDetector {
             }
             referenced_rows += 1;
         }
-        pages.len() >= 3
+        pages.len() >= 2
+            && referenced_rows >= 3
             && referenced_rows * 4 >= cells.len() * 3
             && pages.windows(2).all(|w| w[0] <= w[1])
     }

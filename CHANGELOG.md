@@ -19,6 +19,10 @@
 
 ### Fixed
 
+- **The entries of a contents list without dotted leaders are lines of their own, each with its page number.** They ran
+  together into one paragraph, or the numbers came out as a list apart from the titles; of a list of two entries at the
+  right edge of the page the numbers were left out. Numbers of the pages before the first (`vii`) count too. The line
+  numbers in the margin of a manuscript are told apart, and its sentences stay whole.
 - **A form field stored apart from the places it is shown at has its value.** Its type, flags, value and default value
   hold for what is under it, and it is listed once instead of once for each place, without a value.
 - **A check mark of ZapfDingbats is a check mark** where the font names a Latin encoding it cannot have, as form fields

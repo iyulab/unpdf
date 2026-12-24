@@ -1156,21 +1156,194 @@ fn ends_in_a_page_number(text: &str) -> bool {
         .is_some_and(|(_, last)| !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Whether `line` is an entry of a contents page as printed: its last run is a number, with
+/// How far apart, in ems, the baselines of one line's pieces may be.
+const LEVEL_EM: f32 = 0.3;
+
+/// The least room, in ems, between the title of a contents entry and its page number.
+const NUMBER_ROOM_EM: f32 = 2.0;
+
+/// The end of `line` as an entry of a contents page as printed: its last run is a number, with
 /// clear room between it and the title. A title of two lines has it on the last.
-fn closes_a_contents_entry(line: &TextLine) -> bool {
-    /// The least room, in ems, between a title and its page number.
-    const NUMBER_ROOM_EM: f32 = 2.0;
+fn entry_end(line: &TextLine) -> Option<EntryEnd> {
     let mut runs = line
         .spans
         .iter()
         .rev()
         .filter(|s| !s.text.trim().is_empty());
-    let (Some(number), Some(title)) = (runs.next(), runs.next()) else {
-        return false;
+    let (number, title) = (runs.next()?, runs.next()?);
+    let value = page_number(&number.text).filter(|_| ends_a_title(&title.text))?;
+    let title_right = title.ink_extent().1;
+    (number.x - title_right >= line.font_size * NUMBER_ROOM_EM).then(|| EntryEnd {
+        number: value,
+        title_right,
+        right: number.ink_extent().1,
+        y: line.y,
+        size: line.font_size,
+    })
+}
+
+/// Where an entry of a contents list without leaders ends: the number at the right edge.
+#[derive(Clone, Copy)]
+struct EntryEnd {
+    number: i32,
+    title_right: f32,
+    right: f32,
+    y: f32,
+    size: f32,
+}
+
+impl EntryEnd {
+    /// Whether `below` ends the next entry of the same list: its number stands under this one, at
+    /// the same right edge, and counts on from it.
+    fn is_followed_by(&self, below: &EntryEnd) -> bool {
+        /// How far apart two entries may be, in ems: a title of two lines, or a part's first entry.
+        const REACH_EM: f32 = 4.0;
+        const EDGE_EM: f32 = 0.3;
+        let size = self.size.max(below.size);
+        let down = self.y - below.y;
+        down > size / 2.0
+            && down <= size * REACH_EM
+            && (self.right - below.right).abs() <= size * EDGE_EM
+            && self.number <= below.number
+    }
+}
+
+/// The page number `text` is, if it is one: `12`, or `xii` of the pages before the first, which
+/// comes before every other.
+fn page_number(text: &str) -> Option<i32> {
+    /// More pages than are numbered in small roman numerals.
+    const FRONT_PAGES: i32 = 100;
+    let text = text.trim();
+    if text.is_empty() || text.len() > 6 {
+        return None;
+    }
+    if text.len() <= 4 && text.bytes().all(|b| b.is_ascii_digit()) {
+        return text.parse().ok();
+    }
+    let mut rest = text;
+    let mut value = 0;
+    for (numeral, worth) in [("xc", 90), ("l", 50), ("xl", 40), ("x", 10), ("ix", 9)]
+        .into_iter()
+        .chain([("v", 5), ("iv", 4), ("i", 1)])
+    {
+        let most = if matches!(numeral, "x" | "i") { 3 } else { 1 };
+        for _ in 0..most {
+            let Some(after) = rest.strip_prefix(numeral) else {
+                break;
+            };
+            (rest, value) = (after, value + worth);
+        }
+    }
+    (rest.is_empty() && value < FRONT_PAGES).then_some(value - FRONT_PAGES)
+}
+
+/// Whether `text` could end the title of a contents entry: it has a word, not a symbol of a
+/// formula.
+fn ends_a_title(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphabetic())
+        .any(|word| word.chars().nth(1).is_some() || word.chars().any(is_hangul_char))
+}
+
+/// Which of `ends`, from the top down, end an entry of a contents list: two or more that follow
+/// each other, their numbers going up.
+///
+/// Numbers that count one by one, a gap for an empty line aside, are those of the lines, printed
+/// in the margin of a manuscript, when the lines beside them end at one edge as titles do not.
+/// Numbers that are mostly the same are a column of figures.
+fn contents_entries(ends: &[Option<EntryEnd>]) -> Vec<bool> {
+    /// The fewest lines counted one by one that are numbered lines.
+    const NUMBERED_LINES: usize = 3;
+    let mut entries = vec![false; ends.len()];
+    let mut run: Vec<(usize, EntryEnd)> = Vec::new();
+    let mut close = |run: &mut Vec<(usize, EntryEnd)>| {
+        let steps = || run.windows(2).map(|w| w[1].1.number - w[0].1.number);
+        let rising = steps().filter(|&step| step > 0).count();
+        let by_one = steps().filter(|&step| step == 1).count();
+        let edge = run
+            .iter()
+            .map(|(_, e)| e.title_right)
+            .fold(f32::MIN, f32::max);
+        let full = |(_, e): &&(usize, EntryEnd)| edge - e.title_right < e.size;
+        let counts_lines = run.len() >= NUMBERED_LINES
+            && by_one * 4 >= steps().count() * 3
+            && run.iter().filter(full).count() * 2 >= run.len();
+        if rising > 0 && (rising + 1) * 2 >= run.len() && !counts_lines {
+            run.iter().for_each(|&(i, _)| entries[i] = true);
+        }
+        run.clear();
     };
-    number.text.trim().bytes().all(|b| b.is_ascii_digit())
-        && number.x - title.ink_extent().1 >= line.font_size * NUMBER_ROOM_EM
+    for (i, end) in ends.iter().enumerate() {
+        let Some(end) = *end else { continue };
+        if run
+            .last()
+            .is_some_and(|(_, above)| !above.is_followed_by(&end))
+        {
+            close(&mut run);
+        }
+        run.push((i, end));
+    }
+    close(&mut run);
+    entries
+}
+
+/// The entries of the contents lists on a page, as the runs that hold the end of the title and the
+/// number.
+fn contents_numbers(spans: &[TextSpan]) -> Vec<(usize, usize)> {
+    let level: Vec<usize> = (0..spans.len())
+        .filter(|&i| !spans[i].is_rotated() && !spans[i].text.trim().is_empty())
+        .collect();
+    let mut found: Vec<((usize, usize), EntryEnd)> = level
+        .iter()
+        .filter_map(|&i| {
+            let number = &spans[i];
+            let (value, size) = (page_number(&number.text)?, number.font_size);
+            let title = level
+                .iter()
+                .copied()
+                .filter(|&t| {
+                    spans[t].x < number.x && (spans[t].y - number.y).abs() < size * LEVEL_EM
+                })
+                .max_by(|&a, &b| spans[a].x.total_cmp(&spans[b].x))?;
+            let title_right = spans[title].ink_extent().1;
+            let room = number.x - title_right;
+            let is_title = ends_a_title(&spans[title].text);
+            (is_title && room >= size * NUMBER_ROOM_EM).then(|| {
+                let end = EntryEnd {
+                    number: value,
+                    title_right,
+                    right: number.ink_extent().1,
+                    y: number.y,
+                    size,
+                };
+                ((title, i), end)
+            })
+        })
+        .collect();
+    // One list after another: the numbers at one edge from the top down.
+    found.sort_by(|(_, a), (_, b)| {
+        let edge = |e: &EntryEnd| (e.right / e.size.max(1.0)).round();
+        edge(a).total_cmp(&edge(b)).then(b.y.total_cmp(&a.y))
+    });
+    let ends: Vec<_> = found.iter().map(|&(_, end)| Some(end)).collect();
+    found
+        .into_iter()
+        .zip(contents_entries(&ends))
+        .filter_map(|((entry, _), is_entry)| is_entry.then_some(entry))
+        .collect()
+}
+
+/// The entries of the contents lists on a page as rows from title to number, so that the room
+/// between the two is not taken for one between columns.
+fn contents_rows(spans: &[TextSpan]) -> impl Iterator<Item = super::xycut::Block> + '_ {
+    contents_numbers(spans).into_iter().map(|(title, number)| {
+        let (title, number) = (&spans[title], &spans[number]);
+        super::xycut::Block {
+            x: title.x,
+            y: number.y + number.font_size,
+            width: number.ink_extent().1 - title.x,
+            height: number.font_size,
+        }
+    })
 }
 
 /// How a line of a page is set, for telling its neighbours apart.
@@ -2625,6 +2798,7 @@ impl<'a> LayoutAnalyzer<'a> {
         // Convert spans to XY-cut blocks
         let mut blocks = xycut_blocks(&spans);
         blocks.extend_from_slice(table_rows);
+        blocks.extend(contents_rows(&spans));
         let config = xycut_config(&spans);
         let mut segmentation = super::xycut::xycut_partition(&blocks, &config);
         for group in &mut segmentation.groups {
@@ -3019,6 +3193,8 @@ impl<'a> LayoutAnalyzer<'a> {
         // the typesetter, not by its author.
         let rights: Vec<f32> = lines.iter().map(TextLine::ink_right).collect();
         let column_right = rights.iter().copied().fold(f32::MIN, f32::max);
+        let entry_ends: Vec<Option<EntryEnd>> = lines.iter().map(entry_end).collect();
+        let entries = contents_entries(&entry_ends);
 
         for (i, line) in lines.into_iter().enumerate() {
             if i == 0 {
@@ -3039,7 +3215,8 @@ impl<'a> LayoutAnalyzer<'a> {
             let full = ends_at_its_columns_edge(&rights, &sizes, i - 1);
             let should_break = parted
                 || ends_a_paragraph(prev_line, &line, column_right, full)
-                || (prev_line.is_heading && closes_a_contents_entry(prev_line))
+                || entries[i - 1]
+                || (prev_line.is_heading && entry_end(prev_line).is_some())
                 || (!full
                     && !prev_line.is_heading
                     && !line.is_heading
@@ -3600,8 +3777,6 @@ fn page_numbers(spans: &[TextSpan]) -> Vec<Option<String>> {
     const APART_EM: f32 = 0.42;
     /// The narrowest gap, in ems, that is a space where none is drawn.
     const SPACE_GAP_EM: f32 = 0.2;
-    /// How far apart, in ems, the baselines of one line's pieces may be.
-    const LEVEL_EM: f32 = 0.3;
 
     let mut order: Vec<usize> = (0..spans.len())
         .filter(|&i| {
@@ -3897,7 +4072,8 @@ const SIDE_MARGIN_SHARE: f32 = 0.15;
 /// margin entirely outside the horizontal extent of the page's other text, at least an em
 /// clear of it, and set no larger than that text. Two things that look alike are kept: a
 /// section number hanging in the margin beside its heading (its baseline holds bold or larger
-/// text), and line numbers (more than two numbers down one margin).
+/// text), and line numbers (more than two numbers down one margin). So are the numbers of a
+/// contents list, however short ([`contents_numbers`]).
 fn remove_side_margin_numbers(spans: &mut Vec<TextSpan>, page_box: super::backend::PageBox) {
     let width = page_box.urx - page_box.llx;
     if spans.len() < 2 || width <= 0.0 {
@@ -3962,12 +4138,14 @@ fn remove_side_margin_numbers(spans: &mut Vec<TextSpan>, page_box: super::backen
                 && (t.is_bold || t.font_size > body * 1.1)
         })
     };
+    let entries: Vec<usize> = contents_numbers(spans).into_iter().map(|e| e.1).collect();
     let sides: Vec<i8> = spans
         .iter()
         .zip(&is_number)
-        .map(|(s, &number)| match side(s, number) {
+        .enumerate()
+        .map(|(i, (s, &number))| match side(s, number) {
             0 => 0,
-            _ if beside_a_heading(s) => 0,
+            _ if beside_a_heading(s) || entries.contains(&i) => 0,
             d => d,
         })
         .collect();
