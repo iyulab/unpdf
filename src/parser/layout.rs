@@ -1763,15 +1763,18 @@ impl<'a> LayoutAnalyzer<'a> {
     ///
     /// A cell counts as one only with text in another column of its row. A page's folio can stand
     /// inside a frame drawn round the page, and stands alone there.
+    ///
+    /// The numbers kept as cells are put last; their count is returned.
     pub(crate) fn filter_spans_around_grids(
         &self,
         spans: &mut Vec<TextSpan>,
         page_num: u32,
         grids: &[&super::lattice::LatticeGrid],
-    ) {
+    ) -> usize {
         let cells = super::lattice::cells_of_ruled_rows(grids, spans);
         self.filter_spans_for_page(spans, page_num);
         let mut returned = 0;
+        let kept = spans.len();
         for cell in cells {
             let there = |s: &TextSpan| s.x == cell.x && s.y == cell.y && s.text == cell.text;
             if !spans.iter().any(there) {
@@ -1783,6 +1786,21 @@ impl<'a> LayoutAnalyzer<'a> {
         facts.omitted_page_number_chars = facts
             .omitted_page_number_chars
             .saturating_sub(u32::try_from(returned).unwrap_or(u32::MAX));
+        self.page_facts.set(facts);
+        spans.len() - kept
+    }
+
+    /// Count `spans` as page numbers left out after all: the ruled row that held them made no table.
+    pub(crate) fn count_as_page_numbers(&self, spans: &[TextSpan]) {
+        let chars = spans
+            .iter()
+            .flat_map(|s| s.text.chars())
+            .filter(|c| !c.is_whitespace())
+            .count();
+        let mut facts = self.page_facts.get();
+        facts.omitted_page_number_chars = facts
+            .omitted_page_number_chars
+            .saturating_add(u32::try_from(chars).unwrap_or(u32::MAX));
         self.page_facts.set(facts);
     }
 
@@ -1853,6 +1871,11 @@ impl<'a> LayoutAnalyzer<'a> {
         // Filter out page numbers / running headers from top/bottom margins
         self.filter_spans_for_page(&mut spans, page_num);
 
+        Ok(self.blocks_of(spans))
+    }
+
+    /// The text blocks of a page's `spans`, its page numbers already left out.
+    pub(crate) fn blocks_of(&mut self, spans: Vec<TextSpan>) -> Vec<TextBlock> {
         // Update font statistics
         for span in &spans {
             self.font_stats.add_text(span.font_size, &span.text);
@@ -1866,9 +1889,7 @@ impl<'a> LayoutAnalyzer<'a> {
         let lines = Self::detect_headings(&self.font_stats, lines);
 
         // Group lines into blocks (paragraphs)
-        let blocks = Self::group_lines_into_blocks(lines);
-
-        Ok(blocks)
+        Self::group_lines_into_blocks(lines)
     }
 
     /// Parse a page's operations (forms already interpreted in place) into text spans.

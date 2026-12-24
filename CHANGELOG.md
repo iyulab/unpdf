@@ -14,12 +14,19 @@
 
 ### Changed
 
+- **A page without a table is read once, not twice**, which makes converting most documents faster. The output is the
+  same.
 - **An image block's `width` and `height` are `pixel_width` and `pixel_height`**, which is what they held, and its `x`
   and `y`, which were always null, are gone. To upgrade, read the size in pixels under the new names, and the place on
   the page from `placements`. `Block::image_with_size` is removed.
 
 ### Fixed
 
+- **A table whose cells are centred is a table, without rules too.** The figures of a row whose name takes two lines
+  stand between those lines, and centred cells share neither a left nor a right edge, so it came out as loose lines and
+  headings.
+- **Fewer lines of text and formulas are read as tables.** The word spaces of a line stretched to its measure, and a gap
+  that holds a formula's sub- or superscripts, no longer part columns.
 - **Arabic, Persian and Hebrew words come out whole.** A glyph that stands for several letters (lam-alef, a letter with
   its vowel sign) gave them backwards, `عىل` for `على`; the dots and vowel signs that Word draws as glyphs of their own
   made a line of their own; and the letters that Arabic and Persian share with other languages were named as those

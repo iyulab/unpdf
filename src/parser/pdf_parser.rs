@@ -1114,7 +1114,7 @@ fn extract_page_with_tables_fn(
     // Apply header/footer filter before table detection so page numbers
     // in margins don't end up as spurious table rows or body paragraphs.
     let drawn: Vec<_> = rulings.grids.iter().chain(&rulings.strips).collect();
-    analyzer.filter_spans_around_grids(&mut spans, page_num, &drawn);
+    let numbers_in_cells = analyzer.filter_spans_around_grids(&mut spans, page_num, &drawn);
 
     if spans.is_empty() {
         return Ok(vec![]);
@@ -1123,6 +1123,8 @@ fn extract_page_with_tables_fn(
     // The page's text, for the body size when the text beside its tables has no body of its
     // own (see `body_text_sizes`).
     let page_text: Vec<(f32, usize)> = text_sizes(&spans);
+    // What a page without a table is read from: its runs as the page draws them.
+    let mut as_drawn = spans.clone();
 
     // Both table detectors reason about where text starts and ends, so they must see
     // runs, not the fragments a producer happened to draw them in.
@@ -1345,7 +1347,8 @@ fn extract_page_with_tables_fn(
         let merged = merge_same_row_paragraphs(elements);
         blocks = merged.into_iter().map(|e| (e.block, e.heading)).collect();
     } else {
-        let text_blocks = analyzer.extract_page_blocks(page_num)?;
+        analyzer.count_as_page_numbers(&as_drawn.split_off(as_drawn.len() - numbers_in_cells));
+        let text_blocks = analyzer.blocks_of(as_drawn);
         for mut block in text_blocks {
             block.page_words = words.clone();
             if !block.is_empty() {
