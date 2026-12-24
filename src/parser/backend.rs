@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::sync::{Arc, RwLock};
 
 use crate::error::{Error, Result};
@@ -970,6 +971,18 @@ pub trait PdfBackend: Send + Sync {
     /// Parse raw content stream bytes into a sequence of operations.
     fn decode_content(&self, data: &[u8]) -> Result<Vec<ContentOp>>;
 
+    /// Hand `emit` the operations of [`decode_content`](Self::decode_content) in order until it
+    /// breaks. A backend that can read them one at a time holds none of them: a drawing has
+    /// hundreds of thousands. Defaults to decoding them all first.
+    fn each_operation(
+        &self,
+        data: &[u8],
+        emit: &mut dyn FnMut(ContentOp) -> ControlFlow<()>,
+    ) -> Result<()> {
+        let _ = self.decode_content(data)?.into_iter().try_for_each(emit);
+        Ok(())
+    }
+
     /// Decode a text byte sequence using the encoding of the font `font_name` names in
     /// `scope`. Falls back to simple decoding if the font or encoding is unavailable.
     ///
@@ -1556,6 +1569,15 @@ impl PdfBackend for RawBackend {
 
     fn decode_content(&self, data: &[u8]) -> Result<Vec<ContentOp>> {
         raw_content::parse_content_stream(data)
+    }
+
+    fn each_operation(
+        &self,
+        data: &[u8],
+        emit: &mut dyn FnMut(ContentOp) -> ControlFlow<()>,
+    ) -> Result<()> {
+        let _ = raw_content::each_operation(data, emit);
+        Ok(())
     }
 
     fn read_damaged_font(&self, scope: ResourceScope, font_name: &[u8]) -> bool {

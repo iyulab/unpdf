@@ -863,7 +863,7 @@ pub struct LayoutAnalyzer<'a> {
     /// Set when a page's text layer was dropped by that gate.
     ocr_text_suppressed: Cell<bool>,
     /// 마지막으로 분석한 페이지의 텍스트 쇼잉 오퍼레이터(Tj/TJ/'/") 수.
-    /// `parse_operations` 진입 시 리셋 — 같은 페이지가 재분석돼도 최종값이 유효.
+    /// `read_operations` 진입 시 리셋 — 같은 페이지가 재분석돼도 최종값이 유효.
     text_op_count: Cell<u32>,
     /// 마지막으로 분석한 페이지의 이미지 XObject `Do` 호출 수 — Form XObject 안의 것 포함,
     /// Form 자체를 그리는 `Do` 는 제외(그것은 `form_op_count`).
@@ -872,7 +872,7 @@ pub struct LayoutAnalyzer<'a> {
     form_op_count: Cell<u32>,
     /// Text runs the font decoder discarded on the page last analysed.
     ///
-    /// Reset on entry to `parse_operations`, like the operator counts above, so a
+    /// Reset on entry to `read_operations`, like the operator counts above, so a
     /// re-analysed page reports the last pass rather than the sum of every pass.
     suppressed_text_runs: Cell<usize>,
     /// The fonts those runs were discarded for, reset together with the count.
@@ -888,7 +888,7 @@ pub struct LayoutAnalyzer<'a> {
     /// Set each time the page's content is read, so it reports the last pass.
     undecodable_content_streams: Cell<usize>,
     /// The page last analysed, as far as reading it found out. The paint facts are set by
-    /// `parse_operations`, the reading-order facts each time spans are grouped into lines,
+    /// `read_operations`, the reading-order facts each time spans are grouped into lines,
     /// so a re-analysed page reports its last pass.
     page_facts: Cell<PageFacts>,
     links: RefCell<Option<PageLinks>>,
@@ -2047,12 +2047,7 @@ impl<'a> LayoutAnalyzer<'a> {
             ));
         }
 
-        let super::form_xobject::ShownOperations { painted, of_page } =
-            super::form_xobject::shown_operations(self.backend, *page_id)?;
-        self.undecodable_content_streams
-            .set(painted.undecodable_streams + painted.too_deep_forms);
-        self.form_op_count.set(painted.forms_painted);
-        let (mut spans, signals, grids) = self.parse_operations(&painted.ops, of_page, *page_id)?;
+        let (mut spans, signals, grids) = self.read_operations(*page_id)?;
         settle_page_pitch(&mut spans);
         super::overprint::drop_overprinted_runs(&mut spans);
         let spans = join_rtl_marks(spans);
@@ -2104,18 +2099,16 @@ impl<'a> LayoutAnalyzer<'a> {
         Self::group_lines_into_blocks(lines)
     }
 
-    /// Parse a page's operations (forms already interpreted in place) into text spans.
+    /// Read a page's operations, forms interpreted in place, into text spans.
     ///
     /// Delegates text decoding to the backend, keeping layout.rs free from concrete PDF
     /// library types.
     ///
-    /// Of `operations`, the first `of_page` are the page's own and the rest its annotations':
-    /// those are read for their text, and what kind of page it is and its rules are told from the
-    /// page's own.
-    fn parse_operations(
+    /// Each is read once and none is kept: a drawing has hundreds of thousands. Those of the
+    /// page's annotations are read for their text; what kind of page it is and its rules are told
+    /// from the page's own.
+    fn read_operations(
         &self,
-        operations: &[ContentOp],
-        of_page: usize,
         page_id: super::backend::PageId,
     ) -> Result<(Vec<TextSpan>, PageTextLayerSignals, PageRulings)> {
         // Font names resolve per resource scope: the same `/F1` can be a different font
@@ -2124,17 +2117,7 @@ impl<'a> LayoutAnalyzer<'a> {
             HashMap::new();
         // The page as it is shown: everything below is placed by the page's turn (`/Rotate`).
         let turn = self.page_turn(page_id);
-        let ruling_lines =
-            super::vector_graphics::extract_lines(&operations[..of_page], turn.shown, turn.ctm);
-        let lattice_grids =
-            super::lattice::infer_grids(&ruling_lines, &super::lattice::LatticeConfig::default());
-        let ruled_strips = super::lattice::infer_strips(&ruling_lines);
-        let rule_stacks = super::ruled_rows::rule_stacks(&ruling_lines);
-        log::debug!(
-            "page has {} painted vector line segments; {} lattice grid(s) inferred",
-            ruling_lines.len(),
-            lattice_grids.len()
-        );
+        let mut lines = super::vector_graphics::LineReader::new(turn.shown, turn.ctm);
         // 페이지 오퍼레이터 통계 리셋 — 같은 페이지를 재분석해도(fallback 경로)
         // 마지막 호출의 집계가 그대로 유효하도록 진입 시점에 0으로 되돌린다.
         self.text_op_count.set(0);
@@ -2189,13 +2172,16 @@ impl<'a> LayoutAnalyzer<'a> {
 
         let mut replacements = super::replacement::Replacements::new();
         let mut unseen = super::unseen::UnseenTracker::new(self.backend, page_id);
-        for (at, op) in operations.iter().enumerate() {
+        let mut read = |op: &ContentOp, of_page: bool| {
+            if of_page {
+                lines.read(op);
+            }
             unseen.observe(op, &ctm, &clip);
             clip.observe(op, &ctm);
             // 페이지 판별용 오퍼레이터 통계 — 아래 본 match 의 가드 조건과
             // 무관하게 항상 집계한다 (`Do` arm 은 page_area 가드가 있음).
             match &*op.operator {
-                _ if at >= of_page => {}
+                _ if !of_page => {}
                 "Tj" | "TJ" | "'" | "\"" if !op.hidden => {
                     self.text_op_count.set(self.text_op_count.get() + 1)
                 }
@@ -2321,7 +2307,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 // `'` and `"` have already moved to the next line, and `"` set its spacing.
                 "Tj" | "TJ" | "'" | "\"" => {
                     if !in_text_block {
-                        continue;
+                        return;
                     }
 
                     let items: &[PdfValue] = match &*op.operator {
@@ -2748,7 +2734,26 @@ impl<'a> LayoutAnalyzer<'a> {
                 }
                 _ => {}
             }
-        }
+        };
+        let counts = super::form_xobject::each_shown_operation(
+            self.backend,
+            page_id,
+            &mut |op, of_page| read(&op, of_page),
+        )?;
+        self.undecodable_content_streams
+            .set(counts.undecodable_streams + counts.too_deep_forms);
+        self.form_op_count.set(counts.forms_painted);
+
+        let ruling_lines = lines.finish();
+        let lattice_grids =
+            super::lattice::infer_grids(&ruling_lines, &super::lattice::LatticeConfig::default());
+        let ruled_strips = super::lattice::infer_strips(&ruling_lines);
+        let rule_stacks = super::ruled_rows::rule_stacks(&ruling_lines);
+        log::debug!(
+            "page has {} painted vector line segments; {} lattice grid(s) inferred",
+            ruling_lines.len(),
+            lattice_grids.len()
+        );
 
         let (total_chars, invisible_chars) = painted.finish();
         if total_chars > 0 {

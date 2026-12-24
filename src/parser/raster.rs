@@ -1,7 +1,7 @@
 //! Page rasterization (feature `raster`).
 //!
 //! A page is painted from the same operator stream text extraction reads —
-//! [`form_xobject::page_operations`](super::form_xobject::page_operations), forms interpreted
+//! [`form_xobject::each_page_operation`](super::form_xobject::each_page_operation), forms interpreted
 //! in place — so the page rendered is the page extracted: the same page tree, box, rotation
 //! and damaged-stream recovery. What this cannot paint yet is counted in [`RasterGaps`], the
 //! way extraction counts what it could not read: the rest of the page is still painted.
@@ -297,13 +297,17 @@ pub(crate) fn render_page(
             .cloned()
             .map(FallbackFace::new),
     );
-    let painted = form_xobject::page_operations_with(backend, page, &shared.forms)?;
+    let forms = shared.forms.clone();
     let mut painter = Painter::new(backend, page, pixmap, base, budget);
     painter.shared = shared;
-    painter.gaps.undecodable_content_streams = painted.undecodable_streams as u32;
-    for op in &painted.ops {
-        painter.apply(op);
-    }
+    let counts = form_xobject::each_page_operation(backend, page, &forms, &mut |op| {
+        painter.apply(&op);
+        if painter.stopped {
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    })?;
+    painter.gaps.undecodable_content_streams += counts.undecodable_streams as u32;
     painter.end_groups();
     painter.paint_annotations(base);
     if painter.stopped {
@@ -3183,7 +3187,7 @@ mod tests {
         );
         let backend = RawBackend::load_bytes(&bytes).unwrap();
         let page = backend.pages()[&1];
-        let ops = form_xobject::page_operations(&backend, page).unwrap().ops;
+        let ops = form_xobject::page_operations(&backend, page).unwrap();
         for (refused, painted) in [(u64::MAX, true), (100 * 100, false)] {
             let mut budget = |work: u64| {
                 if work >= refused {
@@ -3701,7 +3705,7 @@ mod tests {
         );
         let backend = RawBackend::load_bytes(&bytes).unwrap();
         let page = backend.pages()[&1];
-        let ops = form_xobject::page_operations(&backend, page).unwrap().ops;
+        let ops = form_xobject::page_operations(&backend, page).unwrap();
         let (red, black) = (Rgb(1.0, 0.0, 0.0), Rgb(0.0, 0.0, 0.0));
         for (refused_call, fill) in [(3, red), (4, red), (9, black)] {
             let mut calls = 0;

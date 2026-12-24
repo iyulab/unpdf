@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- **A page is read without holding its drawing operators.** Text, lines, pictures and the rendered page are taken from
+  the content stream as it is decoded, so what a page costs follows its size and not the number of its operators. On
+  pages of a railway drawing with 12–15 MB of content each, the peak of the process fell from 142–179 MB to 47 MB.
+  What is read and drawn is unchanged.
+
 ### Documentation
 
 - **A page with no text and no image operator is not called blank any more.** The guides and the API comments said it

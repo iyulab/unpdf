@@ -300,16 +300,22 @@ fn detect_scan_pdf(
         let Some(&page_id) = page_map.get(&page_num) else {
             continue;
         };
-        let Ok(painted) = super::form_xobject::page_operations(backend, page_id) else {
-            continue;
-        };
-        for op in &painted.ops {
+        let mut text = false;
+        let forms = Default::default();
+        let read = super::form_xobject::each_page_operation(backend, page_id, &forms, &mut |op| {
             match &*op.operator {
-                "Tj" | "TJ" | "'" | "\"" if !op.hidden => return false, // Text found — not a scan PDF
+                "Tj" | "TJ" | "'" | "\"" if !op.hidden => {
+                    text = true;
+                    return ControlFlow::Break(());
+                }
                 // An XObject or an inline image (`BI`) — a scan stored either way.
                 "Do" | "BI" => image_ops += 1,
                 _ => {}
             }
+            ControlFlow::Continue(())
+        });
+        if read.is_ok() && text {
+            return false; // Text found — not a scan PDF
         }
     }
 

@@ -32,7 +32,7 @@ pub struct GraphicsLine {
 /// thick.
 const MAX_FILLED_RULE_THICKNESS: f32 = 3.0;
 
-/// Extract every straight line segment painted by a content stream, in device-space
+/// Reads every straight line segment painted by a content stream, one operator at a time, in device-space
 /// coordinates, each marked [`GraphicsLine::ruled`] when it is drawn as a line — a
 /// stroked path whose pen is no wider than [`MAX_FILLED_RULE_THICKNESS`] on the page (a
 /// wider stroke is a bar drawn with a pen: a chart's bars set in a table's cells), or the
@@ -58,57 +58,75 @@ const MAX_FILLED_RULE_THICKNESS: f32 = 3.0;
 /// frame of a larger page placed onto a smaller one — is dropped. So is the outline of a filled
 /// area inside another of the same colour ([`unseen_fills`]): its edges lie on paint of its own
 /// colour and show nothing.
-pub fn extract_lines(ops: &[ContentOp], visible: PageBox, base: [f32; 6]) -> Vec<GraphicsLine> {
-    let mut lines = Vec::new();
-    // Filled areas (not rules) as painted: where, in what colour, and which of `lines` they gave.
-    let mut areas: Vec<FilledArea> = Vec::new();
-    // The fill colour in force, as its operands; `None` when it is not a plain colour (a
-    // pattern) or not known. Saved and restored with the graphics state.
-    let mut fill: Option<Vec<i32>> = Some(vec![0]);
-    let mut fill_stack: Vec<Option<Vec<i32>>> = Vec::new();
-    let mut clip = ClipTracker::new(visible);
-    let shows = |clip: &ClipTracker, line: &GraphicsLine| {
-        clip.admits(&Bounds::around([(line.x0, line.y0), (line.x1, line.y1)]).expect("two points"))
-    };
+pub(crate) struct LineReader {
+    lines: Vec<GraphicsLine>,
+    /// Filled areas (not rules) as painted: where, in what colour, and which of `lines` they gave.
+    areas: Vec<FilledArea>,
+    /// The fill colour in force, as its operands; `None` when it is not a plain colour (a
+    /// pattern) or not known. Saved and restored with the graphics state.
+    fill: Option<Vec<i32>>,
+    fill_stack: Vec<Option<Vec<i32>>>,
+    clip: ClipTracker,
+    ctm: [f32; 6],
+    ctm_stack: Vec<[f32; 6]>,
+    /// The line width in force (`w`, user space; 1.0 by default), saved and restored with the
+    /// graphics state. A stroke wider than a rule is a bar drawn with a pen, not a rule.
+    line_width: f32,
+    width_stack: Vec<f32>,
+    /// Path construction state. Not part of the graphics state stack (q/Q do
+    /// not save/restore it) — points are transformed through `ctm` as they are
+    /// appended, per PDF semantics (path construction uses user space at the
+    /// time each operator executes).
+    current: Option<(f32, f32)>,
+    subpath_start: Option<(f32, f32)>,
+    /// Segments of the path under construction, one entry per subpath: a fill keeps or
+    /// drops each subpath by its own extent.
+    pending: Vec<Vec<GraphicsLine>>,
+}
 
-    let mut ctm: [f32; 6] = base;
-    let mut ctm_stack: Vec<[f32; 6]> = Vec::new();
-    // The line width in force (`w`, user space; 1.0 by default), saved and restored with the
-    // graphics state. A stroke wider than a rule is a bar drawn with a pen, not a rule.
-    let mut line_width: f32 = 1.0;
-    let mut width_stack: Vec<f32> = Vec::new();
+fn shows(clip: &ClipTracker, line: &GraphicsLine) -> bool {
+    clip.admits(&Bounds::around([(line.x0, line.y0), (line.x1, line.y1)]).expect("two points"))
+}
 
-    // Path construction state. Not part of the graphics state stack (q/Q do
-    // not save/restore it) — points are transformed through `ctm` as they are
-    // appended, per PDF semantics (path construction uses user space at the
-    // time each operator executes).
-    let mut current: Option<(f32, f32)> = None;
-    let mut subpath_start: Option<(f32, f32)> = None;
-    // Segments of the path under construction, one entry per subpath: a fill keeps or
-    // drops each subpath by its own extent.
-    let mut pending: Vec<Vec<GraphicsLine>> = Vec::new();
+impl LineReader {
+    pub(crate) fn new(visible: PageBox, base: [f32; 6]) -> Self {
+        LineReader {
+            lines: Vec::new(),
+            areas: Vec::new(),
+            fill: Some(vec![0]),
+            fill_stack: Vec::new(),
+            clip: ClipTracker::new(visible),
+            ctm: base,
+            ctm_stack: Vec::new(),
+            line_width: 1.0,
+            width_stack: Vec::new(),
+            current: None,
+            subpath_start: None,
+            pending: Vec::new(),
+        }
+    }
 
-    for op in ops {
+    pub(crate) fn read(&mut self, op: &ContentOp) {
         match &*op.operator {
             "q" => {
-                ctm_stack.push(ctm);
-                fill_stack.push(fill.clone());
-                width_stack.push(line_width);
+                self.ctm_stack.push(self.ctm);
+                self.fill_stack.push(self.fill.clone());
+                self.width_stack.push(self.line_width);
             }
             "Q" => {
-                if let Some(saved) = ctm_stack.pop() {
-                    ctm = saved;
+                if let Some(saved) = self.ctm_stack.pop() {
+                    self.ctm = saved;
                 }
-                if let Some(saved) = fill_stack.pop() {
-                    fill = saved;
+                if let Some(saved) = self.fill_stack.pop() {
+                    self.fill = saved;
                 }
-                if let Some(saved) = width_stack.pop() {
-                    line_width = saved;
+                if let Some(saved) = self.width_stack.pop() {
+                    self.line_width = saved;
                 }
             }
-            "w" if !op.operands.is_empty() => line_width = num(&op.operands[0]).abs(),
-            "g" | "rg" | "k" | "sc" | "scn" => fill = colour_of(&op.operands),
-            "cs" => fill = None,
+            "w" if !op.operands.is_empty() => self.line_width = num(&op.operands[0]).abs(),
+            "g" | "rg" | "k" | "sc" | "scn" => self.fill = colour_of(&op.operands),
+            "cs" => self.fill = None,
             "cm" if op.operands.len() >= 6 => {
                 let cm = [
                     num(&op.operands[0]),
@@ -118,21 +136,21 @@ pub fn extract_lines(ops: &[ContentOp], visible: PageBox, base: [f32; 6]) -> Vec
                     num(&op.operands[4]),
                     num(&op.operands[5]),
                 ];
-                ctm = apply_cm(&ctm, &cm);
+                self.ctm = apply_cm(&self.ctm, &cm);
             }
             "m" if op.operands.len() >= 2 => {
-                let p = apply_ctm(&ctm, num(&op.operands[0]), num(&op.operands[1]));
-                current = Some(p);
-                subpath_start = Some(p);
-                pending.push(Vec::new());
+                let p = apply_ctm(&self.ctm, num(&op.operands[0]), num(&op.operands[1]));
+                self.current = Some(p);
+                self.subpath_start = Some(p);
+                self.pending.push(Vec::new());
             }
             "l" if op.operands.len() >= 2 => {
-                let p = apply_ctm(&ctm, num(&op.operands[0]), num(&op.operands[1]));
-                if let Some((x0, y0)) = current {
-                    if pending.is_empty() {
-                        pending.push(Vec::new());
+                let p = apply_ctm(&self.ctm, num(&op.operands[0]), num(&op.operands[1]));
+                if let Some((x0, y0)) = self.current {
+                    if self.pending.is_empty() {
+                        self.pending.push(Vec::new());
                     }
-                    if let Some(subpath) = pending.last_mut() {
+                    if let Some(subpath) = self.pending.last_mut() {
                         subpath.push(GraphicsLine {
                             x0,
                             y0,
@@ -142,24 +160,24 @@ pub fn extract_lines(ops: &[ContentOp], visible: PageBox, base: [f32; 6]) -> Vec
                         });
                     }
                 }
-                current = Some(p);
+                self.current = Some(p);
             }
             "c" if op.operands.len() >= 6 => {
-                let end = apply_ctm(&ctm, num(&op.operands[4]), num(&op.operands[5]));
-                current = Some(end);
+                let end = apply_ctm(&self.ctm, num(&op.operands[4]), num(&op.operands[5]));
+                self.current = Some(end);
             }
             "v" if op.operands.len() >= 4 => {
-                let end = apply_ctm(&ctm, num(&op.operands[2]), num(&op.operands[3]));
-                current = Some(end);
+                let end = apply_ctm(&self.ctm, num(&op.operands[2]), num(&op.operands[3]));
+                self.current = Some(end);
             }
             "y" if op.operands.len() >= 4 => {
-                let end = apply_ctm(&ctm, num(&op.operands[2]), num(&op.operands[3]));
-                current = Some(end);
+                let end = apply_ctm(&self.ctm, num(&op.operands[2]), num(&op.operands[3]));
+                self.current = Some(end);
             }
             "h" => {
-                if let (Some((x0, y0)), Some((x1, y1))) = (current, subpath_start) {
+                if let (Some((x0, y0)), Some((x1, y1))) = (self.current, self.subpath_start) {
                     if (x0, y0) != (x1, y1) {
-                        if let Some(subpath) = pending.last_mut() {
+                        if let Some(subpath) = self.pending.last_mut() {
                             subpath.push(GraphicsLine {
                                 x0,
                                 y0,
@@ -169,7 +187,7 @@ pub fn extract_lines(ops: &[ContentOp], visible: PageBox, base: [f32; 6]) -> Vec
                             });
                         }
                     }
-                    current = subpath_start;
+                    self.current = self.subpath_start;
                 }
             }
             "re" if op.operands.len() >= 4 => {
@@ -177,82 +195,89 @@ pub fn extract_lines(ops: &[ContentOp], visible: PageBox, base: [f32; 6]) -> Vec
                 let y = num(&op.operands[1]);
                 let w = num(&op.operands[2]);
                 let h = num(&op.operands[3]);
-                let p0 = apply_ctm(&ctm, x, y);
-                let p1 = apply_ctm(&ctm, x + w, y);
-                let p2 = apply_ctm(&ctm, x + w, y + h);
-                let p3 = apply_ctm(&ctm, x, y + h);
-                pending.push(vec![seg(p0, p1), seg(p1, p2), seg(p2, p3), seg(p3, p0)]);
-                current = Some(p0);
-                subpath_start = Some(p0);
+                let p0 = apply_ctm(&self.ctm, x, y);
+                let p1 = apply_ctm(&self.ctm, x + w, y);
+                let p2 = apply_ctm(&self.ctm, x + w, y + h);
+                let p3 = apply_ctm(&self.ctm, x, y + h);
+                self.pending
+                    .push(vec![seg(p0, p1), seg(p1, p2), seg(p2, p3), seg(p3, p0)]);
+                self.current = Some(p0);
+                self.subpath_start = Some(p0);
             }
             "S" | "s" | "B" | "B*" | "b" | "b*" => {
                 // The pen's width on the page: the line width scaled by the CTM.
-                let ruled = line_width * (ctm[0] * ctm[3] - ctm[1] * ctm[2]).abs().sqrt()
+                let ruled = self.line_width
+                    * (self.ctm[0] * self.ctm[3] - self.ctm[1] * self.ctm[2])
+                        .abs()
+                        .sqrt()
                     <= MAX_FILLED_RULE_THICKNESS;
-                lines.extend(
-                    pending
+                self.lines.extend(
+                    self.pending
                         .drain(..)
                         .flatten()
-                        .filter(|line| shows(&clip, line))
+                        .filter(|line| shows(&self.clip, line))
                         .map(|line| GraphicsLine { ruled, ..line }),
                 );
-                current = None;
-                subpath_start = None;
+                self.current = None;
+                self.subpath_start = None;
             }
             "f" | "F" | "f*" => {
-                for subpath in pending.drain(..) {
+                for subpath in self.pending.drain(..) {
                     let ruled = is_rule_thin(&subpath);
                     let bounds =
                         Bounds::around(subpath.iter().flat_map(|l| [(l.x0, l.y0), (l.x1, l.y1)]));
-                    let start = lines.len();
-                    lines.extend(
+                    let start = self.lines.len();
+                    self.lines.extend(
                         subpath
                             .into_iter()
-                            .filter(|line| shows(&clip, line))
+                            .filter(|line| shows(&self.clip, line))
                             .map(|line| GraphicsLine { ruled, ..line }),
                     );
                     if let (false, Some(bounds)) = (ruled, bounds) {
-                        areas.push(FilledArea {
+                        self.areas.push(FilledArea {
                             bounds,
-                            colour: fill.clone(),
-                            lines: start..lines.len(),
+                            colour: self.fill.clone(),
+                            lines: start..self.lines.len(),
                         });
                     }
                 }
-                current = None;
-                subpath_start = None;
+                self.current = None;
+                self.subpath_start = None;
             }
             "n" => {
                 // Clip-only (or abandoned) path — no marks painted.
-                pending.clear();
-                current = None;
-                subpath_start = None;
+                self.pending.clear();
+                self.current = None;
+                self.subpath_start = None;
             }
             _ => {}
         }
-        // After the operator: a clip a path sets applies to what is painted after it, not to
+        // After the operator: a self.clip a path sets applies to what is painted after it, not to
         // the path's own paint (ISO 32000-1 §8.5.4).
-        clip.observe(op, &ctm);
+        self.clip.observe(op, &self.ctm);
     }
 
-    let unseen = unseen_fills(&areas);
-    if unseen.is_empty() {
-        return lines;
+    pub(crate) fn finish(self) -> Vec<GraphicsLine> {
+        let LineReader { lines, areas, .. } = self;
+        let unseen = unseen_fills(&areas);
+        if unseen.is_empty() {
+            return lines;
+        }
+        let dropped: std::collections::HashSet<usize> = unseen
+            .into_iter()
+            .flat_map(|a| areas[a].lines.clone())
+            .collect();
+        lines
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !dropped.contains(i))
+            .map(|(_, line)| line)
+            .collect()
     }
-    let dropped: std::collections::HashSet<usize> = unseen
-        .into_iter()
-        .flat_map(|a| areas[a].lines.clone())
-        .collect();
-    lines
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| !dropped.contains(i))
-        .map(|(_, line)| line)
-        .collect()
 }
 
 /// A filled area a content stream painted: its extent, its fill colour (see
-/// [`extract_lines`]) and the range of the extracted lines that are its outline.
+/// [`LineReader`]) and the range of the extracted lines that are its outline.
 struct FilledArea {
     bounds: Bounds,
     colour: Option<Vec<i32>>,
@@ -328,6 +353,12 @@ fn seg(a: (f32, f32), b: (f32, f32)) -> GraphicsLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract_lines(ops: &[ContentOp], visible: PageBox, base: [f32; 6]) -> Vec<GraphicsLine> {
+        let mut lines = LineReader::new(visible, base);
+        ops.iter().for_each(|op| lines.read(op));
+        lines.finish()
+    }
 
     fn op(operator: &'static str, operands: &[f32]) -> ContentOp {
         ContentOp::new(

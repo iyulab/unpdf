@@ -1,7 +1,7 @@
 //! Lattice-mode table detection: grid inference and cell assignment.
 //!
 //! Takes the line segments
-//! [`vector_graphics::extract_lines`](super::vector_graphics::extract_lines)
+//! [`vector_graphics::LineReader`](super::vector_graphics::LineReader)
 //! already pulled out of a page's content stream, infers table grids from
 //! them (axis-aligned ruling lines clustered into row/column boundaries,
 //! following the same edge-detection → merge → grid approach Camelot/pdfplumber

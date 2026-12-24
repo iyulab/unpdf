@@ -6,7 +6,7 @@
 //! graphics state. So everything a form paints -- text, images, ruling lines -- is part of
 //! the page, and every reader of a page's operators has to see it.
 //!
-//! [`page_operations`] does that once, for every reader: a form's `Do` is replaced by
+//! [`each_page_operation`] does that once, for every reader: a form's `Do` is replaced by
 //! `q`, `cm <Matrix>`, the form's operators and `Q`, each operator tagged with the form it
 //! came from so its names resolve in the form's resources ([`ContentOp::scope`]). What is
 //! left as `Do` paints an image (or something that is neither image nor form).
@@ -57,9 +57,8 @@ const MAX_REPAINTED_OPS: usize = 1_000_000;
 /// Takes each operator as it is interpreted, until it breaks.
 pub(crate) type Emit<'e> = dyn FnMut(ContentOp) -> ControlFlow<()> + 'e;
 
-/// A page's operators, with the Form XObjects it paints interpreted in place.
-pub(crate) struct PageOperations {
-    pub ops: Vec<ContentOp>,
+/// What interpreting a page's operators found besides them.
+pub(crate) struct PageCounts {
     /// Form XObjects painted -- each `Do` of a form that was interpreted.
     pub forms_painted: u32,
     /// Content streams that could not be decoded whole: the page's own, and those of the forms
@@ -169,113 +168,136 @@ impl Forms {
     }
 }
 
-/// Decode `page`'s content and interpret the Form XObjects it paints.
-pub(crate) fn page_operations(backend: &dyn PdfBackend, page: PageId) -> Result<PageOperations> {
-    page_operations_with(backend, page, &Forms::default())
+/// The operators of [`each_page_operation`], as a list.
+#[cfg(all(test, feature = "raster"))]
+pub(crate) fn page_operations(backend: &dyn PdfBackend, page: PageId) -> Result<Vec<ContentOp>> {
+    let mut ops = Vec::new();
+    each_page_operation(backend, page, &Forms::default(), &mut |op| {
+        ops.push(op);
+        ControlFlow::Continue(())
+    })?;
+    Ok(ops)
 }
 
-/// [`page_operations`], reading forms into `forms`.
-pub(crate) fn page_operations_with(
+/// Hand `emit` the operators of `page`, the Form XObjects it paints interpreted in place and read
+/// into `forms`, one at a time until it breaks: the counts are then of what was interpreted. None
+/// is kept, for a drawing has hundreds of thousands.
+pub(crate) fn each_page_operation(
     backend: &dyn PdfBackend,
     page: PageId,
     forms: &Forms,
-) -> Result<PageOperations> {
+    emit: &mut Emit<'_>,
+) -> Result<PageCounts> {
     let content = backend.page_content_with_losses(page)?;
-    let ops = backend.decode_content(&content.data)?;
-
     let mut expander = Expander::new(backend, page, forms, Vec::new());
     expander.undecodable_streams = content.undecodable_streams;
-    // As long as the drawing is: not kept while its operators are copied.
-    drop(content);
-    let mut out = Vec::with_capacity(ops.len());
     let mut too_deep_forms = 0;
-    let _ = expander.paint(&ops, None, &mut |op| {
-        too_deep_forms += usize::from(op.operator == FORM_TOO_DEEP);
-        if op.operator != FORM_DO {
-            out.push(op);
-        }
-        ControlFlow::Continue(())
-    });
+    let mut marked = expander.stream();
+    backend.each_operation(&content.data, &mut |op| {
+        expander.paint_next(&mut marked, &op, None, &mut |op| {
+            too_deep_forms += usize::from(op.operator == FORM_TOO_DEEP);
+            if op.operator == FORM_DO {
+                return ControlFlow::Continue(());
+            }
+            emit(op)
+        })
+    })?;
 
-    Ok(PageOperations {
-        ops: out,
+    Ok(PageCounts {
         forms_painted: expander.forms_painted,
         undecodable_streams: expander.undecodable_streams,
         too_deep_forms,
     })
 }
 
-/// What a page shows: its operators, and after them those of the annotations that show text.
-pub(crate) struct ShownOperations {
-    pub painted: PageOperations,
-    /// How many of the operators are the page's own.
-    pub of_page: usize,
-}
-
-/// [`page_operations`], followed by the appearances of the annotations that show text -- a filled
-/// form field, a text box, a stamp -- as a viewer paints them: over the page, each from the
-/// graphics state the page begins with (ISO 32000-2 §12.5.5). An appearance without text, such as
-/// a highlight or a link's border, is left out.
-pub(crate) fn shown_operations(backend: &dyn PdfBackend, page: PageId) -> Result<ShownOperations> {
+/// Hand `emit` what a page shows, one operator at a time, each with whether it is the page's own:
+/// its operators, then the appearances of the annotations that show text -- a filled form field, a
+/// text box, a stamp -- as a viewer paints them: over the page, each from the graphics state the
+/// page begins with (ISO 32000-2 §12.5.5). An appearance without text, such as a highlight or a
+/// link's border, is left out.
+pub(crate) fn each_shown_operation(
+    backend: &dyn PdfBackend,
+    page: PageId,
+    emit: &mut dyn FnMut(ContentOp, bool),
+) -> Result<PageCounts> {
     let forms = Forms::default();
-    let mut painted = page_operations_with(backend, page, &forms)?;
     let read = backend.annotation_appearances(page);
+    // What the page leaves open is closed only where something follows it.
+    let mut closing = (!read.appearances.is_empty()).then(Closing::default);
+    if closing.is_some() {
+        emit(bare("q"), true);
+    }
+    let mut counts = each_page_operation(backend, page, &forms, &mut |op| {
+        if closing.as_mut().is_none_or(|closing| closing.keeps(&op)) {
+            emit(op, true);
+        }
+        ControlFlow::Continue(())
+    })?;
+    for op in closing.map(Closing::finish).unwrap_or_default() {
+        emit(op, true);
+    }
+
     let mut appearances = Appearances::new(backend, page, &forms);
-    let mut over = Vec::new();
     for appearance in &read.appearances {
-        let mut ops = vec![ContentOp::new("q", Vec::new())];
+        let mut ops = vec![bare("q")];
         let _ = appearances.paint(appearance, &mut |op| {
             if op.operator != FORM_DO && op.operator != FORM_TOO_DEEP {
                 ops.push(op);
             }
             ControlFlow::Continue(())
         });
-        ops.push(ContentOp::new("Q", Vec::new()));
+        ops.push(bare("Q"));
         if ops.iter().any(shows_text) {
-            over.append(&mut ops);
+            ops.into_iter().for_each(|op| emit(op, false));
         }
     }
-    painted.undecodable_streams +=
+    counts.undecodable_streams +=
         appearances.unpainted as usize + appearances.undecodable_streams();
-    if !over.is_empty() {
-        painted.ops = closed(std::mem::take(&mut painted.ops));
-    }
-    let of_page = painted.ops.len();
-    painted.ops.append(&mut over);
-    Ok(ShownOperations { painted, of_page })
+    Ok(counts)
+}
+
+fn bare(operator: &'static str) -> ContentOp {
+    ContentOp::new(operator, Vec::new())
 }
 
 fn shows_text(op: &ContentOp) -> bool {
     !op.hidden && matches!(&*op.operator, "Tj" | "TJ" | "'" | "\"")
 }
 
-/// `ops` so that what follows them starts from the state they started from: a page's content may
-/// leave a text object, marked content or saved graphics states open, and restore more than it
-/// saved, which does nothing.
-fn closed(ops: Vec<ContentOp>) -> Vec<ContentOp> {
-    let bare = |operator: &'static str| ContentOp::new(operator, Vec::new());
-    let mut out = Vec::with_capacity(ops.len() + 4);
-    out.push(bare("q"));
-    let (mut saved, mut marked, mut in_text) = (0usize, 0usize, false);
-    for op in ops {
+/// What a page's content, begun after a `q` of its own, leaves open, so that what follows starts
+/// from the state it started from: content may leave a text object, marked content or saved
+/// graphics states open, and restore more than it saved, which does nothing.
+#[derive(Default)]
+struct Closing {
+    saved: usize,
+    marked: usize,
+    in_text: bool,
+}
+
+impl Closing {
+    /// Note `op`; `false` for a `Q` that would restore the state saved before the page.
+    fn keeps(&mut self, op: &ContentOp) -> bool {
         match &*op.operator {
-            "q" => saved += 1,
-            "Q" if saved == 0 => continue,
-            "Q" => saved -= 1,
-            "BMC" | "BDC" => marked += 1,
-            "EMC" => marked = marked.saturating_sub(1),
-            "BT" => in_text = true,
-            "ET" => in_text = false,
+            "q" => self.saved += 1,
+            "Q" if self.saved == 0 => return false,
+            "Q" => self.saved -= 1,
+            "BMC" | "BDC" => self.marked += 1,
+            "EMC" => self.marked = self.marked.saturating_sub(1),
+            "BT" => self.in_text = true,
+            "ET" => self.in_text = false,
             _ => {}
         }
-        out.push(op);
+        true
     }
-    if in_text {
-        out.push(bare("ET"));
+
+    /// The operators that close it all, the `q` before the page included.
+    fn finish(self) -> Vec<ContentOp> {
+        let text = self.in_text.then(|| bare("ET"));
+        text.into_iter()
+            .chain((0..self.marked).map(|_| bare("EMC")))
+            .chain((0..=self.saved).map(|_| bare("Q")))
+            .collect()
     }
-    out.extend((0..marked).map(|_| bare("EMC")));
-    out.extend((0..=saved).map(|_| bare("Q")));
-    out
 }
 
 /// Hand `emit` the operators of content painted with `form`'s resources -- a tiling pattern's
@@ -296,6 +318,11 @@ pub(crate) fn paint_content(
     expander.undecodable_streams
 }
 
+/// Whether `op` paints an XObject or sets a color that can be a pattern.
+fn names_a_resource(op: &ContentOp) -> bool {
+    matches!(&*op.operator, "Do" | "scn" | "SCN")
+}
+
 /// The XObjects `page` paints with `Do` -- in its content, in the Form XObjects it paints and
 /// in the cells of the tiling patterns it paints with -- each as the scope its name resolves in
 /// and the name. Forms are interpreted in place, so what is left is an image (or something that
@@ -309,7 +336,13 @@ pub(crate) fn painted_xobject_names(
     page: PageId,
 ) -> Result<Vec<(ResourceScope, Vec<u8>)>> {
     let forms = Forms::default();
-    let mut pending = page_operations_with(backend, page, &forms)?.ops;
+    let mut pending = Vec::new();
+    each_page_operation(backend, page, &forms, &mut |op| {
+        if names_a_resource(&op) {
+            pending.push(op);
+        }
+        ControlFlow::Continue(())
+    })?;
     let mut patterns = HashSet::new();
     let mut names = Vec::new();
     while !pending.is_empty() {
@@ -341,7 +374,7 @@ pub(crate) fn painted_xobject_names(
         pending = Vec::new();
         for (id, ops) in cells {
             paint_content(backend, page, &forms, &ops, id, &mut |op| {
-                if op.operator != FORM_DO {
+                if names_a_resource(&op) {
                     pending.push(op);
                 }
                 ControlFlow::Continue(())
@@ -422,6 +455,14 @@ enum Painted {
     Read(FormXObject),
 }
 
+/// A content stream being interpreted: whether it is painted from a layer that is off, and what
+/// each marked-content sequence open in it found hidden before it. They nest, and one never
+/// reaches out of its stream (ISO 32000-1 §14.6.1).
+struct OpenStream {
+    outer: bool,
+    open: Vec<bool>,
+}
+
 struct Expander<'a> {
     backend: &'a dyn PdfBackend,
     page: PageId,
@@ -457,23 +498,39 @@ impl<'a> Expander<'a> {
         form: Option<ObjectId>,
         emit: &mut Emit<'_>,
     ) -> ControlFlow<()> {
-        let outer = self.hidden;
-        // What each marked-content sequence open in this stream found hidden before it: they
-        // nest, and one never reaches out of its stream (ISO 32000-1 §14.6.1).
-        let mut open = Vec::new();
-        let painted = ops.iter().try_for_each(|op| {
-            match &*op.operator {
-                "BMC" | "BDC" => {
-                    open.push(self.hidden);
-                    self.hidden |= self.opens_hidden_layer(op, form);
-                }
-                "EMC" => self.hidden = open.pop().unwrap_or(outer),
-                _ => {}
-            }
-            self.paint_operator(op, form, emit)
-        });
-        self.hidden = outer;
+        let mut stream = self.stream();
+        let painted = ops
+            .iter()
+            .try_for_each(|op| self.paint_next(&mut stream, op, form, emit));
+        self.hidden = stream.outer;
         painted
+    }
+
+    /// A content stream about to be interpreted here.
+    fn stream(&self) -> OpenStream {
+        OpenStream {
+            outer: self.hidden,
+            open: Vec::new(),
+        }
+    }
+
+    /// Interpret the next operator of `stream`.
+    fn paint_next(
+        &mut self,
+        stream: &mut OpenStream,
+        op: &ContentOp,
+        form: Option<ObjectId>,
+        emit: &mut Emit<'_>,
+    ) -> ControlFlow<()> {
+        match &*op.operator {
+            "BMC" | "BDC" => {
+                stream.open.push(self.hidden);
+                self.hidden |= self.opens_hidden_layer(op, form);
+            }
+            "EMC" => self.hidden = stream.open.pop().unwrap_or(stream.outer),
+            _ => {}
+        }
+        self.paint_operator(op, form, emit)
     }
 
     fn paint_operator(

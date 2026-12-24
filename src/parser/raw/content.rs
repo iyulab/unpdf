@@ -4,11 +4,24 @@ use super::tokenizer::MAX_NESTING_DEPTH;
 use crate::error::Result;
 use crate::parser::backend::{ContentOp, PdfValue};
 use std::borrow::Cow;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 /// Parse a content stream into a sequence of operations.
 pub fn parse_content_stream(data: &[u8]) -> Result<Vec<ContentOp>> {
     let mut ops = Vec::new();
+    let _ = each_operation(data, &mut |op| {
+        ops.push(op);
+        ControlFlow::Continue(())
+    });
+    Ok(ops)
+}
+
+/// Hand `emit` the operations of a content stream in order, each as it is read, until it breaks.
+pub fn each_operation(
+    data: &[u8],
+    emit: &mut dyn FnMut(ContentOp) -> ControlFlow<()>,
+) -> ControlFlow<()> {
     let mut operand_stack: Vec<PdfValue> = Vec::new();
     let len = data.len();
     let mut i = 0;
@@ -102,14 +115,14 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<ContentOp>> {
                     let (body, next) = inline_image_body(data, i);
                     i = next;
                     operand_stack.clear();
-                    ops.push(ContentOp::new("BI", vec![PdfValue::Str(body.to_vec())]));
+                    emit(ContentOp::new("BI", vec![PdfValue::Str(body.to_vec())]))?;
                 }
                 _ => {
                     // It's an operator
-                    ops.push(ContentOp::new(
+                    emit(ContentOp::new(
                         operator_name(token_str),
                         operand_stack.drain(..).collect::<Arc<[_]>>(),
-                    ));
+                    ))?;
                 }
             }
             continue;
@@ -119,10 +132,10 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<ContentOp>> {
         if data[i] == b'\'' || data[i] == b'"' {
             let op = if data[i] == b'"' { "\"" } else { "'" };
             i += 1;
-            ops.push(ContentOp::new(
+            emit(ContentOp::new(
                 op,
                 operand_stack.drain(..).collect::<Arc<[_]>>(),
-            ));
+            ))?;
             continue;
         }
 
@@ -130,7 +143,7 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<ContentOp>> {
         i += 1;
     }
 
-    Ok(ops)
+    ControlFlow::Continue(())
 }
 
 /// `token` as an operator, without an allocation for those PDF defines (ISO 32000-1, Annex A).
