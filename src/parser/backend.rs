@@ -209,6 +209,18 @@ pub struct GroupAttributes {
     pub knockout: bool,
 }
 
+/// Fields past this many are not read.
+const MAX_FIELDS: usize = 100_000;
+
+/// The entries of a form field that hold for the fields under it (ISO 32000-2 Table 226).
+#[derive(Clone, Copy, Default)]
+struct Inherited<'a> {
+    field_type: Option<&'a [u8]>,
+    flags: Option<i64>,
+    value: Option<&'a RawPdfObject>,
+    default_value: Option<&'a RawPdfObject>,
+}
+
 /// A visible annotation's normal appearance, with where it goes on the page.
 #[derive(Debug, Clone)]
 pub struct AnnotationAppearance {
@@ -3182,21 +3194,33 @@ impl RawBackend {
         };
 
         let mut result = Vec::new();
+        let mut read = HashSet::new();
         for field_ref in field_refs {
             if let Some(id) = field_ref.as_reference() {
-                self.traverse_field_tree(id, String::new(), None, &mut result);
+                self.traverse_field_tree(
+                    id,
+                    String::new(),
+                    Inherited::default(),
+                    &mut read,
+                    &mut result,
+                );
             }
         }
         result
     }
 
-    fn traverse_field_tree(
-        &self,
+    /// `read` holds the fields read so far: a damaged tree can lead to one again and again.
+    fn traverse_field_tree<'a>(
+        &'a self,
         field_id: PageId,
         parent_name: String,
-        inherited_ft: Option<Vec<u8>>,
+        inherited: Inherited<'a>,
+        read: &mut HashSet<PageId>,
         result: &mut Vec<FormField>,
     ) {
+        if read.len() >= MAX_FIELDS || !read.insert(field_id) {
+            return;
+        }
         let dict = match self.doc.get_dict(field_id) {
             Ok(d) => d,
             Err(_) => return,
@@ -3215,23 +3239,34 @@ impl RawBackend {
             None => parent_name.clone(),
         };
 
-        // Get field type (may be inherited from parent)
-        let ft = self
-            .doc
-            .dict_name(dict, b"FT")
-            .map(|n| n.to_vec())
-            .or(inherited_ft.clone());
+        let entries = Inherited {
+            field_type: self.doc.dict_name(dict, b"FT").or(inherited.field_type),
+            flags: raw_dict_get(dict, b"Ff")
+                .and_then(|o| self.doc.resolve(o).as_i64())
+                .or(inherited.flags),
+            value: raw_dict_get(dict, b"V").or(inherited.value),
+            default_value: raw_dict_get(dict, b"DV").or(inherited.default_value),
+        };
 
-        // Check for Kids (non-terminal field)
+        // The kids of a field are fields of their own, which have a name, or the places the one
+        // field is shown at, which have none (ISO 32000-2 §12.7.4.2).
         if let Some(kids) = raw_dict_get(dict, b"Kids") {
             let kids = self.doc.resolve(kids);
-            if let Some(kids_arr) = kids.as_array() {
-                for kid in kids_arr {
+            let is_field = |kid: &RawPdfObject| {
+                let kid = self.doc.resolve(kid).as_dict();
+                kid.is_some_and(|kid| {
+                    raw_dict_get(kid, b"T").is_some() || raw_dict_get(kid, b"Kids").is_some()
+                })
+            };
+            let kids_arr = kids.as_array().unwrap_or(&[]);
+            if kids_arr.iter().any(is_field) {
+                for kid in kids_arr.iter().filter(|kid| is_field(kid)) {
                     if let Some(kid_id) = kid.as_reference() {
                         self.traverse_field_tree(
                             kid_id,
                             qualified_name.clone(),
-                            ft.clone(),
+                            entries,
+                            read,
                             result,
                         );
                     }
@@ -3241,14 +3276,10 @@ impl RawBackend {
         }
 
         // Terminal field — extract value
-        let ft_bytes = match &ft {
-            Some(ft) => ft.as_slice(),
-            None => return,
+        let Some(ft_bytes) = entries.field_type else {
+            return;
         };
-
-        let ff = raw_dict_get(dict, b"Ff")
-            .and_then(|o| self.doc.resolve(o).as_i64())
-            .unwrap_or(0) as u32;
+        let ff = entries.flags.unwrap_or(0) as u32;
 
         let field_type = match ft_bytes {
             b"Tx" => FieldType::Text,
@@ -3272,9 +3303,9 @@ impl RawBackend {
             _ => return,
         };
 
-        let value = self.extract_field_value(dict, &field_type);
-        let default_value =
-            raw_dict_get(dict, b"DV").and_then(|o| self.pdf_obj_to_field_value(o, &field_type));
+        let value_of = |o: &RawPdfObject| self.pdf_obj_to_field_value(o, &field_type);
+        let value = entries.value.and_then(value_of);
+        let default_value = entries.default_value.and_then(value_of);
 
         result.push(FormField {
             name: qualified_name,
@@ -3282,11 +3313,6 @@ impl RawBackend {
             value,
             default_value,
         });
-    }
-
-    fn extract_field_value(&self, dict: &RawPdfDict, field_type: &FieldType) -> Option<FieldValue> {
-        let v = raw_dict_get(dict, b"V")?;
-        self.pdf_obj_to_field_value(v, field_type)
     }
 
     fn pdf_obj_to_field_value(
@@ -3308,7 +3334,7 @@ impl RawBackend {
                 } else if let Some(arr) = obj.as_array() {
                     let choices: Vec<String> = arr
                         .iter()
-                        .filter_map(|o| o.as_str_bytes())
+                        .filter_map(|o| self.doc.resolve(o).as_str_bytes())
                         .map(sanitize_field_string)
                         .collect();
                     Some(FieldValue::Choices(choices))
