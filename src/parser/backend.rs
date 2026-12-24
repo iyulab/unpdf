@@ -413,6 +413,9 @@ pub struct RawXObject {
     /// sample values per component; a pixel whose every component lies in its pair is not
     /// painted.
     pub color_key: Option<Vec<i64>>,
+    /// `/Mask` as a stream (explicit masking, ISO 32000-1 §8.9.6.3): a stencil mask over the
+    /// same area, at a size of its own; the image is painted where the stencil would mark.
+    pub mask: Option<Box<RawXObject>>,
     /// What the image codec in `filter` reads besides `data`; `None` for a codec that reads
     /// nothing else, or when `data` is samples.
     pub codec_parms: Option<CodecParms>,
@@ -2457,6 +2460,17 @@ impl RawBackend {
             .flatten()
             .and_then(|v| self.doc.resolve(v).as_stream())
             .map(|mask| Box::new(self.read_image(mask, format!("{name}_smask"), depth + 1, admit)));
+        // A soft mask overrides `/Mask` (Table 89).
+        let mask_entry = (depth == 0 && smask.is_none())
+            .then(|| raw_dict_get(dict, b"Mask"))
+            .flatten()
+            .map(|m| self.doc.resolve(m));
+        let mask = mask_entry.and_then(|m| m.as_stream()).map(|mask| {
+            let mut mask = self.read_image(mask, format!("{name}_mask"), depth + 1, admit);
+            // It is a stencil whether or not it says so.
+            mask.image_mask = true;
+            Box::new(mask)
+        });
         RawXObject {
             name,
             subtype: "Image".to_string(),
@@ -2475,12 +2489,13 @@ impl RawBackend {
             decode: raw_dict_get(dict, b"Decode").and_then(|d| numbers_from(&self.doc, d)),
             image_mask,
             smask,
-            color_key: raw_dict_get(dict, b"Mask").and_then(|m| match self.doc.resolve(m) {
+            color_key: mask_entry.and_then(|m| match m {
                 RawPdfObject::Array(items) => {
                     items.iter().map(|v| self.doc.resolve(v).as_i64()).collect()
                 }
                 _ => None,
             }),
+            mask,
             codec_parms,
         }
     }

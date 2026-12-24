@@ -27,6 +27,10 @@
 
 ### Fixed
 
+- **A rendered image keeps the detail of its mask.** A soft mask was reduced to the size of its image, so text drawn as
+  a fine mask over a few pixels of color came out as a plain bar. The image is enlarged to the mask instead.
+- **An image's `/Mask` stencil is applied** when a page is rendered. It was ignored, and the hidden part of the image was
+  painted, with nothing in `gaps`.
 - **Tables without rules whose columns are narrow or close together.** Columns had to start 20 points apart, and rows
   whose cells hold several words with even room between them passed for lines of text. Rows that start their cells at the
   same places after cells that end at different ones are a table now, whatever the room.

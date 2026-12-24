@@ -2329,19 +2329,11 @@ impl Painter<'_> {
             return None;
         }
         let mut rgba: Vec<u8> = if image.image_mask {
-            let samples = plain_samples(image, w, h)?;
-            // 0 marks, unless `/Decode [1 0]` inverts it.
-            let marks_on_one = image
-                .decode
-                .as_deref()
-                .is_some_and(|d| d.first() == Some(&1.0));
-            let (_, bits) =
-                png_encode::image_pixels(w, h, 1, &ImageColorSpace::Gray, None, &samples)?;
+            let marks = stencil_marks(image, w, h)?;
             let Rgb(r, g, b) = self.state.fill;
             let c = [r, g, b].map(|v| (v * 255.0).round() as u8);
-            bits.iter()
-                .flat_map(|&v| {
-                    let marked = (v == 0) != marks_on_one;
+            marks
+                .flat_map(|marked| {
                     if marked {
                         [c[0], c[1], c[2], 255]
                     } else {
@@ -2365,11 +2357,24 @@ impl Painter<'_> {
             return None;
         }
 
-        // The image's soft mask gives each pixel's opacity. It covers the same unit square at
-        // a resolution of its own (ISO 32000-1 §11.6.5.3), so each pixel takes the mask sample
-        // its centre falls on.
-        if let Some(smask) = image.smask.as_deref() {
-            let (mw, mh, alpha) = mask_alpha(smask)?;
+        // The image's soft mask gives each pixel's opacity, or its explicit mask says which are
+        // painted. Either covers the same unit square at a resolution of its own (ISO 32000-1
+        // §8.9.6.3, §11.6.5.3), often a much finer one: text laid as a mask over a few pixels of
+        // color. So an image smaller than its mask is enlarged to the mask's size first, and
+        // then each pixel takes the mask sample its centre falls on.
+        let mask = match (image.smask.as_deref(), image.mask.as_deref()) {
+            (Some(smask), _) => Some(mask_alpha(smask)?),
+            (None, Some(mask)) => Some(mask_marks(mask)?),
+            (None, None) => None,
+        };
+        let (iw, ih) = (w, h);
+        let (w, h) = mask
+            .as_ref()
+            .map_or((w, h), |&(mw, mh, _)| (w.max(mw), h.max(mh)));
+        if (w, h) != (iw, ih) {
+            rgba = enlarge(rgba, (iw, ih), (w, h))?;
+        }
+        if let Some((mw, mh, alpha)) = mask {
             let pixels = rgba.as_chunks_mut::<4>().0;
             for y in 0..h as usize {
                 let row = (2 * y + 1) * mh as usize / (2 * h as usize) * mw as usize;
@@ -2411,6 +2416,47 @@ fn mask_alpha(smask: &RawXObject) -> Option<(u32, u32, Vec<u8>)> {
         (PngColorType::Rgb, samples) => samples.as_chunks::<3>().0.iter().map(|p| p[0]).collect(),
     };
     (alpha.len() == w as usize * h as usize).then_some((w, h, alpha))
+}
+
+/// Which samples of a stencil mask mark: those that are 0, or 1 with `/Decode [1 0]`.
+fn stencil_marks(image: &RawXObject, w: u32, h: u32) -> Option<impl Iterator<Item = bool>> {
+    let samples = plain_samples(image, w, h)?;
+    let marks_on_one = image
+        .decode
+        .as_deref()
+        .is_some_and(|d| d.first() == Some(&1.0));
+    let (_, bits) = png_encode::image_pixels(w, h, 1, &ImageColorSpace::Gray, None, &samples)?;
+    Some(bits.into_iter().map(move |v| (v == 0) != marks_on_one))
+}
+
+/// An image's explicit mask as `(width, height, opacity per pixel)`: opaque where the stencil
+/// marks (ISO 32000-1 §8.9.6.3).
+fn mask_marks(mask: &RawXObject) -> Option<(u32, u32, Vec<u8>)> {
+    let (w, h) = (mask.width?, mask.height?);
+    if w == 0 || h == 0 || !png_encode::decodable(w, h, 4) {
+        return None;
+    }
+    let alpha: Vec<u8> = stencil_marks(mask, w, h)?
+        .map(|marked| if marked { 255 } else { 0 })
+        .collect();
+    (alpha.len() == w as usize * h as usize).then_some((w, h, alpha))
+}
+
+/// Opaque `rgba` pixels of size `from`, enlarged to `to` as an image without a mask is when it
+/// is drawn larger than it is.
+fn enlarge(rgba: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> Option<Vec<u8>> {
+    if !png_encode::decodable(to.0, to.1, 4) {
+        return None;
+    }
+    let small = Pixmap::from_vec(rgba, IntSize::from_wh(from.0, from.1)?)?;
+    let mut large = Pixmap::new(to.0, to.1)?;
+    let paint = PixmapPaint {
+        quality: FilterQuality::Bilinear,
+        ..PixmapPaint::default()
+    };
+    let scale = Transform::from_scale(to.0 as f32 / from.0 as f32, to.1 as f32 / from.1 as f32);
+    large.draw_pixmap(0, 0, small.as_ref(), &paint, scale, None);
+    Some(large.take())
 }
 
 /// Average `pixmap` down by whole factors while it is at least twice the `(width, height)`
@@ -2897,10 +2943,11 @@ fn stroke_bounds(path: &Path, stroke: &Stroke, transform: Transform) -> Option<R
         .outset(1.0, 1.0)
 }
 
-/// What drawing `image` decodes, for it and its soft mask: the bytes its filters gave, and the
+/// What drawing `image` decodes, for it and its soft or explicit mask: the bytes its filters gave, and the
 /// samples its codec makes -- its declared size, or a JBIG2 page's own when that is larger --
 /// and the samples its tint transform reads to convert each pixel, or each value a sample can
-/// take when [`png_encode::lut_entries`] converts those instead.
+/// take when [`png_encode::lut_entries`] converts those instead. An image smaller than its mask
+/// is enlarged to it, which is that size more.
 fn decode_work(image: &RawXObject) -> u64 {
     let declared_samples = |x: &RawXObject| {
         x.width
@@ -2929,7 +2976,19 @@ fn decode_work(image: &RawXObject) -> u64 {
             .saturating_add(x.data.len() as u64)
             .saturating_add(space)
     };
-    decoded(image).saturating_add(image.smask.as_deref().map_or(0, decoded))
+    let Some(mask) = image.smask.as_deref().or(image.mask.as_deref()) else {
+        return decoded(image);
+    };
+    let sides = |x: &RawXObject| (x.width.unwrap_or(0), x.height.unwrap_or(0));
+    let ((w, h), (mw, mh)) = (sides(image), sides(mask));
+    let enlarged = if mw > w || mh > h {
+        u64::from(w.max(mw)) * u64::from(h.max(mh))
+    } else {
+        0
+    };
+    decoded(image)
+        .saturating_add(decoded(mask))
+        .saturating_add(enlarged)
 }
 
 /// How many dashes stroking `path` with `pattern`, in the path's space, can lay: the dashes of

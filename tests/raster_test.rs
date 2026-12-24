@@ -652,6 +652,82 @@ fn an_image_soft_mask_of_another_size_covers_the_same_square() {
     assert!(page.gaps.is_empty(), "{:?}", page.gaps);
 }
 
+/// Four 1-point-wide columns of a mask over a solid 1 x 1 red image drawn over x 50..250,
+/// y 50..150, on a green page: `entry` names the mask, object 6.
+fn fine_mask_page(entry: &str, mask: Vec<u8>) -> RasteredPage {
+    let image = stream_object(
+        &format!(
+            "<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB\
+              /BitsPerComponent 8/{entry} 6 0 R/Length 3>>"
+        ),
+        &[255, 0, 0],
+    );
+    render(
+        &page_pdf_with_xobjects(
+            A4,
+            b"0 1 0 rg 0 0 595 842 re f q 200 0 0 100 50 50 cm /J Do Q",
+            vec![("J", image), ("M", mask)],
+        ),
+        &PT,
+    )
+}
+
+/// Check what shows in the middle of each quarter of the image's width.
+fn assert_quarters(page: &RasteredPage, expected: [[u8; 3]; 4], what: &str) {
+    let found = [75, 125, 175, 225].map(|x| px(page, x, 842 - 100));
+    assert!(
+        found.iter().zip(expected).all(|(f, e)| near(*f, e)),
+        "{what}: {found:?}, not {expected:?}"
+    );
+}
+
+#[test]
+fn a_mask_finer_than_its_image_is_applied_at_its_own_resolution() {
+    let green = [0, 255, 0];
+    let soft = stream_object(
+        "<</Type/XObject/Subtype/Image/Width 4/Height 1/ColorSpace/DeviceGray\
+          /BitsPerComponent 8/Length 4>>",
+        &[255, 0, 255, 0],
+    );
+    let page = fine_mask_page("SMask", soft);
+    assert_quarters(&page, [RED, green, RED, green], "soft mask");
+    assert!(page.gaps.is_empty(), "{:?}", page.gaps);
+}
+
+#[test]
+fn an_explicit_mask_hides_the_image_where_the_stencil_does_not_mark() {
+    let green = [0, 255, 0];
+    for (entries, expected) in [
+        // A sample of 1 is masked out (ISO 32000-1 8.9.6.3), and of 0 with `/Decode [1 0]`.
+        ("/ImageMask true", [green, RED, RED, green]),
+        (
+            "/ImageMask true/BitsPerComponent 1",
+            [green, RED, RED, green],
+        ),
+        ("/ImageMask true/Decode[1 0]", [RED, green, green, RED]),
+    ] {
+        let mask = stream_object(
+            &format!("<</Type/XObject/Subtype/Image/Width 4/Height 1{entries}/Length 1>>"),
+            &[0b1001_0000],
+        );
+        let page = fine_mask_page("Mask", mask);
+        assert_quarters(&page, expected, entries);
+        assert!(page.gaps.is_empty(), "{entries}: {:?}", page.gaps);
+    }
+}
+
+#[test]
+fn an_image_whose_explicit_mask_does_not_decode_is_counted_and_not_painted_unmasked() {
+    let mask = stream_object(
+        "<</Type/XObject/Subtype/Image/Width 4/Height 100/ImageMask true/Filter/JPXDecode\
+          /Length 1>>",
+        &[0],
+    );
+    let page = fine_mask_page("Mask", mask);
+    assert_eq!(page.gaps.images, 1, "{:?}", page.gaps);
+    assert_quarters(&page, [[0, 255, 0]; 4], "undecoded mask");
+}
+
 /// A spot color that is green at full tint and white at none, approximated in CMYK:
 /// full tint is (1, 0, .71, .43), which is RGB (0, 110, 81) on the press.
 const SPOT_GREEN: &str = "[/Separation/Spot/DeviceCMYK    <</FunctionType 2/Domain[0 1]/C0[0 0 0 0]/C1[1 0 .71 .43]/N 1>>]";
