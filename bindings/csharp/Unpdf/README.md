@@ -97,8 +97,10 @@ if (doc.GetExtractionQuality().IsScanPdf)
 var stats = doc.GetPageStats(1);
 if (stats.TextOpCount == 0 && stats.ImageOpCount > 0)
     Console.WriteLine("Page 1 is image-only (scanned)");
+else if (stats.TextOpCount == 0 && stats.FillOpCount + stats.StrokeOpCount > 0)
+    Console.WriteLine("Page 1 is drawn in paths - any text on it is outlines, OCR required");
 else if (stats.TextOpCount == 0)
-    Console.WriteLine("Page 1 is genuinely blank");
+    Console.WriteLine("Page 1 is blank");
 ```
 
 Note: a *searchable* scan (page image plus an invisible OCR text layer) reports

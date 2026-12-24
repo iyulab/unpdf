@@ -704,7 +704,9 @@ public class UnpdfDocument : IDisposable
     /// <remarks>
     /// <see cref="PageStats.TextOpCount"/> == 0 with
     /// <see cref="PageStats.ImageOpCount"/> &gt; 0 identifies an image-only
-    /// (scanned) page; both 0 means a genuinely blank page.
+    /// (scanned) page; both 0 means a blank page only when
+    /// <see cref="PageStats.FillOpCount"/> and <see cref="PageStats.StrokeOpCount"/>
+    /// are 0 too: text drawn as outlines shows and carries none.
     /// <para>
     /// A <em>searchable</em> scan (page image plus an invisible OCR text layer)
     /// reports <see cref="PageStats.TextOpCount"/> &gt; 0 — combine the check with

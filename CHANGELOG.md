@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+
+- **A page with no text and no image operator is not called blank any more.** The guides and the API comments said it
+  was; one whose letters are drawn as outlines, or that holds a drawing, has neither. It is blank when
+  `fill_op_count` and `stroke_op_count` are 0 as well.
+
 ## 0.62.1 — 2026-12-25
 
 ### Fixed

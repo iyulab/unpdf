@@ -325,7 +325,7 @@ char* unpdf_get_extraction_quality(const UnpdfDocument* doc);
  * text_op_count counts text-showing operators (Tj/TJ/'/"); image_op_count
  * counts image paints (Do of anything but a Form XObject, and inline images);
  * form_op_count counts Form XObject paints. All include what the forms a page
- * paints hold. text 0 and image 0 -> genuinely blank page. text 0 with
+ * paints hold. text, image, fill and stroke 0 -> blank page. text 0 with
  * image > 0 -> image-only (scanned) page, OCR required. fill_op_count counts
  * path-filling operators (f/F/f*/B/B*/b/b*): many with no text operator can be
  * glyphs drawn as filled outlines, text that shows but carries none.

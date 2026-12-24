@@ -164,7 +164,9 @@ public sealed class ExtractionQuality
 /// </summary>
 /// <remarks>
 /// <see cref="TextOpCount"/> == 0 with <see cref="ImageOpCount"/> &gt; 0 identifies an
-/// image-only (scanned) page — OCR required. Both 0 means a genuinely blank page.
+/// image-only (scanned) page — OCR required. Both 0 means a blank page only when
+/// <see cref="FillOpCount"/> and <see cref="StrokeOpCount"/> are 0 too: text drawn as
+/// outlines shows and carries none.
 /// <para>
 /// A <em>searchable</em> scan (page image plus an invisible OCR text layer) reports
 /// <see cref="TextOpCount"/> &gt; 0 — combine the check with <see cref="OcrTextSuppressed"/>,

@@ -1154,7 +1154,7 @@ unparser_shared::export_string_getter!(
     ///   filled outlines: text that shows but carries none.
     /// - `stroke_op_count`: number of path-stroking operators (`S`, `s`, `B`, `B*`, `b`, `b*`),
     ///   inside forms too. A chart or a diagram drawn in lines has many.
-    /// - Both `0` → genuinely blank page. `text_op_count == 0` with
+    /// - Text, image, fill and stroke counts all `0` → blank page. `text_op_count == 0` with
     ///   `image_op_count > 0` → image-only (scanned) page, OCR required.
     /// - Note: a *searchable* scan (page image plus an invisible OCR text layer)
     ///   reports `text_op_count > 0` — combine with `ocr_text_suppressed` to

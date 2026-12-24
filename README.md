@@ -997,8 +997,10 @@ if quality["is_scan_pdf"]:
 stats = get_page_stats("scan.pdf", 1)
 if stats["text_op_count"] == 0 and stats["image_op_count"] > 0:
     print("Page 1 is image-only (scanned)")
+elif stats["text_op_count"] == 0 and stats["fill_op_count"] + stats["stroke_op_count"] > 0:
+    print("Page 1 is drawn in paths - any text on it is outlines, OCR required")
 elif stats["text_op_count"] == 0:
-    print("Page 1 is genuinely blank")
+    print("Page 1 is blank")
 ```
 
 Note: a *searchable* scan (page image plus an invisible OCR text layer) reports
@@ -1158,8 +1160,10 @@ if (quality.IsScanPdf)
 var stats = doc.GetPageStats(1);
 if (stats.TextOpCount == 0 && stats.ImageOpCount > 0)
     Console.WriteLine("Page 1 is image-only (scanned)");
+else if (stats.TextOpCount == 0 && stats.FillOpCount + stats.StrokeOpCount > 0)
+    Console.WriteLine("Page 1 is drawn in paths - any text on it is outlines, OCR required");
 else if (stats.TextOpCount == 0)
-    Console.WriteLine("Page 1 is genuinely blank");
+    Console.WriteLine("Page 1 is blank");
 ```
 
 Note: a *searchable* scan (page image plus an invisible OCR text layer) reports

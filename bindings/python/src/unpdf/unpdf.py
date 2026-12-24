@@ -424,7 +424,9 @@ def get_page_stats(
     Get statistics for a single page: what it holds and how well it was read.
 
     ``text_op_count == 0`` with ``image_op_count > 0`` identifies an image-only
-    (scanned) page — OCR required. Both 0 means a genuinely blank page.
+    (scanned) page — OCR required. Both 0 means a blank page only when
+    ``fill_op_count`` and ``stroke_op_count`` are 0 too: text drawn as outlines
+    shows and carries none.
 
     Note:
         A *searchable* scan (page image plus an invisible OCR text layer) reports
