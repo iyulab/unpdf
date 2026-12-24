@@ -371,3 +371,44 @@ fn a_unit_under_a_narrow_table_reads_between_it_and_the_text() {
         &["[table: Part]", "Unit: each", "New parts"],
     );
 }
+
+const PARAGRAPH: [&str; 6] = [
+    "The store is behind the main hall. Along the",
+    "longest wall the shelves stand in four rows,",
+    "called one, two, three and four from the front.",
+    "There are two doors, and the wide door is only",
+    "opened for a load. The narrow door is nearly",
+    "always open.",
+];
+
+/// The names of parts in a picture beside a paragraph are no part of its sentences, whichever
+/// side the picture is on, however many there are, and whether or not lines as wide as the page
+/// stand above and below.
+#[test]
+fn a_label_beside_a_paragraph_does_not_cut_its_sentences() {
+    let wide =
+        "New parts go on the shelf once they are checked, and every box carries a note of the day.";
+    for (text_x, label_x) in [(63, 420), (300, 90)] {
+        for labels in [&[643][..], &[656], &[643, 613]] {
+            for framed in [false, true] {
+                let mut lines: Vec<(i32, i32, &str)> = (0..)
+                    .step_by(15)
+                    .zip(PARAGRAPH)
+                    .map(|(down, text)| (text_x, 680 - down, text))
+                    .collect();
+                lines.extend(labels.iter().map(|&y| (label_x, y, "Narrow door")));
+                if framed {
+                    lines.push((63, 740, wide));
+                    lines.push((63, 550, wide));
+                }
+                let doc = page_pdf("", A4, lines_at(&lines).as_bytes());
+                let order = reading_order(&doc).join("\n");
+                let words = order.split_whitespace().collect::<Vec<_>>().join(" ");
+                let at =
+                    format!("text at {text_x}, labels at {labels:?}, framed {framed}: {order}");
+                assert!(words.contains(&PARAGRAPH.join(" ")), "{at}");
+                assert_eq!(words.matches("Narrow door").count(), labels.len(), "{at}");
+            }
+        }
+    }
+}

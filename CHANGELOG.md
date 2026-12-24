@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.61.1 — 2026-12-24
+
+### Fixed
+
+- **A label standing beside a paragraph no longer cuts its sentences.** The name of a part in a picture, set level with a
+  line of the paragraph next to it, was read between two of that paragraph's lines since 0.60.0 when only one or two
+  labels stood there, and in earlier versions when lines as wide as the page stood above or below. The paragraph is read
+  whole now and the label apart from it. A line at the right edge of a one-column page is still read where it stands, and
+  the page numbers of a contents list with their titles.
+
 ## 0.61.0 — 2026-12-24
 
 ### Added

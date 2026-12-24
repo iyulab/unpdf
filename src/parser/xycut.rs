@@ -232,7 +232,7 @@ fn partition_recursive(
             }
             None => match column_band(&blocks, config) {
                 Some(at) => split_h(at),
-                None => Vec::new(),
+                None => labelled_paragraph(all, indices, &blocks, config).unwrap_or_default(),
             },
         },
     };
@@ -790,7 +790,10 @@ fn find_best_vertical_gap(
             let widths = line_widths(side.iter(), config.min_gutter * SIDE_JOIN_GUTTERS);
             reads_as_text_column(&widths, range)
         };
-        if !stand_side_by_side(&left, &right, em) && !(text_column(&left) && text_column(&right)) {
+        if !stand_side_by_side(&left, &right, em)
+            && !stands_beside_a_paragraph(&left, &right, em, config)
+            && !(text_column(&left) && text_column(&right))
+        {
             return false;
         }
         if width >= config.min_x_gap {
@@ -907,6 +910,200 @@ fn stand_side_by_side(left: &[Block], right: &[Block], em: f32) -> bool {
         }
     }
     false
+}
+
+/// Baselines at least this many ems apart leave room for a line between them.
+const ROOM_FOR_A_LINE: f32 = 2.0;
+
+/// How much of the measure a line that runs on fills.
+const FULL_LINE: f32 = 0.75;
+
+/// The fewest lines that make a paragraph a label can stand beside (see [`paragraph_beside`]).
+const LABELLED_PARAGRAPH_LINES: usize = 3;
+
+/// The most lines of a region looked at for a label, each against those around it: more than a
+/// page of text has.
+const LABELLED_REGION_MAX_LINES: usize = 1000;
+
+/// The paragraph that `lines` -- the text to one side of `label`, from the top down -- runs on in
+/// past the height `label` stands at, as the range of its lines in `lines`.
+///
+/// Lines that start at one place (an indent apart at most) with no room for another line
+/// between them are one passage, and the line above the label's place reaching the passage's
+/// end says the next one goes on from it: what stands beside them there, the name of a part in
+/// a picture, is no part of the sentence. Short lines, as an address has, do not run on, and a
+/// date or a unit on a line of its own has no line level with it.
+fn paragraph_beside(lines: &[Block], label: &Block, em: f32) -> Option<std::ops::Range<usize>> {
+    const MAX_INDENT: f32 = 2.0;
+    /// How much further apart than the lines at the label two others of the passage may be.
+    const PITCH_SLACK: f32 = 1.25;
+    /// The narrowest measure running text is set in, in ems.
+    const MIN_MEASURE: f32 = 10.0;
+    let centre = |b: &Block| b.y - b.height / 2.0;
+    let at = centre(label);
+    let next = lines.partition_point(|l| centre(l) >= at - em / 4.0);
+    if next == 0 || next == lines.len() {
+        return None;
+    }
+    let pitch = centre(&lines[next - 1]) - centre(&lines[next]);
+    let follows = |upper: usize, most: f32| {
+        let (upper, lower) = (&lines[upper], &lines[upper + 1]);
+        let apart = centre(upper) - centre(lower);
+        (upper.x - lower.x).abs() <= em * MAX_INDENT && apart > em / 2.0 && apart <= most
+    };
+    if pitch >= em * ROOM_FOR_A_LINE || !follows(next - 1, pitch) {
+        return None;
+    }
+    let (mut start, mut end) = (next - 1, next + 1);
+    while start > 0 && follows(start - 1, pitch * PITCH_SLACK) {
+        start -= 1;
+    }
+    while end < lines.len() && follows(end - 1, pitch * PITCH_SLACK) {
+        end += 1;
+    }
+    let passage = &lines[start..end];
+    let measure = passage.iter().map(|l| l.width).fold(0.0, f32::max);
+    (passage.len() >= LABELLED_PARAGRAPH_LINES
+        && measure >= em * MIN_MEASURE
+        && lines[next - 1].width >= measure * FULL_LINE)
+        .then_some(start..end)
+}
+
+/// The passage of `text` that `label` stands beside, when what is beside that passage is no
+/// part of its lines: a label or two with clear room between, or a passage of its own.
+///
+/// Most lines of the passage fill its measure: one long line among short ones, as in the entries
+/// of a resume with their dates at the right edge, does not make them a sentence.
+///
+/// The page numbers of a contents list and the cells of a table also stand beside lines set one
+/// under the other, but at most of those lines; the number of an equation and the limits of a
+/// sum stand close, or by lines that do not fill a measure.
+fn labelled_passage(
+    text: &[Block],
+    others: &[Block],
+    label: &Block,
+    em: f32,
+) -> Option<std::ops::Range<usize>> {
+    /// The lines of a passage for each label beside it.
+    const LINES_PER_LABEL: usize = 2;
+    /// How far from the passage a label stands, in ems.
+    const LABEL_ROOM: f32 = 2.0;
+
+    let range = paragraph_beside(text, label, em)?;
+    let passage = &text[range.clone()];
+    let measure = passage.iter().map(|b| b.width).fold(0.0, f32::max);
+    let full = |b: &&Block| b.width >= measure * FULL_LINE;
+    if passage.iter().filter(full).count() * 2 < passage.len() {
+        return None;
+    }
+    let centre = |b: &Block| b.y - b.height / 2.0;
+    let (top, bottom) = (
+        centre(&passage[0]) + em / 4.0,
+        centre(&passage[passage.len() - 1]) - em / 4.0,
+    );
+    let left = passage.iter().map(|b| b.x).fold(f32::MAX, f32::min);
+    let right = passage.iter().map(Block::right).fold(f32::MIN, f32::max);
+    let room = |b: &Block| (b.x - right).max(left - b.right());
+    let beside: Vec<Block> = others
+        .iter()
+        .filter(|b| (bottom..=top).contains(&centre(b)) && room(b) > 0.0)
+        .copied()
+        .collect();
+    let labels = beside.len() * LINES_PER_LABEL <= passage.len() && room(label) >= em * LABEL_ROOM;
+    let own_passage = || {
+        passage
+            .iter()
+            .filter(|line| (centre(line) - centre(label)).abs() < em * ROOM_FOR_A_LINE)
+            .any(|line| paragraph_beside(&beside, line, em).is_some())
+    };
+    (labels || own_passage()).then_some(range)
+}
+
+/// Whether a line on one side of a channel stands beside a paragraph on the other (see
+/// [`labelled_passage`]).
+fn stands_beside_a_paragraph(
+    left: &[Block],
+    right: &[Block],
+    em: f32,
+    config: &XyCutConfig,
+) -> bool {
+    let lines = |side: &[Block]| -> Vec<Block> {
+        lines_of(side, config.min_gutter * SIDE_JOIN_GUTTERS)
+            .into_iter()
+            .map(|l| l.extent)
+            .collect()
+    };
+    let (left, right) = (lines(left), lines(right));
+    if left.len() + right.len() > LABELLED_REGION_MAX_LINES {
+        return false;
+    }
+    let beside = |labels: &[Block], text: &[Block]| {
+        labels
+            .iter()
+            .any(|label| labelled_passage(text, labels, label, em).is_some())
+    };
+    beside(&right, &left) || beside(&left, &right)
+}
+
+/// The region cut above and below a paragraph with a label beside it, where lines as wide as
+/// the region over or under the two close the channel between them.
+fn labelled_paragraph(
+    all: &[Block],
+    indices: &[usize],
+    blocks: &[Block],
+    config: &XyCutConfig,
+) -> Option<Vec<Vec<usize>>> {
+    let lines: Vec<Block> = lines_of(blocks, config.min_gutter)
+        .into_iter()
+        .map(|l| l.extent)
+        .collect();
+    if lines.len() > LABELLED_REGION_MAX_LINES {
+        return None;
+    }
+    let em = type_size(blocks, config);
+    let centre = |b: &Block| b.y - b.height / 2.0;
+    lines.iter().find_map(|label| {
+        let side = |on_side: &dyn Fn(&Block) -> bool| {
+            // Another label's letters can stand between this one and the text.
+            let widest = lines
+                .iter()
+                .filter(|l| on_side(l) && (centre(l) - centre(label)).abs() < em * 2.0)
+                .max_by(|a, b| a.width.total_cmp(&b.width))?;
+            let text: Vec<Block> = lines
+                .iter()
+                .filter(|l| on_side(l) && l.x < widest.right() && widest.x < l.right())
+                .copied()
+                .collect();
+            let paragraph = labelled_passage(&text, &lines, label, em)?;
+            let (first, last) = (&text[paragraph.start], &text[paragraph.end - 1]);
+            // A line set in pieces -- words spaced out to the measure, the terms of a formula --
+            // right above or below is more of the paragraph, and no place to cut.
+            let next_line = em * ROOM_FOR_A_LINE;
+            let runs_on = text[..paragraph.start]
+                .last()
+                .is_some_and(|l| centre(l) - centre(first) < next_line)
+                || text
+                    .get(paragraph.end)
+                    .is_some_and(|l| centre(last) - centre(l) < next_line);
+            if runs_on {
+                return None;
+            }
+            let (top, bottom) = (centre(first) + em / 4.0, centre(last) - em / 4.0);
+            let mut parts = vec![Vec::new(), Vec::new(), Vec::new()];
+            for &i in indices {
+                let c = centre(&all[i]);
+                parts[usize::from(c <= top) + usize::from(c < bottom)].push(i);
+            }
+            let band: Vec<Block> = parts[1].iter().map(|&i| all[i]).collect();
+            let left = band.iter().map(|b| b.x).fold(f32::MAX, f32::min);
+            let right = band.iter().map(|b| b.right()).fold(f32::MIN, f32::max);
+            parts.retain(|part| !part.is_empty());
+            (parts.len() > 1 && find_best_vertical_gap(&band, left, right, config).is_some())
+                .then_some(parts)
+        };
+        side(&|l| l.right() + config.min_gutter <= label.x)
+            .or_else(|| side(&|l| l.x >= label.right() + config.min_gutter))
+    })
 }
 
 /// How much of their height two lines one below the other may share (see [`stand_side_by_side`]).

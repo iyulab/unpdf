@@ -810,3 +810,48 @@ fn text_one_float_apart_at_an_extreme_position_is_left_unsplit() {
         assert_eq!(groups.iter().map(Vec::len).sum::<usize>(), blocks.len());
     }
 }
+
+/// Lines `width` wide from `top` down at a 14 pt pitch, between two lines as wide as the page.
+fn passage_between_wide_lines(top: f32, count: usize, width: f32) -> Vec<Block> {
+    let mut blocks = vec![
+        make_block(72.0, top + 28.0, 468.0, 11.0),
+        make_block(72.0, top - count as f32 * 14.0 - 14.0, 468.0, 11.0),
+    ];
+    blocks.extend((0..count).map(|i| make_block(72.0, top - i as f32 * 14.0, width, 11.0)));
+    blocks
+}
+
+/// A label beside a paragraph is a part of its own; the page numbers of a contents list and a
+/// number close beside a line are read with the lines they stand by.
+#[test]
+fn a_label_beside_a_paragraph_is_apart_and_page_numbers_are_not() {
+    let passage = passage_between_wide_lines(700.0, 6, 200.0);
+    let groups = |labels: &[Block]| {
+        let blocks: Vec<Block> = passage.iter().chain(labels).copied().collect();
+        xycut_partition(&blocks, &BODY_11PT).groups
+    };
+    let label = make_block(400.0, 665.0, 50.0, 11.0);
+    assert!(
+        groups(&[label]).contains(&vec![8]),
+        "a label with room around it"
+    );
+    let numbers: Vec<Block> = (0..6)
+        .map(|i| make_block(500.0, 700.0 - i as f32 * 14.0, 12.0, 11.0))
+        .collect();
+    assert_eq!(groups(&numbers).len(), 1, "a number for every line");
+    let close = make_block(286.0, 665.0, 20.0, 11.0);
+    assert_eq!(groups(&[close]).len(), 1, "a number close to the text");
+}
+
+/// A paragraph whose first line is set in pieces, its words spaced out to the measure, is not
+/// cut under that line for the caption beside it.
+#[test]
+fn a_paragraph_is_not_cut_under_a_line_set_in_pieces() {
+    let mut blocks = passage_between_wide_lines(700.0, 6, 200.0);
+    blocks[2] = make_block(72.0, 700.0, 60.0, 11.0);
+    blocks.push(make_block(150.0, 700.0, 122.0, 11.0));
+    blocks.push(make_block(400.0, 665.0, 100.0, 11.0));
+    let groups = xycut_partition(&blocks, &BODY_11PT).groups;
+    let of = |i: usize| groups.iter().position(|g| g.contains(&i));
+    assert_eq!(of(2), of(3), "{groups:?}");
+}
