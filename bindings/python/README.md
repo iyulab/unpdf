@@ -123,11 +123,12 @@ Document-level extraction diagnostics: `char_count`, `word_count`,
 
 ### `get_page_stats(source: PdfSource, page_number: int, options: dict | None = None) -> dict`
 Per-page content-stream operator counts (1-indexed): `page`, `text_op_count`,
-`image_op_count`, `form_op_count`, `fill_op_count`, `ocr_text_suppressed`,
+`image_op_count`, `form_op_count`, `fill_op_count`, `stroke_op_count`, `ocr_text_suppressed`,
 `suppressed_text_runs`, `undecodable_content_streams`. Text and images a page
 paints through Form XObjects count as the page's own; `form_op_count` counts the
 form paints, `fill_op_count` the path fills (many with no text operator can be
-glyphs drawn as outlines). The last two are this page's share of the
+glyphs drawn as outlines), `stroke_op_count` the path strokes (a chart or a
+diagram drawn in lines has many). The last two are this page's share of the
 document-level counts of the same name.
 
 `unreadable_fonts` says which fonts the `suppressed_text_runs` came from: a list

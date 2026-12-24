@@ -461,7 +461,7 @@ fn runs_of_only_whitespace_are_blank() {
 }
 
 #[test]
-fn path_fills_are_counted() {
+fn path_fills_and_strokes_are_counted() {
     let page = only_page(&page_pdf(
         "",
         A4,
@@ -470,6 +470,8 @@ fn path_fills_are_counted() {
           0 0 m 10 10 l S 0 0 10 10 re n",
     ));
     assert_eq!(page.fill_op_count, 7);
+    // `B`, `B*`, `b`, `b*` and `S`; the path that only clips or ends is neither.
+    assert_eq!(page.stroke_op_count, 5);
     assert_eq!(page.text_op_count, 0);
 }
 

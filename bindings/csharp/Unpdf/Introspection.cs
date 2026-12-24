@@ -208,6 +208,14 @@ public sealed class PageStats
     [JsonPropertyName("fill_op_count")]
     public uint FillOpCount { get; init; }
 
+    /// <summary>
+    /// Path-stroking operators (<c>S</c>, <c>s</c>, <c>B</c>, <c>B*</c>, <c>b</c>, <c>b*</c>),
+    /// inside forms too; one that fills as well is in both counts. A chart or a diagram drawn
+    /// in lines has many, and otherwise reads as a page of text.
+    /// </summary>
+    [JsonPropertyName("stroke_op_count")]
+    public uint StrokeOpCount { get; init; }
+
     /// <summary>Whether this page's unreadable OCR text layer was dropped.</summary>
     [JsonPropertyName("ocr_text_suppressed")]
     public bool OcrTextSuppressed { get; init; }

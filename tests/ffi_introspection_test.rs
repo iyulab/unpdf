@@ -85,6 +85,7 @@ fn page_stats_distinguishes_image_only_page() {
         for key in [
             "rotated_text_runs",
             "fill_op_count",
+            "stroke_op_count",
             "invisible_text_chars",
             "painted_text_chars",
             "margin_text_chars",

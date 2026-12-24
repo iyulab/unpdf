@@ -779,6 +779,8 @@ pub struct PageFacts {
     pub blank_text_runs: u32,
     /// Path-filling operators: `f`, `F`, `f*`, `B`, `B*`, `b` and `b*`.
     pub fill_op_count: u32,
+    /// Path-stroking operators: `S`, `s`, `B`, `B*`, `b` and `b*`.
+    pub stroke_op_count: u32,
     /// Codes a composite font's `ToUnicode` and own data give no character although their
     /// glyph advances, in runs that give other text.
     pub undecoded_text_codes: u32,
@@ -1904,6 +1906,7 @@ impl<'a> LayoutAnalyzer<'a> {
         let mut blank_text_runs = 0u32;
         let mut margin_text_chars = 0usize;
         let mut fill_op_count = 0u32;
+        let mut stroke_op_count = 0u32;
         let mut painted = PaintTally::default();
         let mut undecoded_text_codes = 0u32;
         let mut suppressed_runs = 0usize;
@@ -1933,11 +1936,20 @@ impl<'a> LayoutAnalyzer<'a> {
                 "Tj" | "TJ" | "'" | "\"" if !op.hidden => {
                     self.text_op_count.set(self.text_op_count.get() + 1)
                 }
-                "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
+                "f" | "F" | "f*" => {
                     fill_op_count += 1;
                     painted.paint();
                 }
-                "S" | "s" | "sh" => painted.paint(),
+                "B" | "B*" | "b" | "b*" => {
+                    fill_op_count += 1;
+                    stroke_op_count += 1;
+                    painted.paint();
+                }
+                "S" | "s" => {
+                    stroke_op_count += 1;
+                    painted.paint();
+                }
+                "sh" => painted.paint(),
                 // An image paint maps the unit square through the CTM — an XObject's `Do`
                 // and an inline image (`BI ... EI`) alike. Forms are interpreted in place,
                 // so a `Do` left here is never a form's.
@@ -2476,6 +2488,7 @@ impl<'a> LayoutAnalyzer<'a> {
         facts.hidden_layer_text_chars = u32::try_from(hidden_layer_text_chars).unwrap_or(u32::MAX);
         facts.blank_text_runs = blank_text_runs;
         facts.fill_op_count = fill_op_count;
+        facts.stroke_op_count = stroke_op_count;
         facts.undecoded_text_codes = undecoded_text_codes;
         facts.ruled_grids = lattice_grids.len() as u32;
         facts.ruled_tables = 0;

@@ -301,7 +301,7 @@ char* unpdf_get_extraction_quality(const UnpdfDocument* doc);
 /**
  * Per-page statistics as a JSON object:
  * {"page":N,"rotation":N,"text_op_count":N,"image_op_count":N,"form_op_count":N,
- *  "fill_op_count":N,"ocr_text_suppressed":bool,"suppressed_text_runs":N,
+ *  "fill_op_count":N,"stroke_op_count":N,"ocr_text_suppressed":bool,"suppressed_text_runs":N,
  *  "suppressed_text_codes":N,"undecoded_text_codes":N,
  *  "undecodable_content_streams":N,"image_coverage":F,"bilevel_image_coverage":F,
  *  "rotated_text_runs":N,
@@ -329,6 +329,8 @@ char* unpdf_get_extraction_quality(const UnpdfDocument* doc);
  * image > 0 -> image-only (scanned) page, OCR required. fill_op_count counts
  * path-filling operators (f/F/f*/B/B*/b/b*): many with no text operator can be
  * glyphs drawn as filled outlines, text that shows but carries none.
+ * stroke_op_count counts path-stroking operators (S/s/B/B*/b/b*), so one that
+ * fills as well is in both counts: a chart or a diagram drawn in lines has many.
  *
  * Note: a *searchable* scan (page image plus an invisible OCR text layer)
  * reports text_op_count > 0 — combine with ocr_text_suppressed to detect

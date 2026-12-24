@@ -166,6 +166,12 @@ pub struct Page {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub fill_op_count: u32,
 
+    /// Path-stroking operators (`S`, `s`, `B`, `B*`, `b`, `b*`), including those inside the forms
+    /// the page paints; one that fills as well is in both counts. A chart or a diagram drawn in
+    /// lines has many, and otherwise reads as a page of text. Omitted from JSON when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub stroke_op_count: u32,
+
     /// Image XObjects on this page recognized as images but not extractable in the
     /// current output format (unsupported color space or bit depth), so dropped.
     #[serde(default)]
@@ -302,6 +308,7 @@ impl Page {
             image_op_count: 0,
             form_op_count: 0,
             fill_op_count: 0,
+            stroke_op_count: 0,
             unsupported_image_count: 0,
             image_coverage: 0.0,
             bilevel_image_coverage: 0.0,

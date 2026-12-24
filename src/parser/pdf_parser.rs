@@ -343,6 +343,7 @@ pub(crate) fn parse_single_page(
         page.hidden_layer_text_chars = facts.hidden_layer_text_chars;
         page.blank_text_runs = facts.blank_text_runs;
         page.fill_op_count = facts.fill_op_count;
+        page.stroke_op_count = facts.stroke_op_count;
         page.undecoded_text_codes = facts.undecoded_text_codes;
         page.ruled_grids = facts.ruled_grids;
         page.ruled_tables = facts.ruled_tables;

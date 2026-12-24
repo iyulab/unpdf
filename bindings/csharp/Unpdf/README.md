@@ -259,11 +259,12 @@ if (quality.PagesIncomplete)
 
 ### `PageStats`
 
-`Page`, `TextOpCount`, `ImageOpCount`, `FormOpCount`, `FillOpCount`, `OcrTextSuppressed`,
+`Page`, `TextOpCount`, `ImageOpCount`, `FormOpCount`, `FillOpCount`,
+`StrokeOpCount`, `OcrTextSuppressed`,
 `SuppressedTextRuns`, `UndecodableContentStreams`. Text and images a page paints
 through Form XObjects count as the page's own; `FormOpCount` counts the form paints.
 `FillOpCount` counts path fills: many with no text operator can be glyphs drawn as
-outlines.
+outlines. `StrokeOpCount` counts path strokes: a chart or a diagram drawn in lines has many.
 
 `UnreadableFonts` says which fonts `SuppressedTextRuns` came from: a list of
 `UnreadableFont` (`Name`, `Reason`, `Runs`, `Codes`), one per font and reason in order of first

@@ -441,7 +441,8 @@ def get_page_stats(
     Returns:
         Dictionary with ``page``, ``text_op_count``, ``image_op_count``,
         ``form_op_count``, ``fill_op_count`` (path fills: many with no text
-        operator can be glyphs drawn as outlines), ``ocr_text_suppressed``,
+        operator can be glyphs drawn as outlines), ``stroke_op_count`` (path
+        strokes: a chart or a diagram drawn in lines has many), ``ocr_text_suppressed``,
         ``suppressed_text_runs``,
         ``unreadable_fonts``, ``damaged_fonts``, ``undecodable_content_streams``. Text and images inside the Form XObjects
         the page paints are counted in ``text_op_count`` / ``image_op_count``;

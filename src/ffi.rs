@@ -1104,7 +1104,7 @@ unparser_shared::export_string_getter!(
     /// Get per-page content-stream operator statistics as a JSON object.
     ///
     /// Returns `{"page":N,"rotation":N,"text_op_count":N,"image_op_count":N,"form_op_count":N,
-    /// "fill_op_count":N,"ocr_text_suppressed":bool,"suppressed_text_runs":N,"unreadable_fonts":[...],
+    /// "fill_op_count":N,"stroke_op_count":N,"ocr_text_suppressed":bool,"suppressed_text_runs":N,"unreadable_fonts":[...],
     /// "damaged_fonts":[...],
     /// "unseen_text":[{"reason":"...","text":"..."}],
     /// "suppressed_text_codes":N,"undecoded_text_codes":N,
@@ -1152,6 +1152,8 @@ unparser_shared::export_string_getter!(
     /// - `fill_op_count`: number of path-filling operators (`f`, `F`, `f*`, `B`, `B*`, `b`,
     ///   `b*`), inside forms too. Many fills and no text operator can be glyphs drawn as
     ///   filled outlines: text that shows but carries none.
+    /// - `stroke_op_count`: number of path-stroking operators (`S`, `s`, `B`, `B*`, `b`, `b*`),
+    ///   inside forms too. A chart or a diagram drawn in lines has many.
     /// - Both `0` → genuinely blank page. `text_op_count == 0` with
     ///   `image_op_count > 0` → image-only (scanned) page, OCR required.
     /// - Note: a *searchable* scan (page image plus an invisible OCR text layer)
@@ -1228,6 +1230,7 @@ unparser_shared::export_string_getter!(
             "image_op_count": page.image_op_count,
             "form_op_count": page.form_op_count,
             "fill_op_count": page.fill_op_count,
+            "stroke_op_count": page.stroke_op_count,
             "ocr_text_suppressed": page.ocr_text_suppressed,
             "suppressed_text_runs": page.suppressed_text_runs,
             "unreadable_fonts": page.unreadable_fonts,
