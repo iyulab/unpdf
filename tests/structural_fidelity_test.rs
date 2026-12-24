@@ -109,10 +109,10 @@ fn two_column_fixture_preserves_left_to_right_reading_order() {
     let doc = parse(&common::two_column_pdf());
     let expected = vec![
         ExpectedBlock::Paragraph {
-            text: "Left column paragraph text here.",
+            text: "Left column paragraph text goes on here.",
         },
         ExpectedBlock::Paragraph {
-            text: "Right column paragraph text here.",
+            text: "Right column paragraph text goes on here.",
         },
     ];
     assert_min("two_column_pdf", score(&doc, &expected), PERFECT);

@@ -548,19 +548,17 @@ pub fn wrapped_version_number_pdf() -> Vec<u8> {
     assemble(objects)
 }
 
-/// One page with two side-by-side single-line text columns, emitted
-/// **right column first** in the content stream and at a **higher y** than
-/// the left column — so a pipeline that merely preserved content-stream/span
-/// emission order, or sorted purely by y-descending, would put the right
-/// column first. Only XY-Cut column grouping (left-to-right) gets the
-/// reading order right. One line per column deliberately (not two evenly
-/// spaced lines each): a uniform-row-spacing pattern across two x-aligned
-/// columns is itself a stream-mode table signal, and this fixture wants to
-/// isolate column *ordering* from table-vs-prose classification (a separate,
-/// already-covered concern — `bordered_table_pdf`).
+/// One page with two text columns side by side, emitted **right column first** in the content
+/// stream and starting at a **higher y** than the left column — so a pipeline that merely
+/// preserved emission order, or sorted purely by y-descending, would put the right column's
+/// lines first or between the left's. Only XY-Cut column grouping (left-to-right) gets the
+/// reading order right. The columns' lines are level with each other but not on shared
+/// baselines: rows shared by two x-aligned columns are a stream-mode table signal, and this
+/// fixture isolates column *ordering* from table-vs-prose classification (`bordered_table_pdf`).
 pub fn two_column_pdf() -> Vec<u8> {
-    let content = b"BT /F1 12 Tf 350 760 Td (Right column paragraph text here.) Tj ET \
-        BT /F1 12 Tf 72 700 Td (Left column paragraph text here.) Tj ET\n";
+    let content =
+        b"BT /F1 12 Tf 350 707 Td (Right column paragraph text) Tj 0 -15 Td (goes on here.) Tj ET \
+        BT /F1 12 Tf 72 700 Td (Left column paragraph text) Tj 0 -15 Td (goes on here.) Tj ET\n";
     let objects: Vec<Vec<u8>> = vec![
         b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
         b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
