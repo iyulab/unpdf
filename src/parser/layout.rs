@@ -1999,7 +1999,7 @@ impl<'a> LayoutAnalyzer<'a> {
             clip.observe(op, &ctm);
             // 페이지 판별용 오퍼레이터 통계 — 아래 본 match 의 가드 조건과
             // 무관하게 항상 집계한다 (`Do` arm 은 page_area 가드가 있음).
-            match op.operator.as_str() {
+            match &*op.operator {
                 _ if at >= of_page => {}
                 "Tj" | "TJ" | "'" | "\"" if !op.hidden => {
                     self.text_op_count.set(self.text_op_count.get() + 1)
@@ -2062,7 +2062,7 @@ impl<'a> LayoutAnalyzer<'a> {
             // The text state and the text position, read as page rendering reads them.
             text_state.params.apply(op);
             text_matrix.apply(op, &text_state.params);
-            match op.operator.as_str() {
+            match &*op.operator {
                 "q" => {
                     ctm_stack.push(ctm);
                     text_state_stack.push(text_state.clone());
@@ -2112,7 +2112,7 @@ impl<'a> LayoutAnalyzer<'a> {
                         continue;
                     }
 
-                    let items: &[PdfValue] = match op.operator.as_str() {
+                    let items: &[PdfValue] = match &*op.operator {
                         "TJ" => match op.operands.first() {
                             Some(PdfValue::Array(arr)) => arr,
                             _ => &[],
@@ -2143,7 +2143,7 @@ impl<'a> LayoutAnalyzer<'a> {
                     // room between cells and not between letters. Each glyph is then a part
                     // of its own, drawn where the spacing leaves it.
                     let spread = measured
-                        && matches!(op.operator.as_str(), "Tj" | "TJ")
+                        && matches!(&*op.operator, "Tj" | "TJ")
                         && text_state.params.size > 0.0
                         && text_state.params.char_spacing / text_state.params.size * 1000.0
                             >= TC_CELL_GAP;

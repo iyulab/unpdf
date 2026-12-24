@@ -3,6 +3,7 @@
 //! Provides a trait-based interface for PDF operations, isolating
 //! the concrete PDF parser from the layout analysis logic.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
@@ -134,8 +135,11 @@ pub enum PdfValue {
 /// A single operation from a PDF content stream.
 #[derive(Debug, Clone)]
 pub struct ContentOp {
-    pub operator: String,
-    pub operands: Vec<PdfValue>,
+    /// The operator; one that PDF does not define is an allocation of its own.
+    pub operator: Cow<'static, str>,
+    /// Shared by the clones of an operation: a page's list of them is copied where its forms are
+    /// expanded, and a drawing has hundreds of thousands.
+    pub operands: Arc<[PdfValue]>,
     /// The Form XObject whose content stream this operation comes from, once a page's
     /// operations have had their forms expanded; `None` for the page's own content. Names
     /// among the operands resolve in [`ResourceScope`] `{ page, form }`.
@@ -148,10 +152,13 @@ pub struct ContentOp {
 
 impl ContentOp {
     /// An operation from the page's own content.
-    pub fn new(operator: impl Into<String>, operands: Vec<PdfValue>) -> Self {
+    pub fn new(
+        operator: impl Into<Cow<'static, str>>,
+        operands: impl Into<Arc<[PdfValue]>>,
+    ) -> Self {
         Self {
             operator: operator.into(),
-            operands,
+            operands: operands.into(),
             form: None,
             hidden: false,
         }
@@ -4887,7 +4894,7 @@ mod raw_backend_tests {
             .decode_content(&content)
             .unwrap()
             .into_iter()
-            .map(|op| op.operator)
+            .map(|op| op.operator.into_owned())
             .collect();
         assert_eq!(operators, ["BT", "Tf", "Td", "Tj", "ET"]);
     }

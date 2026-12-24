@@ -155,7 +155,7 @@ impl<'a> UnseenTracker<'a> {
     /// narrows it.
     pub fn observe(&mut self, op: &ContentOp, ctm: &[f32; 6], clip: &ClipTracker) {
         let n = |i: usize| op.operands.get(i).and_then(get_number_from_value);
-        match op.operator.as_str() {
+        match &*op.operator {
             "q" => self.stack.push(self.fill.clone()),
             "Q" => {
                 if let Some(saved) = self.stack.pop() {

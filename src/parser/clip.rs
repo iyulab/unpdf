@@ -133,7 +133,7 @@ impl ClipTracker {
 
     pub fn observe(&mut self, op: &ContentOp, ctm: &[f32; 6]) {
         let n = |i: usize| op.operands.get(i).and_then(get_number_from_value);
-        match op.operator.as_str() {
+        match &*op.operator {
             "q" => self.stack.push((self.clip, self.exact)),
             "Q" => {
                 if let Some(saved) = self.stack.pop() {
@@ -222,10 +222,13 @@ mod tests {
         ury: 800.0,
     };
 
-    fn op(operator: &str, operands: &[f32]) -> ContentOp {
+    fn op(operator: &'static str, operands: &[f32]) -> ContentOp {
         ContentOp::new(
             operator,
-            operands.iter().map(|&v| PdfValue::Real(v)).collect(),
+            operands
+                .iter()
+                .map(|&v| PdfValue::Real(v))
+                .collect::<Vec<_>>(),
         )
     }
 

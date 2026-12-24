@@ -3,6 +3,8 @@
 use super::tokenizer::MAX_NESTING_DEPTH;
 use crate::error::Result;
 use crate::parser::backend::{ContentOp, PdfValue};
+use std::borrow::Cow;
+use std::sync::Arc;
 
 /// Parse a content stream into a sequence of operations.
 pub fn parse_content_stream(data: &[u8]) -> Result<Vec<ContentOp>> {
@@ -93,16 +95,13 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<ContentOp>> {
                     let (body, next) = inline_image_body(data, i);
                     i = next;
                     operand_stack.clear();
-                    ops.push(ContentOp::new(
-                        "BI".to_string(),
-                        vec![PdfValue::Str(body.to_vec())],
-                    ));
+                    ops.push(ContentOp::new("BI", vec![PdfValue::Str(body.to_vec())]));
                 }
                 _ => {
                     // It's an operator
                     ops.push(ContentOp::new(
-                        token_str.to_string(),
-                        std::mem::take(&mut operand_stack),
+                        operator_name(token_str),
+                        operand_stack.drain(..).collect::<Arc<[_]>>(),
                     ));
                 }
             }
@@ -111,9 +110,12 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<ContentOp>> {
 
         // Special single-char operators: ' and "
         if data[i] == b'\'' || data[i] == b'"' {
-            let op = (data[i] as char).to_string();
+            let op = if data[i] == b'"' { "\"" } else { "'" };
             i += 1;
-            ops.push(ContentOp::new(op, std::mem::take(&mut operand_stack)));
+            ops.push(ContentOp::new(
+                op,
+                operand_stack.drain(..).collect::<Arc<[_]>>(),
+            ));
             continue;
         }
 
@@ -122,6 +124,21 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<ContentOp>> {
     }
 
     Ok(ops)
+}
+
+/// `token` as an operator, without an allocation for those PDF defines (ISO 32000-1, Annex A).
+fn operator_name(token: &str) -> Cow<'static, str> {
+    const OPERATORS: [&str; 70] = [
+        "l", "c", "m", "re", "h", "S", "f", "n", "q", "Q", "cm", "w", "v", "y", "g", "G", "rg",
+        "RG", "k", "K", "Tj", "TJ", "Td", "Tf", "Tm", "BT", "ET", "f*", "F", "s", "B", "B*", "b",
+        "b*", "W", "W*", "Do", "gs", "cs", "CS", "sc", "scn", "SC", "SCN", "J", "j", "M", "d", "i",
+        "ri", "T*", "TD", "TL", "Tc", "Tr", "Ts", "Tw", "Tz", "BDC", "BMC", "EMC", "BX", "EX",
+        "DP", "MP", "sh", "d0", "d1", "ID", "EI",
+    ];
+    match OPERATORS.iter().find(|&&known| known == token) {
+        Some(&known) => Cow::Borrowed(known),
+        None => Cow::Owned(token.to_string()),
+    }
 }
 
 fn is_whitespace(b: u8) -> bool {
@@ -451,7 +468,7 @@ mod tests {
     #[test]
     fn an_operator_may_end_in_digits() {
         let ops = parse_content_stream(b"1000 0 d0 1000 0 0 0 750 750 d1").unwrap();
-        let names: Vec<&str> = ops.iter().map(|op| op.operator.as_str()).collect();
+        let names: Vec<&str> = ops.iter().map(|op| &*op.operator).collect();
         assert_eq!(names, ["d0", "d1"]);
         assert_eq!((ops[0].operands.len(), ops[1].operands.len()), (2, 6));
     }
@@ -527,7 +544,7 @@ mod tests {
         for nesting in [MAX_NESTING_DEPTH, MAX_NESTING_DEPTH + 1] {
             let data = format!("{}{} TJ (x) Tj", "[".repeat(nesting), "]".repeat(nesting));
             let ops = parse_content_stream(data.as_bytes()).unwrap();
-            let names: Vec<&str> = ops.iter().map(|op| op.operator.as_str()).collect();
+            let names: Vec<&str> = ops.iter().map(|op| &*op.operator).collect();
             assert_eq!(names, ["TJ", "Tj"]);
             assert_eq!(depth(&ops[0].operands[0]), MAX_NESTING_DEPTH);
         }

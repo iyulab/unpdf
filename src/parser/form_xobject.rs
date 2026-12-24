@@ -185,6 +185,8 @@ pub(crate) fn page_operations_with(
 
     let mut expander = Expander::new(backend, page, forms, Vec::new());
     expander.undecodable_streams = content.undecodable_streams;
+    // As long as the drawing is: not kept while its operators are copied.
+    drop(content);
     let mut out = Vec::with_capacity(ops.len());
     let mut too_deep_forms = 0;
     let _ = expander.paint(&ops, None, &mut |op| {
@@ -244,19 +246,19 @@ pub(crate) fn shown_operations(backend: &dyn PdfBackend, page: PageId) -> Result
 }
 
 fn shows_text(op: &ContentOp) -> bool {
-    !op.hidden && matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"")
+    !op.hidden && matches!(&*op.operator, "Tj" | "TJ" | "'" | "\"")
 }
 
 /// `ops` so that what follows them starts from the state they started from: a page's content may
 /// leave a text object, marked content or saved graphics states open, and restore more than it
 /// saved, which does nothing.
 fn closed(ops: Vec<ContentOp>) -> Vec<ContentOp> {
-    let bare = |operator: &str| ContentOp::new(operator, Vec::new());
+    let bare = |operator: &'static str| ContentOp::new(operator, Vec::new());
     let mut out = Vec::with_capacity(ops.len() + 4);
     out.push(bare("q"));
     let (mut saved, mut marked, mut in_text) = (0usize, 0usize, false);
     for op in ops {
-        match op.operator.as_str() {
+        match &*op.operator {
             "q" => saved += 1,
             "Q" if saved == 0 => continue,
             "Q" => saved -= 1,
@@ -314,7 +316,7 @@ pub(crate) fn painted_xobject_names(
         let mut cells = Vec::new();
         for op in &pending {
             let scope = op.scope(page);
-            match op.operator.as_str() {
+            match &*op.operator {
                 "Do" => {
                     if let Some(PdfValue::Name(name)) = op.operands.first() {
                         names.push((scope, name.clone()));
@@ -460,7 +462,7 @@ impl<'a> Expander<'a> {
         // nest, and one never reaches out of its stream (ISO 32000-1 §14.6.1).
         let mut open = Vec::new();
         let painted = ops.iter().try_for_each(|op| {
-            match op.operator.as_str() {
+            match &*op.operator {
                 "BMC" | "BDC" => {
                     open.push(self.hidden);
                     self.hidden |= self.opens_hidden_layer(op, form);
@@ -482,7 +484,7 @@ impl<'a> Expander<'a> {
     ) -> ControlFlow<()> {
         let around = self.hidden;
         if let ("Do", false, Some(PdfValue::Name(name))) =
-            (op.operator.as_str(), around, op.operands.first())
+            (&*op.operator, around, op.operands.first())
         {
             self.hidden = self.backend.hides_xobject(self.scope(form), name);
         }
@@ -506,7 +508,7 @@ impl<'a> Expander<'a> {
         if !self.hidden {
             return Some(op);
         }
-        match op.operator.as_str() {
+        match &*op.operator {
             "Do" | "BI" | "sh" => return None,
             // A path that is not painted still ends, and clips when `W` says so.
             "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => op.operator = "n".into(),
@@ -518,7 +520,7 @@ impl<'a> Expander<'a> {
 
     /// Whether `op`, a `BMC` or `BDC`, opens content of a layer that is off.
     fn opens_hidden_layer(&mut self, op: &ContentOp, form: Option<ObjectId>) -> bool {
-        let [PdfValue::Name(tag), PdfValue::Name(name)] = op.operands.as_slice() else {
+        let [PdfValue::Name(tag), PdfValue::Name(name)] = &*op.operands else {
             return false;
         };
         if self.hidden || tag != b"OC" {
@@ -662,7 +664,7 @@ impl<'a> Expander<'a> {
 }
 
 /// An operator placing or bracketing a form, in the scope of the content that paints it.
-fn in_form(operator: &str, operands: Vec<PdfValue>, outer: Option<ObjectId>) -> ContentOp {
+fn in_form(operator: &'static str, operands: Vec<PdfValue>, outer: Option<ObjectId>) -> ContentOp {
     let mut op = ContentOp::new(operator, operands);
     op.form = outer;
     op

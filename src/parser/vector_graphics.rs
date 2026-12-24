@@ -89,7 +89,7 @@ pub fn extract_lines(ops: &[ContentOp], visible: PageBox, base: [f32; 6]) -> Vec
     let mut pending: Vec<Vec<GraphicsLine>> = Vec::new();
 
     for op in ops {
-        match op.operator.as_str() {
+        match &*op.operator {
             "q" => {
                 ctm_stack.push(ctm);
                 fill_stack.push(fill.clone());
@@ -329,10 +329,13 @@ fn seg(a: (f32, f32), b: (f32, f32)) -> GraphicsLine {
 mod tests {
     use super::*;
 
-    fn op(operator: &str, operands: &[f32]) -> ContentOp {
+    fn op(operator: &'static str, operands: &[f32]) -> ContentOp {
         ContentOp::new(
-            operator.to_string(),
-            operands.iter().map(|n| PdfValue::Real(*n)).collect(),
+            operator,
+            operands
+                .iter()
+                .map(|n| PdfValue::Real(*n))
+                .collect::<Vec<_>>(),
         )
     }
 

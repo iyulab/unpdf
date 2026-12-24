@@ -10,6 +10,13 @@
   an annotation changes neither what kind of page it is on nor its tables. An annotation that stores no appearance has
   no text to read.
 
+### Changed
+
+- **A page with a drawing takes about half the memory to read.** Its operators were held twice, each with its name
+  and numbers in allocations of their own: a page of 300,000 curves took 216 MB and takes 111 MB now.
+- `ContentOp::operator` is a `Cow<'static, str>` and `ContentOp::operands` an `Arc<[PdfValue]>` (Rust, for those who
+  read content streams themselves). Compare with `&*op.operator`; `ContentOp::new` takes what it took.
+
 ### Fixed
 
 - **A form field stored apart from the places it is shown at has its value.** Its type, flags, value and default value
