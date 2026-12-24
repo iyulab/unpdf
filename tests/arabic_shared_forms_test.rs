@@ -66,3 +66,27 @@ fn shared_forms_stay_as_named_otherwise() {
     let unsaid = [('a', "\u{FBFE}"), ('b', "\u{FEE2}")];
     assert_eq!(text_of("72 300 Td (ba) Tj", &unsaid), "یم");
 }
+
+/// Persian writes the heh of Arabic and a yeh of its own.
+#[test]
+fn a_persian_font_has_the_common_heh_and_its_own_yeh() {
+    let letters = [
+        ('a', "\u{06BE}"), // heh, as Chrome names its initial form
+        ('b', "\u{FEE2}"), // meem, final
+        ('c', "\u{FB92}"), // gaf
+        ('d', "\u{FBFE}"), // yeh, initial
+        (' ', " "),
+    ];
+    assert_eq!(text_of("72 300 Td (cd ba) Tj", &letters), "هم یگ");
+}
+
+/// Urdu has a letter for each of the two hehs.
+#[test]
+fn an_urdu_font_keeps_its_heh_doachashmee() {
+    let letters = [
+        ('a', "\u{06A9}"), // keheh
+        ('b', "\u{06BE}"), // heh doachashmee
+        ('c', "\u{06C1}"), // heh goal
+    ];
+    assert_eq!(text_of("72 300 Td (cba) Tj", &letters), "کھہ");
+}

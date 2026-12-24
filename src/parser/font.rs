@@ -125,24 +125,23 @@ impl ToUnicodeMap {
     }
 }
 
-/// Gives glyphs that Arabic shares with Persian or Urdu their Arabic letter, in a font that shows
-/// Arabic. The initial and medial forms of yeh (`ي`, `ی`) look the same, as do those of heh (`ه`, `ھ`),
-/// so a font draws both with one glyph, and Chrome's PDFs name it by the lower code point, the
-/// Farsi yeh and the heh doachashmee: a search for the Arabic word fails.
+/// Gives a glyph that several languages of the Arabic script share the letter of the language the
+/// font shows. The initial and medial forms of yeh (`ي`, `ی`) look the same, as do those of heh
+/// (`ه`, `ھ`), so a font draws both with one glyph, and Chrome's PDFs name it by the lower code
+/// point, the Farsi yeh and the heh doachashmee: a search for the word fails.
 ///
-/// The letters of the font say which language it shows: one that Persian and Urdu do not use, and
-/// none that Arabic does not have. Without both, the text stays as the file names it.
+/// The other letters of the font say which language it shows. Arabic has teh marbuta, its own kaf
+/// and the dotted yeh; Persian adds peh, tcheh, jeh, keheh and gaf, and a yeh of its own, and
+/// writes the same heh as Arabic. A letter of any other language (Urdu, Uyghur, Sindhi, where heh
+/// doachashmee is a letter), or none that tells, leaves the text as the file names it.
 fn settle_shared_arabic_forms(mappings: &mut BTreeMap<u32, String>) {
     use unicode_normalization::UnicodeNormalization;
 
-    let shared = |c: char| match c {
-        '\u{FBFE}' | '\u{FBFF}' => Some('\u{064A}'),
-        '\u{06BE}' | '\u{FBAA}'..='\u{FBAD}' => Some('\u{0647}'),
-        _ => None,
-    };
-    let (mut has_shared, mut has_arabic) = (false, false);
+    let is_yeh = |c: char| matches!(c, '\u{FBFE}' | '\u{FBFF}');
+    let is_heh = |c: char| matches!(c, '\u{06BE}' | '\u{FBAA}'..='\u{FBAD}');
+    let (mut has_shared, mut has_arabic, mut has_persian) = (false, false, false);
     for c in mappings.values().flat_map(|text| text.chars()) {
-        if shared(c).is_some() {
+        if is_yeh(c) || is_heh(c) {
             has_shared = true;
             continue;
         }
@@ -150,6 +149,10 @@ fn settle_shared_arabic_forms(mappings: &mut BTreeMap<u32, String>) {
             match letter {
                 // Teh marbuta, kaf, and yeh with its dots.
                 '\u{0629}' | '\u{0643}' | '\u{064A}' => has_arabic = true,
+                // Peh, tcheh, jeh, keheh, gaf.
+                '\u{067E}' | '\u{0686}' | '\u{0698}' | '\u{06A9}' | '\u{06AF}' => {
+                    has_persian = true;
+                }
                 // Letters added for other languages. Farsi yeh is no sign of one: alone or at the
                 // end of a word, it is drawn like the Arabic alef maksura.
                 '\u{0671}'..='\u{06CB}' | '\u{06CD}'..='\u{06D5}' => return,
@@ -157,11 +160,17 @@ fn settle_shared_arabic_forms(mappings: &mut BTreeMap<u32, String>) {
             }
         }
     }
-    if has_shared && has_arabic {
-        for text in mappings.values_mut() {
-            if text.chars().any(|c| shared(c).is_some()) {
-                *text = text.chars().map(|c| shared(c).unwrap_or(c)).collect();
-            }
+    if !has_shared || !(has_arabic || has_persian) {
+        return;
+    }
+    let settled = |c: char| match c {
+        _ if is_heh(c) => '\u{0647}',
+        _ if is_yeh(c) && !has_persian => '\u{064A}',
+        _ => c,
+    };
+    for text in mappings.values_mut() {
+        if text.chars().any(|c| settled(c) != c) {
+            *text = text.chars().map(settled).collect();
         }
     }
 }

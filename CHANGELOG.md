@@ -14,6 +14,13 @@
   and `y`, which were always null, are gone. To upgrade, read the size in pixels under the new names, and the place on
   the page from `placements`. `Block::image_with_size` is removed.
 
+### Fixed
+
+- **Arabic, Persian and Hebrew words come out whole.** A glyph that stands for several letters (lam-alef, a letter with
+  its vowel sign) gave them backwards, `عىل` for `على`; the dots and vowel signs that Word draws as glyphs of their own
+  made a line of their own; and the letters that Arabic and Persian share with other languages were named as those
+  languages': `ی` for the Arabic `ي`, `ھ` for `ه`. The first two and the Arabic letters are by DarkSorrow (#52, #49, #50).
+
 ## 0.60.0 — 2026-12-24
 
 ### Added
