@@ -16,6 +16,8 @@
   comes out whole.
 - **The unit or date over the right end of a table stays with its table.** With two such lines on a page both were read
   together, away from the tables, as if they were letters stacked down the margin.
+- **Entries of a contents page set as headings are separate headings.** Two in a row came out as one,
+  `1 Introduction 3 2 Architecture 3`.
 
 ## 0.61.0 — 2026-12-24
 

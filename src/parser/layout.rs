@@ -1156,6 +1156,23 @@ fn ends_in_a_page_number(text: &str) -> bool {
         .is_some_and(|(_, last)| !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether `line` is an entry of a contents page as printed: its last run is a number, with
+/// clear room between it and the title. A title of two lines has it on the last.
+fn closes_a_contents_entry(line: &TextLine) -> bool {
+    /// The least room, in ems, between a title and its page number.
+    const NUMBER_ROOM_EM: f32 = 2.0;
+    let mut runs = line
+        .spans
+        .iter()
+        .rev()
+        .filter(|s| !s.text.trim().is_empty());
+    let (Some(number), Some(title)) = (runs.next(), runs.next()) else {
+        return false;
+    };
+    number.text.trim().bytes().all(|b| b.is_ascii_digit())
+        && number.x - title.ink_extent().1 >= line.font_size * NUMBER_ROOM_EM
+}
+
 /// How a line of a page is set, for telling its neighbours apart.
 struct LineSetting {
     size: f32,
@@ -3014,6 +3031,7 @@ impl<'a> LayoutAnalyzer<'a> {
             let full = ends_at_its_columns_edge(&rights, &sizes, i - 1);
             let should_break = parted
                 || ends_a_paragraph(prev_line, &line, column_right, full)
+                || (prev_line.is_heading && closes_a_contents_entry(prev_line))
                 || (!full
                     && !prev_line.is_heading
                     && !line.is_heading

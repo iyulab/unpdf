@@ -412,3 +412,28 @@ fn a_label_beside_a_paragraph_does_not_cut_its_sentences() {
         }
     }
 }
+
+/// Two entries of a contents page in a heading's type, each with its page number at the right,
+/// are two headings; a title of two lines is one entry.
+#[test]
+fn contents_entries_set_as_headings_stay_apart() {
+    let entry = |x: i32, y: i32, text: &str| format!("BT /F1 18 Tf {x} {y} Td ({text}) Tj ET ");
+    let mut content = entry(63, 800, "Contents")
+        + &entry(63, 760, "1 Introduction")
+        + &entry(500, 760, "3")
+        + &entry(63, 736, "2 Architecture, data and how")
+        + &entry(63, 714, "the parts were tried")
+        + &entry(500, 714, "4");
+    for i in 0..6 {
+        let y = 660 - i * 15;
+        content.push_str(&lines_at(&[(
+            63,
+            y,
+            "New parts go on the shelf once they are checked, and every box carries a note.",
+        )]));
+    }
+    let order = reading_order(&page_pdf("", A4, content.as_bytes()));
+    let of = |needle: &str| position(&order, needle);
+    assert_ne!(of("Introduction"), of("Architecture"), "{order:#?}");
+    assert_eq!(of("Architecture"), of("were tried"), "{order:#?}");
+}
