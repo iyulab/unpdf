@@ -247,3 +247,127 @@ fn lines_that_open_with_the_same_words_are_not_cut_into_columns() {
         );
     }
 }
+
+/// One line per height, each given as (x, y, text).
+fn lines_at(lines: &[(i32, i32, &str)]) -> String {
+    lines
+        .iter()
+        .map(|(x, y, text)| format!("BT /F1 11 Tf {x} {y} Td ({text}) Tj ET "))
+        .collect()
+}
+
+fn assert_in_order(order: &[String], needles: &[&str]) {
+    let text = order.join("\n");
+    let at: Vec<usize> = needles
+        .iter()
+        .map(|n| {
+            text.find(n)
+                .unwrap_or_else(|| panic!("{n:?} not in {order:#?}"))
+        })
+        .collect();
+    assert!(at.is_sorted(), "{needles:?} out of order in {order:#?}");
+}
+
+/// Lines set at the right edge of a page of one column stand beside nothing, so they are no
+/// column: a date over a letter, and a date and a name under one, read where they stand.
+#[test]
+fn a_line_at_the_right_edge_reads_where_it_stands() {
+    let letter = lines_at(&[
+        (456, 760, "2 March 2026"),
+        (63, 731, "To: all teams"),
+        (63, 702, "The store is locked at six."),
+        (63, 673, "The lift takes 1,200 kg."),
+    ]);
+    let doc = page_pdf("", A4, letter.as_bytes());
+    assert_in_order(
+        &reading_order(&doc),
+        &["2 March 2026", "To: all teams", "The store", "The lift"],
+    );
+
+    let closing = lines_at(&[
+        (63, 760, "The store is locked at six."),
+        (63, 731, "Enclosed: stock list"),
+        (456, 702, "2 March 2026"),
+        (456, 673, "A. Keeper"),
+        (63, 644, "Copy: office"),
+    ]);
+    let doc = page_pdf("", A4, closing.as_bytes());
+    assert_in_order(
+        &reading_order(&doc),
+        &["The store", "Enclosed", "2 March", "A. Keeper", "Copy"],
+    );
+}
+
+/// A letterhead has a part at either edge of one line; the page under it is still one column.
+#[test]
+fn one_line_with_a_part_at_either_edge_makes_no_columns() {
+    let letter = lines_at(&[
+        (63, 760, "Harbour Stores"),
+        (456, 760, "No. 2026-031"),
+        (63, 731, "To: all teams"),
+        (456, 702, "2 March 2026"),
+        (63, 673, "The store is locked at six."),
+    ]);
+    let doc = page_pdf("", A4, letter.as_bytes());
+    assert_in_order(
+        &reading_order(&doc),
+        &["Harbour", "No. 2026", "To: all", "2 March", "The store"],
+    );
+}
+
+/// Text side by side over a few lines is two blocks, each read whole: a sender and a receiver.
+#[test]
+fn two_blocks_of_lines_side_by_side_are_read_one_after_the_other() {
+    let pair = lines_at(&[
+        (63, 760, "Sender"),
+        (63, 745, "1 Quay Road"),
+        (63, 730, "Harbour"),
+        (400, 753, "Receiver"),
+        (400, 738, "9 Hill Street"),
+        (400, 723, "Upper Town"),
+    ]);
+    let doc = page_pdf("", A4, pair.as_bytes());
+    assert_in_order(
+        &reading_order(&doc),
+        &[
+            "Sender",
+            "1 Quay",
+            "Harbour",
+            "Receiver",
+            "9 Hill",
+            "Upper Town",
+        ],
+    );
+}
+
+/// A unit set at the right margin under a table that does not reach there comes after the
+/// table, and before the text under both.
+#[test]
+fn a_unit_under_a_narrow_table_reads_between_it_and_the_text() {
+    let mut content = String::new();
+    for y in [760, 740, 720, 700] {
+        content.push_str(&format!("63 {y} m 263 {y} l S "));
+    }
+    for x in [63, 163, 263] {
+        content.push_str(&format!("{x} 700 m {x} 760 l S "));
+    }
+    let cells = [
+        (68, 745, "Part"),
+        (168, 745, "Count"),
+        (68, 725, "Bolt"),
+        (168, 725, "120"),
+    ];
+    content.push_str(&lines_at(&cells));
+    content.push_str(&lines_at(&[
+        (68, 705, "Nut"),
+        (168, 705, "95"),
+        (480, 676, "Unit: each"),
+    ]));
+    let below = "New parts go on the shelf once they are checked, and every box carries a note.";
+    content.push_str(&lines_at(&[(63, 648, below)]));
+    let doc = page_pdf("", A4, content.as_bytes());
+    assert_in_order(
+        &reading_order(&doc),
+        &["[table: Part]", "Unit: each", "New parts"],
+    );
+}

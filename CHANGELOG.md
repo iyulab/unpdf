@@ -47,6 +47,11 @@
   word ends there or not, so `기준금리` over `를` read `기준금리 를`. A particle or a sentence ending that starts the next line
   now joins the word above, and so do the halves of a word that the page writes whole elsewhere, in paragraphs and in
   the cells of ruled tables. A break that neither shows keeps its space.
+- **A line at the right edge of a page of one column reads where it stands.** A date over a letter, a signature under
+  one, a unit under a table that stops short of the margin, or a letterhead with a part at either edge left a wide channel
+  down the page and passed for a second column, read after everything else. Two columns stand side by side over more
+  than one line; what does not is read from the top down. A table goes before the line under it at the edge it does
+  not reach.
 
 ## 0.59.3 — 2026-12-24
 

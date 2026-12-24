@@ -821,10 +821,11 @@ fn has_text_beside(grid: &super::lattice::LatticeGrid, spans: &[super::layout::T
     })
 }
 
-/// Where an element of a page sits: its top edge and horizontal span, in page space.
+/// Where an element of a page sits, in page space.
 #[derive(Debug, Clone, Copy)]
 struct Extent {
     top: f32,
+    bottom: f32,
     left: f32,
     right: f32,
 }
@@ -836,6 +837,7 @@ impl Extent {
             .iter()
             .map(|l| l.y + l.font_size)
             .fold(f32::MIN, f32::max);
+        let bottom = block.lines.iter().map(|l| l.y).fold(f32::MAX, f32::min);
         let left = block.lines.iter().map(|l| l.x).fold(f32::MAX, f32::min);
         let right = block
             .lines
@@ -843,7 +845,12 @@ impl Extent {
             .flat_map(|l| l.spans.iter())
             .map(|s| s.x + s.width)
             .fold(f32::MIN, f32::max);
-        Extent { top, left, right }
+        Extent {
+            top,
+            bottom,
+            left,
+            right,
+        }
     }
 
     fn taken_table(&self) -> super::layout::TakenTable {
@@ -882,9 +889,30 @@ fn place_tables_in_reading_order(
         }
     }
     let starts_below = |block: &Extent, table: &Extent| block.top <= table.top + 1.0;
+    // A line between the foot of the table and that block, set at the edge the table does not reach -- its
+    // unit, at the right margin -- comes after it too. Not in columns, where what comes before a
+    // block may be the foot of the column beside it: a table there has text level with it, and the
+    // blocks do not follow one another down the page.
+    let past_lines_beyond_its_edge = |table: &Extent, mut at: usize| -> usize {
+        let beside = |e: &Extent| {
+            e.bottom < table.top && e.top > table.bottom && !e.overlaps_horizontally(table)
+        };
+        if text.iter().any(|(e, ..)| beside(e)) {
+            return at;
+        }
+        while at > 0
+            && at < text.len()
+            && text[at - 1].0.top <= table.bottom + 1.0
+            && text[at - 1].0.top > text[at].0.top
+        {
+            at -= 1;
+        }
+        at
+    };
     let position = |table: &Extent| -> usize {
         text.iter()
             .position(|(e, ..)| starts_below(e, table) && e.overlaps_horizontally(table))
+            .map(|at| past_lines_beyond_its_edge(table, at))
             .or_else(|| {
                 text.iter()
                     .rposition(|(e, ..)| e.overlaps_horizontally(table))
@@ -1122,6 +1150,7 @@ fn extract_page_with_tables_fn(
             }
             let extent = Extent {
                 top: grid.top_y,
+                bottom: grid.bottom_y,
                 left: grid.left_x,
                 right: grid.right_x,
             };
@@ -1144,6 +1173,7 @@ fn extract_page_with_tables_fn(
         }
         let extent = Extent {
             top: strip.top_y,
+            bottom: strip.bottom_y,
             left: strip.left_x,
             right: strip.right_x,
         };
@@ -1198,6 +1228,7 @@ fn extract_page_with_tables_fn(
         for detected in &detected_tables {
             let extent = Extent {
                 top: detected.top_y,
+                bottom: detected.bottom_y,
                 left: detected.left_x,
                 right: detected.right_x,
             };

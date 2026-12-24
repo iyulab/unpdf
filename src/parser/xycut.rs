@@ -22,7 +22,8 @@ impl Block {
 /// Gap thresholds for [`xycut_segment`].
 #[derive(Debug, Clone, Copy)]
 pub struct XyCutConfig {
-    /// A vertical whitespace channel at least this wide always splits a region.
+    /// A vertical whitespace channel at least this wide splits a region whose two sides stand
+    /// next to each other.
     pub min_x_gap: f32,
     /// A horizontal whitespace band at least this tall always splits a region.
     pub min_y_gap: f32,
@@ -772,12 +773,10 @@ fn find_best_vertical_gap(
         }
     }
 
+    let em = type_size(blocks, config);
     let qualifies = |start: usize, len: usize| -> bool {
         let width = len as f32 * resolution;
-        if width >= config.min_x_gap {
-            return true;
-        }
-        if width < config.min_gutter {
+        if width < min_gap {
             return false;
         }
         let gap_left = min_x + start as f32 * resolution;
@@ -785,6 +784,18 @@ fn find_best_vertical_gap(
         let center = (gap_left + gap_right) / 2.0;
         let (left, right): (Vec<Block>, Vec<Block>) =
             blocks.iter().partition(|b| b.x + b.width / 2.0 < center);
+        // Two columns of running text are two columns wherever each starts and ends: the captions
+        // of two figures set at different heights.
+        let text_column = |side: &[Block]| {
+            let widths = line_widths(side.iter(), config.min_gutter * SIDE_JOIN_GUTTERS);
+            reads_as_text_column(&widths, range)
+        };
+        if !stand_side_by_side(&left, &right, em) && !(text_column(&left) && text_column(&right)) {
+            return false;
+        }
+        if width >= config.min_x_gap {
+            return true;
+        }
         if is_word_space(blocks, center, config) {
             return false;
         }
@@ -835,6 +846,71 @@ fn find_best_vertical_gap(
 
     widest_qualifying_gap(&profile, resolution, min_x, qualifies)
 }
+
+/// The type size of a region: what most of its blocks are tall, no more than twice the narrowest
+/// gutter, which is half an em of the page's text. A font whose glyphs are drawn at another scale
+/// states a size of next to nothing, so it is taken to be at least [`MIN_TYPE_SIZE`].
+fn type_size(blocks: &[Block], config: &XyCutConfig) -> f32 {
+    /// Below this no text is set to be read.
+    const MIN_TYPE_SIZE: f32 = 8.0;
+    let mut heights: Vec<f32> = blocks.iter().map(|b| b.height).collect();
+    heights.sort_by(f32::total_cmp);
+    let median = heights.get(heights.len() / 2).copied().unwrap_or(0.0);
+    median.min(config.min_gutter * 2.0).max(MIN_TYPE_SIZE)
+}
+
+/// Whether the two sides of a channel stand next to each other as columns do: level with one
+/// another over more than one line.
+///
+/// Lines one below the other do not, whichever edge each is set at -- a date or a signature at
+/// the right of a letter, a unit under a table -- and read from the top down. Nor does a line
+/// with a part at either edge, as a letterhead has: it reads across, and what is under it after.
+///
+/// A line is taken to be at least `em` tall, the region's [`type_size`]: lines of next to no
+/// stated height would be level with none but those on their very baseline.
+fn stand_side_by_side(left: &[Block], right: &[Block], em: f32) -> bool {
+    /// The lines that overlap in height, one with the next: one row of the page, or a stretch of
+    /// lines set off against each other. `lines` counts each side's.
+    #[derive(Default)]
+    struct Row {
+        lines: [usize; 2],
+        last: [f32; 2],
+    }
+    let mut extents: Vec<(f32, f32, usize)> = [left, right]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(side, blocks)| {
+            blocks.iter().map(move |b| {
+                // Boxes of lines set tight touch or overlap a little without being level.
+                let half = b.height.max(em) * (1.0 - TIGHT_LINES_OVERLAP) / 2.0;
+                let centre = b.y - b.height / 2.0;
+                (centre - half, centre + half, side)
+            })
+        })
+        .collect();
+    extents.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let (mut row, mut row_top, mut row_before_is_shared) = (Row::default(), f32::MIN, false);
+    for (bottom, top, side) in extents {
+        if bottom >= row_top {
+            row_before_is_shared = row.lines[0] > 0 && row.lines[1] > 0;
+            row = Row::default();
+        }
+        row_top = row_top.max(top);
+        if row.lines[side] == 0 || bottom - row.last[side] > em / 2.0 {
+            row.lines[side] += 1;
+            row.last[side] = bottom;
+        }
+        let shared = row.lines[0] > 0 && row.lines[1] > 0;
+        if shared && (row_before_is_shared || row.lines[0] > 1 || row.lines[1] > 1) {
+            return true;
+        }
+    }
+    false
+}
+
+/// How much of their height two lines one below the other may share (see [`stand_side_by_side`]).
+const TIGHT_LINES_OVERLAP: f32 = 0.25;
 
 /// Whether the channel at `center` is the space between two words that happens to fall at one
 /// place on every line, as in a list whose items open with the same words.
@@ -984,5 +1060,51 @@ fn find_widest_gap(
         Some((gap_center, gap_width))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rows of one column's lines, `count` of them `width` wide from `top` down at a 12 pt pitch.
+    fn column(x: f32, top: f32, count: usize, width: f32, height: f32) -> Vec<Block> {
+        (0..count)
+            .map(|i| Block {
+                x,
+                y: top - i as f32 * 12.0,
+                width,
+                height,
+            })
+            .collect()
+    }
+
+    /// A font whose glyphs are drawn at another scale states a size near nothing; lines set a
+    /// little lower than their neighbours' are level with them all the same.
+    #[test]
+    fn columns_of_a_font_of_no_stated_size_stand_side_by_side() {
+        let left = column(72.0, 700.0, 6, 220.0, 0.12);
+        let right = column(312.0, 697.0, 6, 220.0, 0.12);
+        assert!(stand_side_by_side(&left, &right, 8.0));
+    }
+
+    /// Two passages of text at the two edges, one ending above where the other starts, are
+    /// columns; two short lines there are not.
+    #[test]
+    fn passages_at_different_heights_are_columns_and_single_lines_are_not() {
+        let config = XyCutConfig {
+            min_x_gap: 60.0,
+            min_y_gap: 36.0,
+            min_gutter: 5.0,
+        };
+        let split = |right_top: f32, count: usize| {
+            let mut blocks = column(72.0, 640.0, count, 160.0, 10.0);
+            blocks.extend(column(400.0, right_top, count, 160.0, 10.0));
+            find_best_vertical_gap(&blocks, 72.0, 560.0, &config).is_some()
+        };
+        assert!(split(700.0, 4));
+        assert!(!split(660.0, 1));
+        assert!(!split(640.0, 1), "one line with a part at either edge");
+        assert!(split(640.0, 2));
     }
 }
