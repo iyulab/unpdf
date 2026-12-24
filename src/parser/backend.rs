@@ -4458,10 +4458,7 @@ impl RawFontResolver {
 
         match encoding_obj {
             // Simple name: /WinAnsiEncoding, /MacRomanEncoding, /StandardEncoding
-            RawPdfObject::Name(name) => {
-                let base = BaseEncoding::from_name(name)?;
-                Some(build_encoding_map(Some(base), &[]))
-            }
+            RawPdfObject::Name(name) => self.named_encoding(doc, font, name),
             // Encoding dictionary with optional BaseEncoding and Differences
             RawPdfObject::Dict(dict) => {
                 let differences = self.parse_differences(doc, dict);
@@ -4471,10 +4468,7 @@ impl RawFontResolver {
                 let obj = doc.get_object((*n, *g))?;
                 let resolved = doc.resolve(obj);
                 match resolved {
-                    RawPdfObject::Name(name) => {
-                        let base = BaseEncoding::from_name(name)?;
-                        Some(build_encoding_map(Some(base), &[]))
-                    }
+                    RawPdfObject::Name(name) => self.named_encoding(doc, font, name),
                     RawPdfObject::Dict(dict) => {
                         let differences = self.parse_differences(doc, dict);
                         Some(self.encoding_over_base(doc, font, dict, &differences))
@@ -4484,6 +4478,33 @@ impl RawFontResolver {
             }
             _ => None,
         }
+    }
+
+    fn named_encoding(
+        &self,
+        doc: &RawDocument,
+        font: &FontRef<'_>,
+        name: &[u8],
+    ) -> Option<EncodingMap> {
+        let named = BaseEncoding::from_name(name)?;
+        Some(match self.symbol_encoding(doc, font) {
+            Some(own) => own.clone(),
+            None => build_encoding_map(Some(named), &[]),
+        })
+    }
+
+    /// The built-in encoding of Symbol or ZapfDingbats, when `font` is one without its program.
+    /// It has none of the glyphs of a Latin encoding, so one named for it all the same -- as
+    /// form fields often do for the check mark, code `3` or `4` -- is not followed, as pdf.js
+    /// does not either.
+    fn symbol_encoding(
+        &self,
+        doc: &RawDocument,
+        font: &FontRef<'_>,
+    ) -> Option<&'static EncodingMap> {
+        let standard = self.standard_font(doc, font)?;
+        (!matches!(standard, StandardFont::Latin(_)) && self.program_encoding(doc, font).is_none())
+            .then(|| standard.builtin_encoding())
     }
 
     /// An encoding dictionary's map: its `/Differences` over its `/BaseEncoding` — or, when
@@ -4499,7 +4520,8 @@ impl RawFontResolver {
     ) -> EncodingMap {
         let named = doc
             .dict_name(dict, b"BaseEncoding")
-            .and_then(BaseEncoding::from_name);
+            .and_then(BaseEncoding::from_name)
+            .filter(|_| self.symbol_encoding(doc, font).is_none());
         if named.is_none() {
             let own = self
                 .program_encoding(doc, font)

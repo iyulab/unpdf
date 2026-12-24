@@ -77,6 +77,37 @@ fn symbol_differences_apply_to_symbols_own_encoding() {
     );
 }
 
+/// Form fields name WinAnsiEncoding for ZapfDingbats, which has none of its glyphs.
+#[test]
+fn a_latin_encoding_named_for_a_symbol_font_is_not_followed() {
+    let content = b"BT /F1 12 Tf 72 700 Td (3) Tj /F2 12 Tf 40 0 Td (a) Tj ET\n";
+    for encoding in [
+        "/WinAnsiEncoding",
+        "<</Type/Encoding/BaseEncoding/WinAnsiEncoding>>",
+        "7 0 R",
+    ] {
+        let font = |name: &str| {
+            format!("<</Type/Font/Subtype/Type1/BaseFont/{name}/Encoding {encoding}>>").into_bytes()
+        };
+        let pdf = common::assemble(vec![
+            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+            b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R\
+              /F2 6 0 R>>>>/Contents 4 0 R>>"
+                .to_vec(),
+            common::stream_object(&format!("<</Length {}>>", content.len()), content),
+            font("ZapfDingbats"),
+            font("Symbol"),
+            b"/WinAnsiEncoding".to_vec(),
+        ]);
+        let text = unpdf::parse_bytes(&pdf).unwrap().plain_text();
+        assert!(
+            text.contains('\u{2713}') && text.contains('\u{03B1}'),
+            "{encoding}: {text:?}"
+        );
+    }
+}
+
 #[test]
 fn ligature_names_in_differences_read_as_their_letters() {
     let content = b"BT /F1 12 Tf 72 700 Td (\\200e classi\\201es a\\202er) Tj ET\n";
