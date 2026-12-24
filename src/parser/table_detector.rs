@@ -241,7 +241,11 @@ impl TableDetector {
         table_regions.sort_unstable();
         log::debug!("TableDetector: found {} table regions", table_regions.len());
 
-        let grids = placed_grids(&rows);
+        let grids = placed_grids(&rows)
+            .into_iter()
+            .map(|(range, starts)| (rows[range].to_vec(), starts))
+            .chain(centred_grids(&rows));
+        let grids: Vec<(Vec<TableRowData>, Vec<f32>)> = grids.collect();
         if table_regions.is_empty() && grids.is_empty() {
             log::debug!("TableDetector: no table regions found");
             return (vec![], spans);
@@ -373,13 +377,8 @@ impl TableDetector {
             }
         }
 
-        for (range, starts) in grids {
-            self.read_placed_grid(
-                &rows[range],
-                starts,
-                &mut detected_tables,
-                &mut used_span_indices,
-            );
+        for (grid, starts) in grids {
+            self.read_placed_grid(&grid, starts, &mut detected_tables, &mut used_span_indices);
         }
 
         // Return unused spans
@@ -849,6 +848,10 @@ impl TableDetector {
     /// lines whose words have as many syllables line up exactly. What parts two columns is room
     /// beyond a word space, on one row at least. An edge no row has text before (the left margin)
     /// is not judged, nor is a row whose widths are estimates.
+    ///
+    /// Two wider gaps are none either: the word spaces of a line justified by stretching them
+    /// ([`stretched_word_space`]), and one that a formula's sub- and superscripts stand in, which
+    /// are rows of their own ([`scripts_end`]).
     fn only_word_spaces_part(rows: &[TableRowData], edge: f32) -> bool {
         // Half an edge bucket and a little: see `keep_whitespace_channels`.
         const MARGIN: f32 = 3.0;
@@ -873,7 +876,10 @@ impl TableDetector {
                 // The row's text runs across the edge: it parts nothing here.
                 continue;
             }
-            if next.x - end > next.font_size * CELL_GAP_EM {
+            let gap = next.x - scripts_end(rows, row, end, next);
+            if gap > next.font_size * CELL_GAP_EM
+                && stretched_word_space(row).is_none_or(|stretched| gap > stretched)
+            {
                 return false;
             }
             judged = true;
@@ -1707,6 +1713,205 @@ fn placed_grids(rows: &[TableRowData]) -> Vec<(std::ops::Range<usize>, Vec<f32>)
             }
         }
         start = end;
+    }
+    grids
+}
+
+/// Where the text before `next` ends once the small print raised or lowered beside `row` is
+/// counted: `end`, or the end of the last sub- or superscript that stands between.
+fn scripts_end(rows: &[TableRowData], row: &TableRowData, end: f32, next: &TextSpan) -> f32 {
+    let size = next.font_size;
+    rows.iter()
+        .filter(|other| other.y != row.y && (other.y - row.y).abs() < size)
+        .flat_map(|other| &other.spans)
+        .filter(|s| s.font_size < size * 0.85 && s.x < next.x && s.x + s.width <= next.x + 1.0)
+        .fold(end, |end, s| end.max(s.x + s.width))
+}
+
+/// The width of the word spaces of `row` when it is a line justified by stretching them.
+///
+/// Every word space of such a line is as wide as the next whatever the words between them, which
+/// no row of cells is: its cells start where the columns do.
+fn stretched_word_space(row: &TableRowData) -> Option<f32> {
+    const MIN_SPACES: usize = 5;
+    const WIDEST_EM: f32 = 1.5;
+    const SAME_EM: f32 = 0.1;
+    let size = row.spans.first()?.font_size;
+    let mut spans: Vec<&TextSpan> = row.spans.iter().collect();
+    spans.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let gaps: Vec<(f32, f32)> = spans
+        .windows(2)
+        .map(|pair| (pair[1].x - (pair[0].x + pair[0].width), pair[0].width))
+        .collect();
+    let widest = gaps.iter().map(|&(gap, _)| gap).fold(0.0, f32::max);
+    if widest > size * WIDEST_EM {
+        return None;
+    }
+    let even: Vec<f32> = gaps
+        .iter()
+        .filter(|&&(gap, _)| widest - gap <= size * SAME_EM)
+        .map(|&(_, width)| width)
+        .collect();
+    let narrowest = even.iter().copied().fold(f32::MAX, f32::min);
+    let broadest = even.iter().copied().fold(0.0, f32::max);
+    (even.len() >= MIN_SPACES && broadest >= narrowest * 2.0).then_some(widest)
+}
+
+/// Tables whose cells are centred, across and down: the rows, each with the lines of its name, and
+/// where the columns start.
+///
+/// The cells of a centred column share neither a left nor a right edge, only their middle, and the
+/// figures of a row whose name takes two lines stand between those lines, on neither. So: rows of
+/// three cells or more whose middles agree, a wide cell over a narrow one in some column, with
+/// nothing between them but what stands left of their cells -- the names, each line of which
+/// belongs to the nearest row.
+fn centred_grids(rows: &[TableRowData]) -> Vec<(Vec<TableRowData>, Vec<f32>)> {
+    const MIN_ROWS: usize = 3;
+    const MIN_COLUMNS: usize = 3;
+    const SAME_MIDDLE_EM: f32 = 0.2;
+    // How much wider than another a cell of a centred column must be, in ems.
+    const WIDER_EM: f32 = 1.0;
+
+    let middle = |s: &TextSpan| {
+        let (left, right) = s.ink_extent();
+        (left + right) / 2.0
+    };
+    let is_row_of_cells = |row: &TableRowData| {
+        row.spans.len() >= MIN_COLUMNS
+            && separated_runs(row) == row.spans.len()
+            && row.spans.iter().all(|s| {
+                s.width_measured && !s.is_rotated() && s.text.chars().any(char::is_alphanumeric)
+            })
+    };
+    // Compared from the right: a row whose name takes one line has it on the row itself.
+    let same_middles = |a: &TableRowData, b: &TableRowData, columns: usize| {
+        a.spans
+            .iter()
+            .rev()
+            .zip(b.spans.iter().rev())
+            .take(columns)
+            .all(|(a, b)| (middle(a) - middle(b)).abs() <= a.font_size * SAME_MIDDLE_EM)
+    };
+
+    let mut grids = Vec::new();
+    let mut start = 0;
+    while start < rows.len() {
+        let first = start;
+        start += 1;
+        if !is_row_of_cells(&rows[first]) {
+            continue;
+        }
+        let mut columns = rows[first].spans.len();
+        let mut own = vec![first];
+        for i in first + 1..rows.len() {
+            if !is_row_of_cells(&rows[i]) {
+                if rows[i].spans.len() >= MIN_COLUMNS {
+                    break;
+                }
+                continue;
+            }
+            let shared = columns.min(rows[i].spans.len());
+            let odd = own
+                .iter()
+                .chain([&i])
+                .any(|&r| rows[r].spans.len() - shared > 1);
+            if odd || !same_middles(&rows[first], &rows[i], shared) {
+                break;
+            }
+            columns = shared;
+            own.push(i);
+        }
+        if own.len() < MIN_ROWS {
+            continue;
+        }
+        let column = |c: usize| {
+            own.iter().map(move |&r| {
+                let row = &rows[r];
+                row.spans[row.spans.len() - columns + c].ink_extent()
+            })
+        };
+        let lefts: Vec<f32> = (0..columns)
+            .map(|c| column(c).map(|(left, _)| left).fold(f32::MAX, f32::min))
+            .collect();
+        let size = rows[first].spans[0].font_size;
+        let is_centred = (0..columns).any(|c| {
+            let widths = column(c).map(|(left, right)| right - left);
+            let (low, high) = widths.fold((f32::MAX, 0.0f32), |(l, h), w| (l.min(w), h.max(w)));
+            high - low > size * WIDER_EM
+        });
+        if !is_centred {
+            continue;
+        }
+
+        let last = own[own.len() - 1];
+        let nearest = |y: f32| {
+            (0..own.len())
+                .min_by(|&a, &b| {
+                    let far = |i: usize| (rows[own[i]].y - y).abs();
+                    far(a).total_cmp(&far(b))
+                })
+                .unwrap_or(0)
+        };
+        // What stands beside the cells: a line of a name, or a mark raised at a cell's end.
+        let is_mark = |s: &TextSpan, row: &TableRowData| {
+            row.spans.iter().any(|cell| {
+                let end = cell.ink_extent().1;
+                s.font_size < cell.font_size * 0.85 && (s.x - end).abs() <= cell.font_size * 0.3
+            })
+        };
+        let is_beside = |i: usize| {
+            let row = &rows[own[nearest(rows[i].y)]];
+            rows[i]
+                .spans
+                .iter()
+                .all(|s| s.ink_extent().1 < lefts[0] || is_mark(s, row))
+        };
+        if (first..last).any(|i| !own.contains(&i) && !is_beside(i)) {
+            continue;
+        }
+        // A name's lines go as far below its row as above it.
+        let above = (first..last)
+            .filter(|&i| !own.contains(&i) && nearest(rows[i].y) == own.len() - 1)
+            .flat_map(|i| rows[i].spans.iter().map(|s| s.y - rows[last].y))
+            .fold(0.0, f32::max);
+        let end = (last + 1..rows.len())
+            .take_while(|&i| rows[last].y - rows[i].y <= above + size * 0.25 && is_beside(i))
+            .last()
+            .unwrap_or(last);
+
+        let mut joined: Vec<TableRowData> = own
+            .iter()
+            .map(|&r| TableRowData {
+                y: rows[r].y,
+                spans: Vec::new(),
+                sources: Vec::new(),
+            })
+            .collect();
+        for row in &rows[first..=end] {
+            let at = nearest(row.y);
+            joined[at].spans.extend(row.spans.iter().cloned());
+            joined[at].sources.extend(&row.sources);
+        }
+        for (row, &r) in joined.iter_mut().zip(&own) {
+            // A mark reads after the cell it stands at.
+            let (marks, mut spans): (Vec<TextSpan>, Vec<TextSpan>) = std::mem::take(&mut row.spans)
+                .into_iter()
+                .partition(|s| s.x >= lefts[0] && s.y != rows[r].y && is_mark(s, &rows[r]));
+            spans.extend(marks);
+            row.spans = spans;
+        }
+        let mut starts = lefts.clone();
+        let name = joined
+            .iter()
+            .flat_map(|row| &row.spans)
+            .filter(|s| s.ink_extent().1 < lefts[0])
+            .map(|s| s.x)
+            .reduce(f32::min);
+        if let Some(name) = name {
+            starts.insert(0, name);
+        }
+        grids.push((joined, starts));
+        start = end + 1;
     }
     grids
 }
@@ -2925,6 +3130,115 @@ mod tests {
     fn texts_of<'a>(table: &'a DetectedTable) -> Vec<Vec<&'a str>> {
         let texts = |r: &'a TableRowData| r.spans.iter().map(|s| s.text.as_str()).collect();
         table.rows.iter().map(texts).collect()
+    }
+
+    /// `cells` of `(text, middle, width)` on the line at `y`.
+    fn centred(y: f32, cells: &[(&str, f32, f32)]) -> Vec<TextSpan> {
+        let place = |&(t, middle, w): &(&str, f32, f32)| measured(t, middle - w / 2.0, y, w);
+        cells.iter().map(place).collect()
+    }
+
+    /// Cells centred across and down: the figures stand between the two lines of their row's name.
+    fn centred_table(shift: f32) -> Vec<TextSpan> {
+        let figures = |y: f32, count: &'static str| {
+            let cells = [
+                (count, 268.0, 28.0),
+                ("1.0", 321.0, 20.0),
+                ("6.0", 386.0 + shift, 20.0),
+            ];
+            centred(y, &cells)
+        };
+        let head = [
+            ("N", 268.0, 9.0),
+            ("Minimum", 321.0, 54.0),
+            ("Maximum", 386.0, 57.0),
+        ];
+        [
+            centred(728.0, &head),
+            vec![measured("Sleep quality during", 76.0, 706.0, 122.0)],
+            figures(700.0, "2017"),
+            vec![measured("ordinary nights", 76.0, 692.0, 95.0)],
+            vec![measured("Sleep quality during", 76.0, 670.0, 122.0)],
+            figures(664.0, "1981"),
+            vec![measured("nights on call", 76.0, 656.0, 90.0)],
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn centred_cells_are_a_table_and_a_name_of_two_lines_is_one_cell() {
+        let mut spans = centred_table(0.0);
+        let after = "The figures below show how the scores are spread.";
+        spans.push(measured(after, 72.0, 610.0, 260.0));
+        let (tables, rest) = TableDetector::new().detect(spans);
+        assert_eq!(tables.len(), 1);
+        let table = TableDetector::new().to_table_model(&tables[0]);
+        let text: Vec<Vec<String>> = table
+            .rows
+            .iter()
+            .map(|r| r.cells.iter().map(|c| c.plain_text()).collect())
+            .collect();
+        assert_eq!(
+            text,
+            [
+                ["", "N", "Minimum", "Maximum"],
+                ["Sleep quality during ordinary nights", "2017", "1.0", "6.0"],
+                ["Sleep quality during nights on call", "1981", "1.0", "6.0"],
+            ]
+        );
+        assert_eq!(rest.len(), 1, "the line of text below is not the table's");
+    }
+
+    #[test]
+    fn cells_whose_middles_differ_are_not_centred() {
+        let rows = |shift| group_into_rows(&centred_table(shift), 0.4);
+        assert_eq!(centred_grids(&rows(0.0)).len(), 1);
+        assert!(centred_grids(&rows(6.0)).is_empty());
+    }
+
+    #[test]
+    fn the_word_spaces_of_a_line_stretched_to_its_measure_part_no_columns() {
+        let words = [18.0, 40.0, 14.0, 22.0, 60.0, 12.0, 30.0];
+        let line = |gaps: [f32; 6]| {
+            let mut x = 72.0;
+            let place = |(i, &w): (usize, &f32)| {
+                let span = measured("word", x, 700.0, w);
+                x += w + gaps.get(i).copied().unwrap_or(0.0);
+                span
+            };
+            row_of(words.iter().enumerate().map(place).collect())
+        };
+        assert_eq!(stretched_word_space(&line([9.0; 6])), Some(9.0));
+        // Cells: the room between them is what their words leave.
+        assert_eq!(
+            stretched_word_space(&line([9.0, 14.0, 6.0, 11.0, 16.0, 8.0])),
+            None
+        );
+        // Figures of one width stand evenly in a table too.
+        let figures = (0..7).map(|i| measured("0.91", 72.0 + 31.0 * i as f32, 700.0, 22.0));
+        assert_eq!(stretched_word_space(&row_of(figures.collect())), None);
+    }
+
+    #[test]
+    fn a_gap_that_holds_a_formula_s_scripts_is_not_empty() {
+        let rows = |scripts: bool| {
+            let mut rows = Vec::new();
+            for i in 0..3 {
+                let y = 700.0 - 33.0 * i as f32;
+                rows.push(row_of(vec![
+                    measured("norm q", 76.0, y, 34.0),
+                    measured("is at most", 134.0, y, 50.0),
+                ]));
+                if scripts {
+                    let mut script = measured("0,h", 111.0, y - 3.0, 20.0);
+                    script.font_size = 8.0;
+                    rows.push(row_of(vec![script]));
+                }
+            }
+            rows
+        };
+        assert!(TableDetector::only_word_spaces_part(&rows(true), 134.0));
+        assert!(!TableDetector::only_word_spaces_part(&rows(false), 134.0));
     }
 
     #[test]
