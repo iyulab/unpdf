@@ -1853,11 +1853,12 @@ impl<'a> LayoutAnalyzer<'a> {
             ));
         }
 
-        let painted = super::form_xobject::page_operations(self.backend, *page_id)?;
+        let super::form_xobject::ShownOperations { painted, of_page } =
+            super::form_xobject::shown_operations(self.backend, *page_id)?;
         self.undecodable_content_streams
             .set(painted.undecodable_streams + painted.too_deep_forms);
         self.form_op_count.set(painted.forms_painted);
-        let (mut spans, signals, grids) = self.parse_operations(&painted.ops, *page_id)?;
+        let (mut spans, signals, grids) = self.parse_operations(&painted.ops, of_page, *page_id)?;
         settle_page_pitch(&mut spans);
         super::overprint::drop_overprinted_runs(&mut spans);
         let spans = join_rtl_marks(spans);
@@ -1913,9 +1914,14 @@ impl<'a> LayoutAnalyzer<'a> {
     ///
     /// Delegates text decoding to the backend, keeping layout.rs free from concrete PDF
     /// library types.
+    ///
+    /// Of `operations`, the first `of_page` are the page's own and the rest its annotations':
+    /// those are read for their text, and what kind of page it is and its rules are told from the
+    /// page's own.
     fn parse_operations(
         &self,
         operations: &[ContentOp],
+        of_page: usize,
         page_id: super::backend::PageId,
     ) -> Result<(Vec<TextSpan>, PageTextLayerSignals, PageRulings)> {
         // Font names resolve per resource scope: the same `/F1` can be a different font
@@ -1924,7 +1930,8 @@ impl<'a> LayoutAnalyzer<'a> {
             HashMap::new();
         // The page as it is shown: everything below is placed by the page's turn (`/Rotate`).
         let turn = self.page_turn(page_id);
-        let ruling_lines = super::vector_graphics::extract_lines(operations, turn.shown, turn.ctm);
+        let ruling_lines =
+            super::vector_graphics::extract_lines(&operations[..of_page], turn.shown, turn.ctm);
         let lattice_grids =
             super::lattice::infer_grids(&ruling_lines, &super::lattice::LatticeConfig::default());
         let ruled_strips = super::lattice::infer_strips(&ruling_lines);
@@ -1987,12 +1994,13 @@ impl<'a> LayoutAnalyzer<'a> {
         let mut ctm_stack: Vec<[f32; 6]> = Vec::new();
 
         let mut unseen = super::unseen::UnseenTracker::new(self.backend, page_id);
-        for op in operations {
+        for (at, op) in operations.iter().enumerate() {
             unseen.observe(op, &ctm, &clip);
             clip.observe(op, &ctm);
             // 페이지 판별용 오퍼레이터 통계 — 아래 본 match 의 가드 조건과
             // 무관하게 항상 집계한다 (`Do` arm 은 page_area 가드가 있음).
             match op.operator.as_str() {
+                _ if at >= of_page => {}
                 "Tj" | "TJ" | "'" | "\"" if !op.hidden => {
                     self.text_op_count.set(self.text_op_count.get() + 1)
                 }

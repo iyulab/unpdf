@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **What annotations show is read as text of the page.** The value in a filled form field, a text box and a stamp stand
+  where a viewer paints them, so `Name:` is followed by the name filled in. They were in no page's text before, though
+  rendering a page showed them. Hidden annotations, those only printed, and appearances without text are left out, and
+  an annotation changes neither what kind of page it is on nor its tables. An annotation that stores no appearance has
+  no text to read.
+
+### Fixed
+
+- **A form field stored apart from the places it is shown at has its value.** Its type, flags, value and default value
+  hold for what is under it, and it is listed once instead of once for each place, without a value.
+- **A check mark of ZapfDingbats is a check mark** where the font names a Latin encoding it cannot have, as form fields
+  often do: it was read as `3` or `4`. The same goes for Symbol.
+- A damaged form whose fields lead back to themselves no longer ends the process.
+
 ## 0.61.1 — 2026-12-24
 
 ### Fixed

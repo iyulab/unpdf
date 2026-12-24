@@ -25,6 +25,8 @@ A Rust library for extracting content from PDF documents to structured Markdown,
   read into the text
 - **RTL text support**: Arabic and Hebrew with Unicode BiDi reordering
 - **Form field extraction**: AcroForm fields (text, checkbox, radio, dropdown) with values
+- **Text in annotations**: what a filled field, a text box or a stamp shows is read where it stands on
+  the page
 - **Multi-column layout**: Recursive XY-Cut algorithm for N-column detection
 - **Asset extraction**: Images, fonts, and embedded resources
 - **Extraction quality diagnostics**: Automatic detection and reporting of extraction issues

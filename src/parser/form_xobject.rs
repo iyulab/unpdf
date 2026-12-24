@@ -122,7 +122,6 @@ impl Forms {
     }
 
     /// Form XObject `id`, read and decoded once for the page; `None` when it is not a stream.
-    #[cfg(feature = "raster")]
     pub(crate) fn form(
         &self,
         backend: &dyn PdfBackend,
@@ -204,6 +203,79 @@ pub(crate) fn page_operations_with(
     })
 }
 
+/// What a page shows: its operators, and after them those of the annotations that show text.
+pub(crate) struct ShownOperations {
+    pub painted: PageOperations,
+    /// How many of the operators are the page's own.
+    pub of_page: usize,
+}
+
+/// [`page_operations`], followed by the appearances of the annotations that show text -- a filled
+/// form field, a text box, a stamp -- as a viewer paints them: over the page, each from the
+/// graphics state the page begins with (ISO 32000-2 §12.5.5). An appearance without text, such as
+/// a highlight or a link's border, is left out.
+pub(crate) fn shown_operations(backend: &dyn PdfBackend, page: PageId) -> Result<ShownOperations> {
+    let forms = Forms::default();
+    let mut painted = page_operations_with(backend, page, &forms)?;
+    let read = backend.annotation_appearances(page);
+    let mut appearances = Appearances::new(backend, page, &forms);
+    let mut over = Vec::new();
+    for appearance in &read.appearances {
+        let mut ops = vec![ContentOp::new("q", Vec::new())];
+        let _ = appearances.paint(appearance, &mut |op| {
+            if op.operator != FORM_DO && op.operator != FORM_TOO_DEEP {
+                ops.push(op);
+            }
+            ControlFlow::Continue(())
+        });
+        ops.push(ContentOp::new("Q", Vec::new()));
+        if ops.iter().any(shows_text) {
+            over.append(&mut ops);
+        }
+    }
+    painted.undecodable_streams +=
+        appearances.unpainted as usize + appearances.undecodable_streams();
+    if !over.is_empty() {
+        painted.ops = closed(std::mem::take(&mut painted.ops));
+    }
+    let of_page = painted.ops.len();
+    painted.ops.append(&mut over);
+    Ok(ShownOperations { painted, of_page })
+}
+
+fn shows_text(op: &ContentOp) -> bool {
+    !op.hidden && matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"")
+}
+
+/// `ops` so that what follows them starts from the state they started from: a page's content may
+/// leave a text object, marked content or saved graphics states open, and restore more than it
+/// saved, which does nothing.
+fn closed(ops: Vec<ContentOp>) -> Vec<ContentOp> {
+    let bare = |operator: &str| ContentOp::new(operator, Vec::new());
+    let mut out = Vec::with_capacity(ops.len() + 4);
+    out.push(bare("q"));
+    let (mut saved, mut marked, mut in_text) = (0usize, 0usize, false);
+    for op in ops {
+        match op.operator.as_str() {
+            "q" => saved += 1,
+            "Q" if saved == 0 => continue,
+            "Q" => saved -= 1,
+            "BMC" | "BDC" => marked += 1,
+            "EMC" => marked = marked.saturating_sub(1),
+            "BT" => in_text = true,
+            "ET" => in_text = false,
+            _ => {}
+        }
+        out.push(op);
+    }
+    if in_text {
+        out.push(bare("ET"));
+    }
+    out.extend((0..marked).map(|_| bare("EMC")));
+    out.extend((0..=saved).map(|_| bare("Q")));
+    out
+}
+
 /// Hand `emit` the operators of content painted with `form`'s resources -- a tiling pattern's
 /// cell or a soft mask's group, whose operators already carry it as their form -- with the Form
 /// XObjects it paints interpreted in place, reading them into `forms`, until it breaks. Returns
@@ -278,14 +350,12 @@ pub(crate) fn painted_xobject_names(
 }
 
 /// The appearances of a page's annotations, interpreted one at a time as Form XObjects.
-#[cfg(feature = "raster")]
 pub(crate) struct Appearances<'a> {
     expander: Expander<'a>,
     /// Appearances whose stream could not be read or decoded.
     pub unpainted: u32,
 }
 
-#[cfg(feature = "raster")]
 impl<'a> Appearances<'a> {
     pub(crate) fn new(backend: &'a dyn PdfBackend, page: PageId, forms: &Forms) -> Self {
         Appearances {
