@@ -20,6 +20,8 @@
 - **`Page 8 of 13` is left out like any page number**, and `page 3 / 4`, `Seite 2 von 9` and the same in French,
   Spanish and Italian. `Page 8` and `8 of 13` were, the two together not. One drawn a word at a time is left out
   whole where it stands alone in the page's margin.
+- **A title in bold capitals wrapped after a long line is one heading.** Its first line and the short rest below were
+  judged each by its own length, and came out as two headings, or as a heading and a paragraph.
 - **A ruled table keeps a column that has text in few of its rows**, where one row, such as the totals, fills every
   column and no row crosses the gaps between them. A table of marks lost most of its columns, and a unit or a rate
   stood in its neighbor's cell.

@@ -1023,6 +1023,65 @@ fn wraps_into(upper: &str, upper_y: f32, lower: &str, lower_y: f32, size: f32) -
     stacked && short && (lower_continues || upper_open)
 }
 
+/// Make both lines of a title in bold capitals headings where one of them is: the length of a
+/// line and the lines beside it decide each line alone, so the full first line of a wrapped title
+/// and the short rest below it can come out as two headings, or as a title and a paragraph.
+///
+/// The two are one title where they stand one line apart in one size, no third line of the kind
+/// adjoins them, and the upper one is longer and ends no sentence. (A short line over a longer one
+/// is a title over its subtitle.)
+fn join_wrapped_capitals(lines: &mut [TextLine]) {
+    /// The characters of a line that a title may be wrapped after, as many as
+    /// `detect_headings` lets a line of capitals within running text have.
+    const FULL: usize = 40;
+    let visible = |line: &TextLine| {
+        let text = line.text();
+        text.chars().filter(|c| !c.is_whitespace()).count()
+    };
+    let capitals: Vec<bool> = lines
+        .iter()
+        .map(|l| l.is_all_bold() && l.is_uppercase() && !l.is_rotated())
+        .collect();
+    let adjoin = |lines: &[TextLine], upper: usize| {
+        let (Some(a), Some(b)) = (lines.get(upper), lines.get(upper + 1)) else {
+            return false;
+        };
+        let gap = a.y - b.y;
+        capitals[upper]
+            && capitals[upper + 1]
+            && (a.font_size - b.font_size).abs() < 0.5
+            && gap >= a.font_size * 0.6
+            && gap <= a.font_size * 1.8
+            && a.x < b.ink_right()
+            && b.x < a.ink_right()
+    };
+    for i in 0..lines.len().saturating_sub(1) {
+        if lines[i].is_heading == lines[i + 1].is_heading
+            || !adjoin(lines, i)
+            || (i > 0 && adjoin(lines, i - 1))
+            || adjoin(lines, i + 1)
+        {
+            continue;
+        }
+        let upper = visible(&lines[i]);
+        if upper <= FULL
+            || visible(&lines[i + 1]) >= upper
+            || lines[i].text().trim_end().ends_with(['.', ':', '?', '!'])
+            || opens_a_list_item(lines[i + 1].text().trim_start())
+        {
+            continue;
+        }
+        let (from, to) = if lines[i].is_heading {
+            (i, i + 1)
+        } else {
+            (i + 1, i)
+        };
+        lines[to].is_heading = true;
+        lines[to].heading_level = lines[from].heading_level;
+        lines[to].heading_mark = lines[from].heading_mark;
+    }
+}
+
 /// Whether a section number set as a line of its own sits beside `title`, on the same
 /// baseline and just to its left ("3." | "RECOLLECTION OF NATIONAL INITIATIVES").
 fn number_sits_beside(number: &TextLine, title: &TextLine) -> bool {
@@ -3170,6 +3229,8 @@ impl<'a> LayoutAnalyzer<'a> {
             });
             titled[i] = true;
         }
+
+        join_wrapped_capitals(&mut lines);
 
         // A chapter or section number set on a line of its own above its title ("4" over
         // "Basis Fields", as book classes lay out a chapter opening) is part of that title —
@@ -7111,6 +7172,31 @@ mod tests {
                 "{first} / {second}"
             );
         }
+    }
+
+    /// The first line of a title in bold capitals is too long for the rule for such a line, and
+    /// the rest of it is not: the two are one title. A short line over a longer one is a title of
+    /// its own, and three lines are a paragraph set in bold.
+    #[test]
+    fn test_detect_headings_joins_a_title_in_capitals_wrapped_after_a_full_line() {
+        const FULL: &str = "STABLE RECOVERY GUARANTEES FOR BLIND DECONVOLUTION UNDER";
+        const REST: &str = "RANDOM MASK ASSUMPTION";
+        let stats = body_12pt_stats(&[]);
+        let headings = |texts: &[&str], pitch: f32| -> Vec<bool> {
+            let lines = texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| line_at(t, 700.0 - i as f32 * pitch, 12.0, "Helvetica-Bold"))
+                .collect();
+            LayoutAnalyzer::detect_headings(&stats, lines)
+                .iter()
+                .map(|l| l.is_heading)
+                .collect()
+        };
+        assert_eq!(headings(&[FULL, REST], 14.0), [true, true]);
+        assert_eq!(headings(&[FULL, REST], 40.0), [false, true]);
+        assert_eq!(headings(&[REST, FULL], 14.0), [true, false]);
+        assert_eq!(headings(&[FULL, FULL, REST], 14.0), [false, false, true]);
     }
 
     /// A long line over a lowercase one is a paragraph going on, not a wrapped title — and a
