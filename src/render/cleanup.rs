@@ -398,8 +398,21 @@ impl CleanupPipeline {
         // (`\s+`, not `\s*`): a hard hyphen inside a word ("low-level",
         // "end-to-end") has no whitespace after it and must be preserved, while
         // the line-break/space artifacts above always do.
+        //
+        // The hyphen an address breaks after is nearly always its own, so it stays.
         let re = Regex::new(r"([a-zA-Z])-\s+([a-z])").unwrap();
-        let text = re.replace_all(text, "$1$2");
+        let mut joined = String::with_capacity(text.len());
+        let mut done = 0;
+        for broken in re.captures_iter(text) {
+            joined.push_str(&text[done..broken.get(1).unwrap().end()]);
+            let word = joined.rsplit(char::is_whitespace).next().unwrap_or("");
+            if word.contains("://") || word.contains("www.") {
+                joined.push('-');
+            }
+            done = broken.get(2).unwrap().start();
+        }
+        joined.push_str(&text[done..]);
+        let text = joined;
 
         // A number range broken at its hyphen ("432: 298-\n306.") keeps the
         // hyphen — it is the range — and loses only the break.
@@ -872,6 +885,27 @@ mod tests {
             "Expected number merged, got: {}",
             result
         );
+    }
+
+    #[test]
+    fn an_address_keeps_the_hyphens_it_breaks_after() {
+        let cleaner = CleanupPipeline::new(CleanupOptions {
+            fix_hyphenation: true,
+            ..Default::default()
+        });
+        for (broken, joined) in [
+            (
+                "*URL https://example.org/off-\nby- one.html*, a hyphen- ated word",
+                "*URL https://example.org/off-by-one.html*, a hyphenated word",
+            ),
+            ("see www.my-\nsite.org", "see www.my-site.org"),
+            (
+                "https://example.org is infor-\nmation",
+                "https://example.org is information",
+            ),
+        ] {
+            assert_eq!(cleaner.fix_hyphenation(broken), joined);
+        }
     }
 
     #[test]
