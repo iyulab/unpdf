@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The figure of a table's row is no page number.** Where a table runs over the end of a page, a figure of digits alone
+  in the last row -- `Total  1250` -- or in the first row of the next page was removed as the page's number, and so
+  were the numbers of a short contents list. A figure in line with those of the rows beside it now stays, as does one
+  in the only row under a table's head, and where a page's own number stands at the edge nothing above it is taken for
+  another. A line by itself of a few words and a number is still read as a running foot: the page does not tell the two
+  apart.
+
 ## 0.64.1 — 2026-12-25
 
 ### Fixed
