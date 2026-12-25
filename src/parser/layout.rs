@@ -54,6 +54,9 @@ pub struct TextSpan {
     pub is_italic: bool,
     /// Whether a rule is drawn through the run's text, as a strike-out is
     pub is_struck: bool,
+    /// Whether an annotation shows the run -- a filled form field, a text box, a stamp -- and
+    /// not the page's own content.
+    pub is_annotation: bool,
     /// Whether the run is set in a fixed-pitch font, every glyph the same width.
     pub is_monospace: bool,
     /// The direction its baseline runs on the page, a unit vector: `[1.0, 0.0]` for text read
@@ -136,6 +139,7 @@ impl TextSpan {
             is_bold,
             is_italic,
             is_struck: false,
+            is_annotation: false,
             is_monospace: false,
             direction: Self::LEFT_TO_RIGHT,
             letter_spacing: 0.0,
@@ -353,6 +357,19 @@ fn faux_small_caps_size(spans: &[TextSpan]) -> Option<f32> {
     (continued > 0).then_some(big)
 }
 
+/// The runs of the page's own content among `spans`, or all of them where nothing but
+/// annotations shows text.
+pub(super) fn own_text(spans: &[TextSpan]) -> impl Iterator<Item = &TextSpan> {
+    let all = only_annotations(spans);
+    spans.iter().filter(move |span| all || !span.is_annotation)
+}
+
+/// Whether every run of `spans` with text in it is an annotation's.
+fn only_annotations(spans: &[TextSpan]) -> bool {
+    let mut shown = spans.iter().filter(|span| !span.text.trim().is_empty());
+    shown.all(|span| span.is_annotation)
+}
+
 impl TextLine {
     /// Create a new text line from spans.
     pub fn from_spans(mut spans: Vec<TextSpan>) -> Self {
@@ -375,10 +392,10 @@ impl TextLine {
         let x = spans[0].x;
 
         // Calculate dominant font size (weighted by text length) -- except on a line of faux
-        // small capitals, which is set at the size of its initials.
-        let total_chars: usize = spans.iter().map(|s| s.text.len()).sum();
-        let weighted_size: f32 = spans
-            .iter()
+        // small capitals, which is set at the size of its initials. A value filled in beside the
+        // page's own text does not change the size that is set in.
+        let total_chars: usize = own_text(&spans).map(|s| s.text.len()).sum();
+        let weighted_size: f32 = own_text(&spans)
             .map(|s| s.font_size * s.text.len() as f32)
             .sum();
         let font_size = if let Some(size) = faux_small_caps_size(&spans) {
@@ -1040,7 +1057,9 @@ fn join_wrapped_capitals(lines: &mut [TextLine]) {
     };
     let capitals: Vec<bool> = lines
         .iter()
-        .map(|l| l.is_all_bold() && l.is_uppercase() && !l.is_rotated())
+        .map(|l| {
+            l.is_all_bold() && l.is_uppercase() && !l.is_rotated() && !only_annotations(&l.spans)
+        })
         .collect();
     let adjoin = |lines: &[TextLine], upper: usize| {
         let (Some(a), Some(b)) = (lines.get(upper), lines.get(upper + 1)) else {
@@ -2143,7 +2162,7 @@ impl<'a> LayoutAnalyzer<'a> {
     /// The text blocks of a page's `spans`, its page numbers already left out.
     pub(crate) fn blocks_of(&mut self, spans: Vec<TextSpan>) -> Vec<TextBlock> {
         // Update font statistics
-        for span in &spans {
+        for span in own_text(&spans) {
             self.font_stats.add_text(span.font_size, &span.text);
         }
         self.font_stats.analyze();
@@ -2723,6 +2742,7 @@ impl<'a> LayoutAnalyzer<'a> {
                             }
                             let mut span =
                                 TextSpan::new(text, x, y, effective_size, text_state.font.clone());
+                            span.is_annotation = !of_page;
                             span.links = text_links;
                             // Spread by `Tc` the glyphs are parts of their own: the room between
                             // them is between spans now, not between letters.
@@ -3093,6 +3113,10 @@ impl<'a> LayoutAnalyzer<'a> {
             if line.is_rotated() {
                 continue;
             }
+            // What is filled in or stamped on a page titles nothing on it, however large.
+            if only_annotations(&line.spans) {
+                continue;
+            }
 
             // List / bullet marker exclusion — never promote a line that
             // begins with a common bullet/list glyph. These are inline
@@ -3256,6 +3280,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 (false, 0.0)
             };
             if !number.is_heading
+                && !only_annotations(&number.spans)
                 && title.is_heading
                 && qualifies
                 && (sits_over_within(number, title, reach) || number_sits_beside(number, title))
@@ -3434,6 +3459,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
                 .count();
             if !line.is_heading
+                && !only_annotations(&line.spans)
                 && line.is_all_bold()
                 && line.is_uppercase()
                 && (3..=100).contains(&visible)
@@ -5718,7 +5744,8 @@ fn abuts(prev: &TextSpan, next: &TextSpan) -> bool {
     let same_line = (prev.y - next.y).abs() <= size.min(next.font_size) * 0.3;
     let same_font = prev.font_name == next.font_name
         && (size - next.font_size).abs() < 0.1
-        && prev.is_struck == next.is_struck;
+        && prev.is_struck == next.is_struck
+        && prev.is_annotation == next.is_annotation;
     let gap = next.x - (prev.x + prev.width);
     same_line && same_font && gap <= size * 0.1 && gap >= -size * 0.3
 }
@@ -5776,7 +5803,8 @@ fn merge_fragmented_spans(spans: Vec<TextSpan>) -> Vec<TextSpan> {
                     // Same font and size
                     let same_font = prev.font_name == span.font_name
                         && (prev.font_size - span.font_size).abs() < 0.1
-                        && prev.is_struck == span.is_struck;
+                        && prev.is_struck == span.is_struck
+                        && prev.is_annotation == span.is_annotation;
 
                     if !same_y || !same_font {
                         false
@@ -7506,6 +7534,7 @@ mod tests {
                 is_bold: false,
                 is_italic: false,
                 is_struck: false,
+                is_annotation: false,
                 is_monospace: false,
                 direction: TextSpan::LEFT_TO_RIGHT,
                 letter_spacing: 0.0,
@@ -7534,6 +7563,7 @@ mod tests {
                 is_bold: false,
                 is_italic: false,
                 is_struck: false,
+                is_annotation: false,
                 is_monospace: false,
                 direction: TextSpan::LEFT_TO_RIGHT,
                 letter_spacing: 0.0,
@@ -7551,6 +7581,7 @@ mod tests {
                 is_bold: false,
                 is_italic: false,
                 is_struck: false,
+                is_annotation: false,
                 is_monospace: false,
                 direction: TextSpan::LEFT_TO_RIGHT,
                 letter_spacing: 0.0,

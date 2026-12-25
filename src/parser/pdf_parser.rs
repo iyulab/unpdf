@@ -1062,8 +1062,7 @@ fn low_confidence_row_text(row: &super::table_detector::TableRowData) -> String 
 
 /// Each span's size and the characters it counts for in the body-size histogram.
 fn text_sizes(spans: &[super::layout::TextSpan]) -> Vec<(f32, usize)> {
-    spans
-        .iter()
+    super::layout::own_text(spans)
         .map(|s| {
             (
                 s.font_size,
@@ -1092,7 +1091,7 @@ fn body_text_sizes(
 ) -> Vec<(f32, usize)> {
     let key = |size: f32| (size * 10.0) as i32;
     let mut chars: std::collections::BTreeMap<i32, usize> = std::collections::BTreeMap::new();
-    for s in beside {
+    for s in super::layout::own_text(beside) {
         *chars.entry(key(s.font_size)).or_insert(0) +=
             super::layout::FontStatistics::weight_of(&s.text);
     }

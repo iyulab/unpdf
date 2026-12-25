@@ -151,3 +151,66 @@ fn a_field_reached_many_ways_is_read_once() {
     let doc = unpdf::parse_bytes(&page(LABEL, "", "6 0 R", &extra)).unwrap();
     assert_eq!(doc.form_fields.len(), 1);
 }
+
+/// The heading level of each paragraph of `pdf`, with its text.
+fn headings(pdf: &[u8]) -> Vec<(String, Option<u8>)> {
+    let doc = unpdf::parse_bytes(pdf).unwrap();
+    let blocks = doc.pages.iter().flat_map(|page| &page.elements);
+    blocks
+        .filter_map(|block| match block {
+            unpdf::model::Block::Paragraph(p) => Some((p.plain_text(), p.heading_level())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn what_is_filled_in_or_stamped_on_a_page_is_no_heading() {
+    let place = |kind: &str, y: u32, form: u32| {
+        format!(
+            "<< /Type /Annot /Subtype /{kind} /Rect [60 {y} 260 {}] /AP << /N {form} 0 R >> >>",
+            y + 20
+        )
+    };
+    let set = |text: &str, font: &str, size: u32| {
+        appearance(&format!("BT /{font} {size} Tf 2 5 Td ({text}) Tj ET"))
+            .replace("5 0 R >>", "5 0 R /Bold 12 0 R >>")
+    };
+    let content = "BT /F1 20 Tf 60 780 Td (Application form) Tj ET \
+                   BT /F1 11 Tf 60 750 Td (Fill in every field of this form for the office.) Tj ET \
+                   BT /F1 11 Tf 60 500 Td (Signed at the permit office on the day of issue.) Tj ET";
+    let pdf = page(
+        content,
+        "6 0 R 7 0 R 8 0 R",
+        "",
+        &[
+            place("Widget", 700, 9),
+            place("FreeText", 640, 10),
+            place("Stamp", 580, 11),
+            set("Hong Gildong", "Helv", 16),
+            set("Team B", "Helv", 24),
+            set("APPROVED", "Bold", 11),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".into(),
+        ],
+    );
+    let found = headings(&pdf);
+    for text in ["Hong Gildong", "Team B", "APPROVED"] {
+        let level = found
+            .iter()
+            .find(|(t, _)| t == text)
+            .map(|(_, level)| *level);
+        assert_eq!(level, Some(None), "{text}: {found:?}");
+    }
+    // The page's own title is one, at the level it has without them.
+    assert_eq!(found[0], ("Application form".to_string(), Some(1)));
+}
+
+#[test]
+fn a_large_value_does_not_make_a_heading_of_its_label() {
+    let field = "<< /Type /Annot /Subtype /Widget /FT /Tx /T (n) /V (x) \
+                 /Rect [100 700 300 720] /AP << /N 7 0 R >> >>";
+    let value = appearance("BT /Helv 18 Tf 2 5 Td (Hong Gildong) Tj ET");
+    let found = headings(&page(LABEL, "6 0 R", "6 0 R", &[field.into(), value]));
+    assert!(found.iter().any(|(t, _)| t.contains("Hong")), "{found:?}");
+    assert!(found.iter().all(|(_, level)| level.is_none()), "{found:?}");
+}

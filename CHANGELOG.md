@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`TextSpan::is_annotation`** says that an annotation shows the run -- a filled form field, a text box, a stamp -- and
+  not the page's own content. Code that builds a `TextSpan` by its fields has one more to give; `TextSpan::new` is
+  unchanged.
+
+### Fixed
+
+- **What is filled in or stamped on a page is no heading.** The value of a form field set larger than the page's text,
+  or a stamp in bold capitals, came out as a title, and what followed stood under it. It also had a say in what the
+  body's size is, and in the size of the line it stands on: a small label beside a large value was a heading too.
+  The text itself is unchanged; beside a field its lines can divide into paragraphs where they did not.
+
 ## 0.63.0 — 2026-12-25
 
 About one document in three comes out with different Markdown: nearly always where `*` and `**` stand, from the
