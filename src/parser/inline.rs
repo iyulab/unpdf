@@ -346,7 +346,7 @@ pub(crate) fn paragraph(text: Text) -> Paragraph {
         return Paragraph::with_text(text.text);
     }
     let mut paragraph = Paragraph::new();
-    for TextRange { range, value } in coalesce_links(&text.text, text.ranges) {
+    for TextRange { range, value } in coalesce(&text.text, text.ranges) {
         let piece = text.text[range].to_string();
         let style = value.run_style();
         let inline = value
@@ -368,10 +368,23 @@ pub(crate) fn paragraph(text: Text) -> Paragraph {
 /// the reading order puts between them belong to no span. A whitespace-only gap with no target
 /// between two pieces of the same target and style is part of that link's label, so the link
 /// comes out once (`[a changing climate](uri)`) rather than once per word.
-fn coalesce_links<'a>(text: &str, ranges: Vec<TextRange<Owner<'a>>>) -> Vec<TextRange<Owner<'a>>> {
+fn coalesce<'a>(text: &str, ranges: Vec<TextRange<Owner<'a>>>) -> Vec<TextRange<Owner<'a>>> {
     let mut out: Vec<TextRange<Owner<'a>>> = Vec::with_capacity(ranges.len());
     let mut ranges = ranges.into_iter().peekable();
-    while let Some(range) = ranges.next() {
+    while let Some(mut range) = ranges.next() {
+        // The space a line break stands for is written as the lines it joins are: emphasis that
+        // runs over the end of a line is one, not one for each line.
+        if range.value.style == TextStyle::default() && text[range.range.clone()].trim().is_empty()
+        {
+            if let (Some(previous), Some(next)) = (out.last(), ranges.peek()) {
+                if previous.value.style == next.value.style
+                    && previous.range.end == range.range.start
+                    && range.range.end == next.range.start
+                {
+                    range.value.style = next.value.style.clone();
+                }
+            }
+        }
         if range.value.target.is_none() && text[range.range.clone()].trim().is_empty() {
             if let (Some(previous), Some(next)) = (out.last_mut(), ranges.peek()) {
                 if previous.value.target.is_some()
@@ -390,7 +403,7 @@ fn coalesce_links<'a>(text: &str, ranges: Vec<TextRange<Owner<'a>>>) -> Vec<Text
                 }
             }
         }
-        out.push(range);
+        push_range(&mut out, range.range, range.value);
     }
     out
 }
