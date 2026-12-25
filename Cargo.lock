@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "unpdf"
-version = "0.64.1"
+version = "0.64.2"
 dependencies = [
  "aes",
  "cbc",
@@ -2636,7 +2636,7 @@ dependencies = [
 
 [[package]]
 name = "unpdf-cli"
-version = "0.64.1"
+version = "0.64.2"
 dependencies = [
  "clap",
  "colored",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "unpdf-wasm"
-version = "0.64.1"
+version = "0.64.2"
 dependencies = [
  "serde_json",
  "unpdf",
