@@ -3828,15 +3828,15 @@ fn turned_links(links: LinkAnnotations, turn: &PageTurn) -> LinkAnnotations {
     links
 }
 
-/// For each of `spans`, the text of the stretch of line it is drawn in, when that is a page
-/// number as a whole.
+/// For each of `spans`, the stretch of line it is drawn in, by number, and its text, when that is
+/// a page number as a whole.
 ///
 /// A producer may draw a line in pieces, down to a letter each, and the last digits of
 /// `Total 1,250,000` are then a run of digits by themselves. Pieces close together on
 /// one baseline are one stretch: a number is a page number only with nothing that close to it.
 /// The words of running heads and feet stand up to four tenths of an em apart, a page number set
 /// in line with them half an em or more.
-fn page_numbers(spans: &[TextSpan]) -> Vec<Option<String>> {
+fn page_numbers(spans: &[TextSpan]) -> Vec<Option<(usize, String)>> {
     /// Pieces this far apart, in ems, stand apart.
     const APART_EM: f32 = 0.42;
     /// The narrowest gap, in ems, that is a space where none is drawn.
@@ -3879,7 +3879,7 @@ fn page_numbers(spans: &[TextSpan]) -> Vec<Option<String>> {
     }
 
     let mut numbers = vec![None; spans.len()];
-    for stretch in stretches {
+    for (at, stretch) in stretches.into_iter().enumerate() {
         let mut text = String::new();
         let mut reach = f32::MAX;
         for &i in &stretch {
@@ -3895,7 +3895,7 @@ fn page_numbers(spans: &[TextSpan]) -> Vec<Option<String>> {
             && (text.chars().all(|c| c.is_ascii_digit()) || is_page_number_pattern(text))
         {
             for i in stretch {
-                numbers[i] = Some(text.to_string());
+                numbers[i] = Some((at, text.to_string()));
             }
         }
     }
@@ -4095,8 +4095,8 @@ fn remove_folio_lines(spans: &mut Vec<TextSpan>, page_box: super::backend::PageB
             }
             let (o0, o1) = o.ink_extent();
             let gap = (o0 - x1).max(x0 - o1);
-            // The other pieces of the number itself stand against it.
-            if numbers[i].is_some() && numbers[j] == numbers[i] && gap < s.font_size {
+            // A piece of the number itself, as each word of `Page 8 of 13` may be.
+            if numbers[i].is_some() && numbers[j] == numbers[i] {
                 return true;
             }
             numbers[j].is_none() && gap >= width * 0.15
@@ -4155,7 +4155,7 @@ fn remove_side_margin_numbers(spans: &mut Vec<TextSpan>, page_box: super::backen
         .iter()
         .map(|n| {
             n.as_ref()
-                .is_some_and(|n| n.len() <= 4 || !n.bytes().all(|b| b.is_ascii_digit()))
+                .is_some_and(|(_, n)| n.len() <= 4 || !n.bytes().all(|b| b.is_ascii_digit()))
         })
         .collect();
     let text: Vec<&TextSpan> = spans
@@ -4238,8 +4238,9 @@ fn remove_side_margin_numbers(spans: &mut Vec<TextSpan>, page_box: super::backen
 ///
 /// Recognised patterns:
 /// - `"- N -"` / `"– N –"` / `"— N —"` (hyphen/dash-surrounded numbers)
-/// - `"Page N"` / `"page N"`
-/// - `"N / M"` or `"N of M"` (fraction-style)
+/// - `"N / M"` or `"N of M"` (which of how many)
+/// - either of `N` and those after the word for a page: `"Page N"`, `"Page N of M"`,
+///   `"Seite N von M"`
 fn is_page_number_pattern(text: &str) -> bool {
     let text = text.trim();
 
@@ -4255,39 +4256,61 @@ fn is_page_number_pattern(text: &str) -> bool {
         }
     }
 
-    // Pattern: "Page N" or "page N"
-    if let Some(rest) = text
-        .strip_prefix("Page ")
-        .or_else(|| text.strip_prefix("page "))
-    {
-        if rest.trim().chars().all(|c| c.is_ascii_digit()) {
-            return true;
+    let number = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let after_word = text
+        .split_once(char::is_whitespace)
+        .and_then(|(word, rest)| {
+            let word = word.to_lowercase();
+            matches!(&*word, "page" | "seite" | "p\u{e1}gina" | "pagina").then(|| rest.trim())
+        });
+    if after_word.is_some_and(number) {
+        return true;
+    }
+
+    let counted = after_word.unwrap_or(text);
+    if let Some((n, m)) = counted.split_once('/') {
+        return number(n.trim()) && number(m.trim());
+    }
+    let words: Vec<&str> = counted.split_whitespace().collect();
+    matches!(words[..], [n, "of" | "von" | "de" | "di" | "sur", m] if number(n) && number(m))
+}
+
+#[cfg(test)]
+mod page_number_tests {
+    use super::is_page_number_pattern;
+
+    #[test]
+    fn a_page_number_may_say_page_and_of_how_many() {
+        for text in [
+            "Page 8 of 13",
+            "page 3 / 4",
+            "Page 3/4",
+            "PAGE 7",
+            "8 of 13",
+            "3 / 4",
+            "- 5 -",
+            "Seite 2 von 9",
+            "P\u{e1}gina 2 de 9",
+            "Pagina 2 di 9",
+            "Page 2 sur 9",
+        ] {
+            assert!(is_page_number_pattern(text), "{text}");
+        }
+        for text in [
+            "Page",
+            "Page of 13",
+            "Page 8 of",
+            "Page 8 of 13 pages read",
+            "Pages 8",
+            "8 von",
+            "Page 13 of 1\u{2013}15",
+            "Homepage 8",
+            "2 die 9",
+            "",
+        ] {
+            assert!(!is_page_number_pattern(text), "{text}");
         }
     }
-
-    // Pattern: "N / M" or "N of M"
-    // Split on whitespace and '/', keep non-empty tokens
-    let tokens: Vec<&str> = text
-        .split(|c: char| c == '/' || c.is_ascii_whitespace())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if tokens.len() == 3
-        && tokens[0].chars().all(|c| c.is_ascii_digit())
-        && (tokens[1] == "of" || tokens[1] == "/")
-        && tokens[2].chars().all(|c| c.is_ascii_digit())
-    {
-        return true;
-    }
-    // "N / M" where slash is surrounded by spaces → tokens = ["N", "M"] after filtering
-    if tokens.len() == 2
-        && tokens[0].chars().all(|c| c.is_ascii_digit())
-        && tokens[1].chars().all(|c| c.is_ascii_digit())
-        && text.contains('/')
-    {
-        return true;
-    }
-
-    false
 }
 
 /// Font information.

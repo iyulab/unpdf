@@ -30,6 +30,17 @@ fn a_folio_in_the_bottom_margin_is_left_out() {
     assert!(!md.contains("362"), "{md}");
 }
 
+/// Each word of the folio is a run of its own, all of one number.
+#[test]
+fn a_folio_that_says_page_and_of_how_many_is_left_out_whole() {
+    let md = markdown(&format!(
+        "{BODY}BT /F1 10 Tf 1 0 0 1 480 60 Tm (Page) Tj 1 0 0 1 505.6 60 Tm (8) Tj \
+         1 0 0 1 513.9 60 Tm (of) Tj 1 0 0 1 525.1 60 Tm (13) Tj ET"
+    ));
+    assert!(md.contains("body text"), "{md}");
+    assert!(!md.contains("Page") && !md.contains("13"), "{md}");
+}
+
 /// A running title at one side and the folio at the other share a baseline.
 #[test]
 fn a_folio_beside_a_running_title_is_left_out() {
