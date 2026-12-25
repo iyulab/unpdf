@@ -8,6 +8,17 @@
   the content stream as it is decoded, so what a page costs follows its size and not the number of its operators. On
   pages of a railway drawing with 12–15 MB of content each, the peak of the process fell from 142–179 MB to 47 MB.
   What is read and drawn is unchanged.
+- **WebAssembly: `withPages(from, to)` throws on a number that is no page number** -- a fraction, a negative number,
+  `NaN`, or one past 4294967295. JavaScript turned `4294967297` and `1.5` into 1, and other pages were read.
+
+### Fixed
+
+- **`Page 8 of 13` is left out like any page number**, and `page 3 / 4`, `Seite 2 von 9` and the same in French,
+  Spanish and Italian. `Page 8` and `8 of 13` were, the two together not. One drawn a word at a time is left out
+  whole where it stands alone in the page's margin.
+- **A ruled table keeps a column that has text in few of its rows**, where one row, such as the totals, fills every
+  column and no row crosses the gaps between them. A table of marks lost most of its columns, and a unit or a rate
+  stood in its neighbor's cell.
 
 ### Documentation
 
