@@ -20,6 +20,12 @@
 - **`Page 8 of 13` is left out like any page number**, and `page 3 / 4`, `Seite 2 von 9` and the same in French,
   Spanish and Italian. `Page 8` and `8 of 13` were, the two together not. One drawn a word at a time is left out
   whole where it stands alone in the page's margin.
+- **The bold and italic text faces of Computer Modern are read as such by their names** (`CMBX12`, `CMTI10`,
+  `SFBX1000`). Where a program had rewritten a document's fonts, nothing else said it: about half of the bold and
+  italic text of such papers came out plain, and section titles in the body's size were not headings.
+- **Emphasis that runs over the end of a line is one**, `*of the ring*` and not `*of the* *ring*`; a word divided at the
+  end of such a line is joined again, as in plain text (`*con- sequence*`).
+- **On a contents page, a section's number and title with its page number is no heading** when set in bold.
 - **A title in bold capitals wrapped after a long line is one heading.** Its first line and the short rest below were
   judged each by its own length, and came out as two headings, or as a heading and a paragraph.
 - **A ruled table keeps a column that has text in few of its rows**, where one row, such as the totals, fills every

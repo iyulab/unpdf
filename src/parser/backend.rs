@@ -4729,13 +4729,14 @@ impl RawFontResolver {
                     .map(|n| String::from_utf8_lossy(n).to_string())
                     .unwrap_or_else(|| "Unknown".to_string());
                 let style = self.declared_style(doc, &font);
+                let (named_bold, named_italic) = tex_font_style(&base_font);
                 // The standard 14 fonts need no descriptor; of them, Courier is fixed-pitch.
                 let fixed_pitch = style.fixed_pitch || is_standard_courier(&base_font);
                 result.push(BackendFontInfo {
                     name: name.clone(),
                     base_font,
-                    bold: style.bold,
-                    italic: style.italic,
+                    bold: style.bold || named_bold,
+                    italic: style.italic || named_italic,
                     fixed_pitch,
                 });
             }
@@ -4791,6 +4792,29 @@ fn cid_width_entries(doc: &RawDocument, cid_font: &RawPdfDict, key: &[u8]) -> Ve
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Whether `base_font` names a bold and an italic text face of Computer Modern, by TeX's names
+/// for them: a family, a code for the shape and the design size (`CMBX12`, `SFTI1000`).
+///
+/// A program that rewrites a document's Type 1 fonts as CFF can leave a descriptor that says
+/// neither (`/ItalicAngle 0`, no weight anywhere), and the name is all that is left. The codes
+/// are those of Computer Modern (Knuth's `cmbx`, `cmti`, ...) and, for the `SF` of CM-Super, of
+/// the European Computer Modern fonts (`ecbx`, `ecti`, ...). The math faces (`CMMI`, `CMBSY`)
+/// are not among them: their letters slant because they are variables, not for emphasis.
+fn tex_font_style(base_font: &str) -> (bool, bool) {
+    let name = base_font.split_once('+').map_or(base_font, |(_, n)| n);
+    let code = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    if !(1..=4).contains(&(name.len() - code.len())) {
+        return (false, false);
+    }
+    match code.to_ascii_uppercase().as_str() {
+        "CMB" | "CMBX" | "CMSSBX" | "SFRB" | "SFBX" | "SFSX" => (true, false),
+        "CMTI" | "CMSL" | "CMSSI" | "CMITT" | "CMSLTT" | "SFTI" | "SFSL" | "SFSI" | "SFIT"
+        | "SFST" => (false, true),
+        "CMBXTI" | "CMBXSL" | "SFBI" | "SFBL" | "SFSO" => (true, true),
+        _ => (false, false),
+    }
 }
 
 /// Whether `base_font` names a standard Courier face (ISO 32000-1 §9.6.2.2), with or without
