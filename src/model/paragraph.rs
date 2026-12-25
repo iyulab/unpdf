@@ -219,10 +219,13 @@ pub struct TextStyle {
     /// Subscript
     pub subscript: bool,
 
-    /// Font name
+    /// The name of the font the text is set in: its `/BaseFont` without a subset tag. `None` for
+    /// a font that has none, for text that is not read off a page, and for a right-to-left block
+    /// set in several fonts.
     pub font_name: Option<String>,
 
-    /// Font size in points
+    /// Font size in points, as shown on the page. `None` for text that is not read off
+    /// a page, and for a right-to-left block set in several fonts.
     pub font_size: Option<f32>,
 
     /// Text color (hex format, e.g., "#FF0000")

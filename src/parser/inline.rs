@@ -5,28 +5,85 @@ use super::link::LinkTarget;
 use super::text_ranges::{push_range, TaggedText, TextRange};
 use crate::model::{InlineContent, Paragraph, TextRun, TextStyle};
 
+/// The font a piece of text is set in, as the page names it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Font<'a> {
+    name: &'a str,
+    size: f32,
+}
+
+impl<'a> Font<'a> {
+    fn of(span: &'a TextSpan) -> Self {
+        // A subset's tag (`ABCDEF+`) names the subset, not the font (ISO 32000-1 9.6.4).
+        let name = match span.font_name.split_once('+') {
+            Some((tag, name)) if tag.len() == 6 && tag.bytes().all(|b| b.is_ascii_uppercase()) => {
+                name
+            }
+            // What the font table lists a font without `/BaseFont` as.
+            _ if span.font_name == "Unknown" => "",
+            _ => &span.font_name,
+        };
+        // Sizes come out of matrix products: what differs past a hundredth of a point is the
+        // arithmetic, and would cut a line set in one size into runs.
+        Self {
+            name,
+            size: (span.font_size * 100.0).round() / 100.0,
+        }
+    }
+}
+
+/// What a range of text carries: the marks it is written with (`style`, whose font fields stay
+/// empty until [`paragraph`] fills them from `font`), its font and the link it belongs to.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Owner {
+pub(crate) struct Owner<'a> {
     style: TextStyle,
+    font: Option<Font<'a>>,
     target: Option<Arc<LinkTarget>>,
 }
 
-pub(crate) type Text = TaggedText<Owner>;
+impl Owner<'_> {
+    /// Whether the two are written alike: the same marks and link, in whatever fonts.
+    fn is_written_as(&self, other: &Self) -> bool {
+        self.style == other.style && self.target == other.target
+    }
 
+    fn run_style(&self) -> TextStyle {
+        TextStyle {
+            font_name: self
+                .font
+                .map(|font| font.name.to_string())
+                .filter(|name| !name.is_empty()),
+            font_size: self.font.map(|font| font.size),
+            ..self.style.clone()
+        }
+    }
+}
+
+pub(crate) type Text<'a> = TaggedText<Owner<'a>>;
+
+/// Add `text` that no span of the page holds: a space or a line break between two. It is set
+/// in the font of what it follows.
 fn insert(output: &mut Text, text: &str, style: TextStyle) {
     let start = output.text.len();
+    let font = output.ranges.last().and_then(|last| last.value.font);
     output.insert(text);
     push_range(
         &mut output.ranges,
         start..output.text.len(),
         Owner {
             style,
+            font,
             target: None,
         },
     );
 }
 
-fn append_span(output: &mut Text, span: &TextSpan, script: Option<ScriptShift>, styled: bool) {
+fn append_span<'a>(
+    output: &mut Text<'a>,
+    span: &'a TextSpan,
+    script: Option<ScriptShift>,
+    styled: bool,
+) {
     let base = if styled {
         TextStyle {
             bold: span.is_bold,
@@ -37,6 +94,7 @@ fn append_span(output: &mut Text, span: &TextSpan, script: Option<ScriptShift>, 
     } else {
         TextStyle::default()
     };
+    let font = Some(Font::of(span));
     let ink_start = span.text.len() - span.text.trim_start().len();
     let ink_end = span.text.trim_end().len();
     let mut at = 0;
@@ -74,7 +132,17 @@ fn append_span(output: &mut Text, span: &TextSpan, script: Option<ScriptShift>, 
             }
         }
         let Some(piece) = span.text.get(at..end).filter(|_| end > at) else {
-            insert(output, &span.text[at..], base);
+            let start = output.text.len();
+            output.text.push_str(&span.text[at..]);
+            push_range(
+                &mut output.ranges,
+                start..output.text.len(),
+                Owner {
+                    style: base,
+                    font,
+                    target: None,
+                },
+            );
             return;
         };
         let start = output.text.len();
@@ -82,13 +150,17 @@ fn append_span(output: &mut Text, span: &TextSpan, script: Option<ScriptShift>, 
         push_range(
             &mut output.ranges,
             start..output.text.len(),
-            Owner { style, target },
+            Owner {
+                style,
+                font,
+                target,
+            },
         );
         at = end;
     }
 }
 
-pub(crate) fn line(line: &TextLine, styled: bool) -> Text {
+pub(crate) fn line(line: &TextLine, styled: bool) -> Text<'_> {
     let baseline = line
         .spans
         .iter()
@@ -126,9 +198,9 @@ pub(crate) fn block(block: &TextBlock) -> Paragraph {
     paragraph(block_text(block, true))
 }
 
-/// The block's text with its ownership ranges. Unstyled keeps only link targets: a heading's
-/// text is written plain (as one without links is), its links still marked.
-fn block_text(block: &TextBlock, styled: bool) -> Text {
+/// The block's text with its ownership ranges. Unstyled keeps only fonts and link targets: a
+/// heading's text is written plain, its links still marked.
+fn block_text(block: &TextBlock, styled: bool) -> Text<'_> {
     let plain = block.text();
     if super::bidi::contains_rtl(&plain)
         && block
@@ -139,6 +211,25 @@ fn block_text(block: &TextBlock, styled: bool) -> Text {
     {
         let mut output = Text::new();
         output.insert(&plain);
+        // The lines are reordered whole, so no piece can be told its span any more: the font is
+        // known where the block is set in one.
+        let mut fonts = block
+            .lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .filter(|s| !s.text.trim().is_empty())
+            .map(Font::of);
+        if let Some(font) = fonts.next().filter(|&font| fonts.all(|f| f == font)) {
+            push_range(
+                &mut output.ranges,
+                0..plain.len(),
+                Owner {
+                    style: TextStyle::default(),
+                    font: Some(font),
+                    target: None,
+                },
+            );
+        }
         return output;
     }
     let breaks = block.hangul_breaks_in_words();
@@ -181,20 +272,16 @@ fn block_text(block: &TextBlock, styled: bool) -> Text {
 }
 
 pub(crate) fn heading(block: &TextBlock, level: u8) -> Paragraph {
-    if block
-        .lines
-        .iter()
-        .flat_map(|l| &l.spans)
-        .all(|s| s.links.is_empty())
-    {
-        return Paragraph::heading(block.text(), level);
-    }
     let mut paragraph = self::paragraph(block_text(block, false));
     paragraph.style.heading_level = Some(level.clamp(1, 6));
     paragraph
 }
 
-pub(crate) fn joined_spans(spans: &[TextSpan], separator: &str, trim_each: bool) -> Text {
+pub(crate) fn joined_spans<'a>(
+    spans: &'a [TextSpan],
+    separator: &str,
+    trim_each: bool,
+) -> Text<'a> {
     let mut output = Text::new();
     for (i, span) in spans.iter().enumerate() {
         if i > 0 {
@@ -215,16 +302,20 @@ pub(crate) fn joined_spans(spans: &[TextSpan], separator: &str, trim_each: bool)
     super::bidi::reorder_tagged(output)
 }
 
-pub(crate) fn joined_lines(lines: &[TextLine], separator: &str, trim_each: bool) -> Text {
+pub(crate) fn joined_lines<'a>(
+    lines: &'a [TextLine],
+    separator: &str,
+    trim_each: bool,
+) -> Text<'a> {
     joined_lines_by(lines, |_| separator, trim_each)
 }
 
 /// [`joined_lines`] with the separator before each line after the first chosen by its index.
-pub(crate) fn joined_lines_by<'a>(
-    lines: &[TextLine],
-    separator: impl Fn(usize) -> &'a str,
+pub(crate) fn joined_lines_by<'a, 's>(
+    lines: &'a [TextLine],
+    separator: impl Fn(usize) -> &'s str,
     trim_each: bool,
-) -> Text {
+) -> Text<'a> {
     let mut output = Text::new();
     for (i, source) in lines.iter().enumerate() {
         if i > 0 {
@@ -244,7 +335,7 @@ pub(crate) fn joined_lines_by<'a>(
     output
 }
 
-pub(crate) fn trim_leaders(text: Text) -> Text {
+pub(crate) fn trim_leaders(text: Text<'_>) -> Text<'_> {
     let kept = super::layout::trim_leaders(&text.text);
     let start = kept.as_ptr() as usize - text.text.as_ptr() as usize;
     text.slice(start..start + kept.len())
@@ -257,6 +348,7 @@ pub(crate) fn paragraph(text: Text) -> Paragraph {
     let mut paragraph = Paragraph::new();
     for TextRange { range, value } in coalesce_links(&text.text, text.ranges) {
         let piece = text.text[range].to_string();
+        let style = value.run_style();
         let inline = value
             .target
             .and_then(|target| target.copy_uri())
@@ -264,14 +356,9 @@ pub(crate) fn paragraph(text: Text) -> Paragraph {
                 text: piece.clone(),
                 url,
                 title: None,
-                style: value.style.clone(),
+                style: style.clone(),
             })
-            .unwrap_or_else(|| {
-                InlineContent::Text(TextRun {
-                    text: piece,
-                    style: value.style,
-                })
-            });
+            .unwrap_or_else(|| InlineContent::Text(TextRun { text: piece, style }));
         paragraph.content.push(inline);
     }
     paragraph
@@ -281,17 +368,22 @@ pub(crate) fn paragraph(text: Text) -> Paragraph {
 /// the reading order puts between them belong to no span. A whitespace-only gap with no target
 /// between two pieces of the same target and style is part of that link's label, so the link
 /// comes out once (`[a changing climate](uri)`) rather than once per word.
-fn coalesce_links(text: &str, ranges: Vec<TextRange<Owner>>) -> Vec<TextRange<Owner>> {
-    let mut out: Vec<TextRange<Owner>> = Vec::with_capacity(ranges.len());
+fn coalesce_links<'a>(text: &str, ranges: Vec<TextRange<Owner<'a>>>) -> Vec<TextRange<Owner<'a>>> {
+    let mut out: Vec<TextRange<Owner<'a>>> = Vec::with_capacity(ranges.len());
     let mut ranges = ranges.into_iter().peekable();
     while let Some(range) = ranges.next() {
         if range.value.target.is_none() && text[range.range.clone()].trim().is_empty() {
             if let (Some(previous), Some(next)) = (out.last_mut(), ranges.peek()) {
                 if previous.value.target.is_some()
-                    && previous.value == next.value
+                    && previous.value.is_written_as(&next.value)
                     && previous.range.end == range.range.start
                     && range.range.end == next.range.start
                 {
+                    if previous.value.font != next.value.font {
+                        // Two runs of one link: the space goes with the first.
+                        previous.range.end = range.range.end;
+                        continue;
+                    }
                     previous.range.end = next.range.end;
                     ranges.next();
                     continue;

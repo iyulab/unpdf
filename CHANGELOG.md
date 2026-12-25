@@ -10,6 +10,10 @@
   What is read and drawn is unchanged.
 - **WebAssembly: `withPages(from, to)` throws on a number that is no page number** -- a fraction, a negative number,
   `NaN`, or one past 4294967295. JavaScript turned `4294967297` and `1.5` into 1, and other pages were read.
+- **The JSON says the font of every run of text**: `font_name` and `font_size` were always `null`, and now hold the
+  font's name without its subset tag and its size in points -- in paragraphs, headings, list items and table cells.
+  A word in another font is a run of its own, so there are more runs (the output grew by 45% over 321 documents).
+  Markdown and plain text are unchanged.
 
 ### Fixed
 
