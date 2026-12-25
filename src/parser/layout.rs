@@ -3128,6 +3128,9 @@ impl<'a> LayoutAnalyzer<'a> {
                 (line.is_all_bold() && line.font_size >= body_size - 0.5 && visible_chars <= 100)
                     .then(|| section_number_depth(trimmed))
                     .flatten()
+                    // On a contents page, a section's number and title with its page number is the
+                    // entry of the section.
+                    .filter(|_| !(lists_contents && ends_in_a_page_number(trimmed)))
             {
                 // A numbered section title in the body face's bold ("5. The dynamics",
                 // "3.1. Status of operations") carries no size signal at all; the section
