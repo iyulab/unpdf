@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **An address broken after a hyphen of its own keeps the hyphen**: `https://example.org/off-` over `by-one.html` came out
+  as `https://example.org/offby-one.html`. A word divided at a line's end is joined as before. An address the
+  typesetter hyphenated now keeps that hyphen; the page does not tell the two apart, a link's target does.
+- **An entry of a contents page without a leader stands alone among entries with one.** A part's title and its page
+  number were joined with the section below them when only the sections have dots, or when two parts start on one page.
+
 ## 0.64.0 — 2026-12-25
 
 ### Added

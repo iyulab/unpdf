@@ -1281,7 +1281,23 @@ fn entry_end(line: &TextLine) -> Option<EntryEnd> {
     })
 }
 
-/// Where an entry of a contents list without leaders ends: the number at the right edge.
+/// The end of `line` as an entry of a contents page whose leader runs up to its page number.
+fn leader_entry_end(line: &TextLine) -> Option<EntryEnd> {
+    let text = line.text();
+    let last = text.split_whitespace().next_back()?;
+    let number = last.trim_start_matches(['.', '…', '·', '‥']);
+    let value = page_number(number).filter(|_| ends_a_contents_entry(&text))?;
+    Some(EntryEnd {
+        number: value,
+        // Where the title ends is not where the leader does.
+        title_right: f32::MIN,
+        right: line.ink_right(),
+        y: line.y,
+        size: line.font_size,
+    })
+}
+
+/// Where an entry of a contents list ends: the number at the right edge.
 #[derive(Clone, Copy)]
 struct EntryEnd {
     number: i32,
@@ -3340,7 +3356,18 @@ impl<'a> LayoutAnalyzer<'a> {
         let rights: Vec<f32> = lines.iter().map(TextLine::ink_right).collect();
         let column_right = rights.iter().copied().fold(f32::MIN, f32::max);
         let entry_ends: Vec<Option<EntryEnd>> = lines.iter().map(entry_end).collect();
-        let entries = contents_entries(&entry_ends);
+        // The parts of a contents page often have no leader where their sections have one: each
+        // stands alone between lines that are entries too.
+        let mixed: Vec<Option<EntryEnd>> = lines
+            .iter()
+            .zip(&entry_ends)
+            .map(|(line, end)| end.or_else(|| leader_entry_end(line)))
+            .collect();
+        let entries: Vec<bool> = contents_entries(&entry_ends)
+            .into_iter()
+            .zip(contents_entries(&mixed))
+            .map(|(alone, among_leaders)| alone || among_leaders)
+            .collect();
 
         for (i, line) in lines.into_iter().enumerate() {
             if i == 0 {
@@ -7751,6 +7778,30 @@ mod tests {
             texts[2].starts_with("A cell") && texts[2].ends_with("33"),
             "{texts:#?}"
         );
+    }
+
+    #[test]
+    fn a_contents_entry_without_a_leader_ends_among_entries_with_one() {
+        let span = |text: &str, x: f32, y: f32| {
+            TextSpan::new(text.to_string(), x, y, 12.0, "Arial-Bold".to_string())
+        };
+        let part = |text: &str, number: &str, y: f32| {
+            TextLine::from_spans(vec![span(text, 72.0, y), span(number, 500.0, y)])
+        };
+        let section = |text: &str, y: f32| {
+            let mut span = span(text, 88.0, y);
+            span.width = 500.0 + 6.672 - 88.0;
+            TextLine::from_spans(vec![span])
+        };
+        let lines = vec![
+            part("1 Introduction", "3", 700.0),
+            part("2 Model architecture and data", "3", 665.0),
+            section("2.1 Quantization . . . . . . . . . . . . . 4", 640.0),
+            section("2.2 Architecture . . . . . . . . . . . . . 4", 625.0),
+        ];
+        let blocks = LayoutAnalyzer::group_lines_into_blocks(lines);
+        let texts: Vec<String> = blocks.iter().map(|b| b.text()).collect();
+        assert_eq!(blocks.len(), 4, "{texts:#?}");
     }
 
     #[test]
