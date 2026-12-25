@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.63.0 — 2026-12-25
+
+About one document in three comes out with different Markdown: nearly always where `*` and `**` stand, from the
+two entries on emphasis below. The text itself changes where a word divided at a line's end is joined.
 
 ### Changed
 

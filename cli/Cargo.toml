@@ -1,6 +1,6 @@
 [package]
 name = "unpdf-cli"
-version = "0.62.1"
+version = "0.63.0"
 edition = "2021"
 authors = ["iyulab"]
 license = "MIT"
@@ -45,7 +45,7 @@ name = "unpdf"
 path = "src/main.rs"
 
 [dependencies]
-unpdf = { version = "0.62.1", path = ".." }
+unpdf = { version = "0.63.0", path = ".." }
 serde_json = "1"
 
 # CLI argument parsing
