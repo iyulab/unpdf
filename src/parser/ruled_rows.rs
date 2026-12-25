@@ -600,6 +600,45 @@ fn open_gaps(
     gaps
 }
 
+/// The gaps no row crosses, where one row has text in every column they make and every column
+/// has text in two rows: a table of marks, whose columns are too sparse for [`column_gaps`],
+/// with its line of totals. Empty where the rows show no such thing.
+fn gaps_of_a_filled_row(rows: &[&TableRowData]) -> Vec<(f32, f32)> {
+    let mut sizes: Vec<f32> = rows
+        .iter()
+        .flat_map(|r| r.spans.iter())
+        .map(|s| s.font_size)
+        .collect();
+    if rows.len() < MIN_FILLED_ROWS || sizes.is_empty() {
+        return Vec::new();
+    }
+    sizes.sort_by(f32::total_cmp);
+    let gaps = open_gaps(rows, sizes[sizes.len() / 2] * COLUMN_GAP_EM, 0, 1);
+    let mut in_column = vec![0usize; gaps.len() + 1];
+    let mut filled = false;
+    for row in rows {
+        let mut columns: Vec<usize> = row
+            .spans
+            .iter()
+            .map(|s| gaps.iter().take_while(|g| s.x >= (g.0 + g.1) / 2.0).count())
+            .collect();
+        columns.sort_unstable();
+        columns.dedup();
+        filled |= columns.len() == in_column.len();
+        for column in columns {
+            in_column[column] += 1;
+        }
+    }
+    if filled && in_column.iter().all(|&n| n >= 2) {
+        gaps
+    } else {
+        Vec::new()
+    }
+}
+
+/// The fewest rows whose gaps are told from the one that fills every column.
+const MIN_FILLED_ROWS: usize = 5;
+
 /// The gaps between a worksheet's header cells ([`is_worksheet`]). Found from the header alone:
 /// with only one row crossing to the right, the scan above lets that row cross and reads the
 /// whole width beside the entries as one open edge.
@@ -768,6 +807,10 @@ fn grid_of(
     if gaps.is_empty() {
         gaps = column_gaps(rows);
     }
+    let filled = gaps_of_a_filled_row(rows);
+    if filled.len() > gaps.len() {
+        gaps = filled;
+    }
     if gaps.is_empty() || rows.len() < 2 || !reads_as_table(rows, &gaps) {
         log::debug!(
             "ruled rows: run y {top:.0}..{bottom:.0} is not a table ({} lines, {} column gaps)",
@@ -895,6 +938,38 @@ mod tests {
             span("200", 300.0, 446.0),
         ];
         (rules, spans)
+    }
+
+    /// A table of marks: each column but the first has a mark in a line or two, and only the
+    /// last line, the totals, has text in all of them. Up to a fifth of the lines may cross a
+    /// gap between columns, and a column marked that seldom was taken for part of one.
+    #[test]
+    fn a_column_with_a_mark_in_few_rows_is_a_column() {
+        let rules = vec![
+            h(500.0, 100.0, 420.0),
+            h(484.0, 100.0, 420.0),
+            h(360.0, 100.0, 420.0),
+        ];
+        let columns = [200.0, 250.0, 300.0, 350.0, 400.0];
+        let mut spans = vec![span("Species", 105.0, 488.0)];
+        for (name, x) in ["East", "West", "Nord", "Sud", "Mid"]
+            .into_iter()
+            .zip(columns)
+        {
+            spans.push(span(name, x, 488.0));
+        }
+        for (row, at) in [0, 1, 0, 2, 0, 1, 3, 0, 4, 1].into_iter().enumerate() {
+            let y = 474.0 - 10.0 * row as f32;
+            spans.push(span("Veenia", 105.0, y));
+            spans.push(span("x", columns[at], y));
+        }
+        spans.push(span("Number", 105.0, 368.0));
+        for x in columns {
+            spans.push(span("3", x, 368.0));
+        }
+        let found = grids(&rule_stacks(&rules), &spans, &[]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].column_count(), 6, "{found:?}");
     }
 
     /// Word draws a table's border in one piece per cell, with a joint a half point wide where
