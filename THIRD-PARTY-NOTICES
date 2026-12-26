@@ -153,7 +153,7 @@ Rust crates
 
 The native libraries, command-line tools and WebAssembly packages built from this
 repository link the crates below, for the targets they are published for.
-Generated from the Cargo.lock with SHA-256 ff65f963c047bc6969d8df42c8ee0c4b69a077c7209df03a1e657d01c5084761.
+Generated from the Cargo.lock with SHA-256 2d48a852f26e0aacb71fb1dfee9c7527ec09134ae61584d43cac52117a61a673.
 
 ------------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
@@ -4132,10 +4132,10 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  unpdf 0.64.2
-  unpdf 0.64.2
-  unpdf 0.64.2
-  unpdf-cli 0.64.2
+  unpdf 0.65.0
+  unpdf 0.65.0
+  unpdf 0.65.0
+  unpdf-cli 0.65.0
   unparser-shared 0.13.1
 
 MIT License
@@ -4165,7 +4165,7 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  unpdf-wasm 0.64.2
+  unpdf-wasm 0.65.0
   windows-link 0.2.1
   windows-sys 0.61.2
 
