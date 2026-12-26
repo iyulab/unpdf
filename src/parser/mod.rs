@@ -37,6 +37,7 @@ mod lab;
 mod lattice;
 mod layout;
 mod link;
+mod numbering;
 mod ocr_gate;
 mod optional_content;
 mod options;

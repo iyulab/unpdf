@@ -22,7 +22,9 @@ A Rust library for extracting content from PDF documents to structured Markdown,
   page shows the break falls inside a word (a space written only at word breaks, or how full a
   justified column's line is)
 - **Page numbers left out**: bare page numbers in the header, the footer or a side margin are not
-  read into the text
+  read into the text. A number beside other words is told from a value (`Total  840`) by the numbers
+  of the pages near it, and `Page::omitted_page_numbers` lists what was left out, with the words
+  that share its line
 - **RTL text support**: Arabic and Hebrew with Unicode BiDi reordering
 - **Form field extraction**: AcroForm fields (text, checkbox, radio, dropdown) with values
 - **Text in annotations**: what a filled field, a text box or a stamp shows is read where it stands on

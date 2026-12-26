@@ -488,6 +488,9 @@ def get_page_stats(
         applied, where running heads and page numbers sit),
         ``omitted_page_number_chars`` (non-whitespace Unicode scalar values removed
         by the page-number filters, including decorations; saturates at 2**32 - 1),
+        ``omitted_page_numbers`` (those page numbers, a list of ``{"text", "line"}``: the
+        number as the page writes it and the other text on its line, which stays in the
+        page; a ``line`` that is the label of a value shows a value taken for a page number),
         ``link_annotations_incomplete`` (a link bound or unresolved URI/text association;
         text and proven links remain unless annotation reading or indexing was incomplete),
         ``clipped_text_runs`` (text the clipping

@@ -1111,7 +1111,7 @@ unparser_shared::export_string_getter!(
     /// "undecodable_content_streams":N,"image_coverage":F,"bilevel_image_coverage":F,
     /// "rotated_text_runs":N,
     /// "invisible_text_chars":N,"painted_text_chars":N,"margin_text_chars":N,
-    /// "omitted_page_number_chars":N,"clipped_text_runs":N,"hidden_layer_text_chars":N,
+    /// "omitted_page_number_chars":N,"omitted_page_numbers":[...],"clipped_text_runs":N,"hidden_layer_text_chars":N,
     /// "link_annotations_incomplete":bool,
     /// "blank_text_runs":N,"ruled_grids":N,"ruled_tables":N,"reading_regions":N,"column_count":N,
     /// "ambiguous_layout_regions":N}`.
@@ -1180,6 +1180,10 @@ unparser_shared::export_string_getter!(
     ///   numbers sit.
     /// - `omitted_page_number_chars`: non-whitespace Unicode scalar values removed by the
     ///   page-number filters, including decorations; saturates at `u32::MAX`.
+    /// - `omitted_page_numbers`: those page numbers, an array of `{"text":S,"line":S}` -- the
+    ///   number as the page writes it and the other text on its line, which stays in the page
+    ///   (`""` when there is none); always present, `[]` when none was left out. A `line` that
+    ///   is the label of a value shows a value taken for a page number.
     /// - `link_annotations_incomplete`: a link bound was reached or supported URI/text
     ///   association was unresolved. Text and proven links remain; incomplete annotation
     ///   reading or indexing clears all page links.
@@ -1246,6 +1250,7 @@ unparser_shared::export_string_getter!(
             "painted_text_chars": page.painted_text_chars,
             "margin_text_chars": page.margin_text_chars,
             "omitted_page_number_chars": page.omitted_page_number_chars,
+            "omitted_page_numbers": page.omitted_page_numbers,
             "link_annotations_incomplete": page.link_annotations_incomplete,
             "clipped_text_runs": page.clipped_text_runs,
             "hidden_layer_text_chars": page.hidden_layer_text_chars,

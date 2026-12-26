@@ -507,13 +507,16 @@ where
     #[cfg(target_arch = "wasm32")]
     let effective_parallel = false;
 
+    // The page numbers of the pages, which tell one another's from a value.
+    let folios = std::sync::Arc::default();
+
     #[cfg(not(target_arch = "wasm32"))]
     if effective_parallel {
         let parse_opts_ref = &parse_opts;
         parse_windowed(
             &targets,
             opts.window_size,
-            |page_num| parse_single_page(backend, page_num, parse_opts_ref),
+            |page_num| parse_single_page(backend, page_num, parse_opts_ref, &folios),
             |page_num, r| {
                 let item = match r {
                     Ok(p) => Ok(p),
@@ -541,7 +544,7 @@ where
 
     if !effective_parallel {
         for &page_num in &targets {
-            let item = match parse_single_page(backend, page_num, &parse_opts) {
+            let item = match parse_single_page(backend, page_num, &parse_opts, &folios) {
                 Ok(p) => Ok(p),
                 Err(e) => {
                     if opts.error_mode == ErrorMode::Strict {

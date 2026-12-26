@@ -287,6 +287,7 @@ pub(crate) fn parse_single_page(
     backend: &dyn PdfBackend,
     page_num: u32,
     options: &ParseOptions,
+    folios: &std::sync::Arc<super::numbering::Folios>,
 ) -> Result<(Page, Vec<Option<HeadingMark>>)> {
     let mut marks = Vec::new();
     let (width, height) = get_page_dimensions_fn(backend, page_num)?;
@@ -301,7 +302,8 @@ pub(crate) fn parse_single_page(
         // its record of whether an unreadable OCR layer was dropped.
         let mut analyzer = super::layout::LayoutAnalyzer::new(backend)
             .with_ocr_suppression(options.suppress_low_confidence_ocr)
-            .with_running_head_omission(options.omit_running_heads);
+            .with_running_head_omission(options.omit_running_heads)
+            .with_folios(folios.clone());
 
         let mut kept = Vec::new();
         let keep = options.keep_text_spans.then_some(&mut kept);
@@ -347,6 +349,7 @@ pub(crate) fn parse_single_page(
         page.painted_text_chars = facts.painted_text_chars;
         page.margin_text_chars = facts.margin_text_chars;
         page.omitted_page_number_chars = facts.omitted_page_number_chars;
+        page.omitted_page_numbers = analyzer.omitted_page_numbers();
         page.clipped_text_runs = facts.clipped_text_runs;
         page.hidden_layer_text_chars = facts.hidden_layer_text_chars;
         page.blank_text_runs = facts.blank_text_runs;

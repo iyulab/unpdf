@@ -15,11 +15,12 @@ use super::clip::{Bounds, ClipTracker};
 use super::heading_levels::{HeadingMark, HeadingSign};
 use super::korean_words::KoreanWords;
 use super::link::{LinkAnnotations, LinkArea, LinkSpanStyle, PageLinks, TextLink};
+use super::numbering::{Folio, Folios};
 use super::page_turn::PageTurn;
 use super::text_ranges::{copy_ranges, push_range};
 use super::text_state::Shift;
 use crate::error::{Error, Result};
-use crate::model::{ImagePlacement, UnreadableFont, UnseenText};
+use crate::model::{ImagePlacement, OmittedPageNumber, UnreadableFont, UnseenText};
 
 /// A text span with position and style information.
 #[derive(Debug, Clone)]
@@ -908,6 +909,10 @@ pub struct LayoutAnalyzer<'a> {
     /// `read_operations`, the reading-order facts each time spans are grouped into lines,
     /// so a re-analysed page reports its last pass.
     page_facts: Cell<PageFacts>,
+    /// The page numbers left out of the page last analysed.
+    omitted: RefCell<Vec<Omitted>>,
+    /// The numbers of the document's pages, shared by the analyzers of its pages.
+    folios: std::sync::Arc<Folios>,
     links: RefCell<Option<PageLinks>>,
 }
 
@@ -1769,6 +1774,8 @@ impl<'a> LayoutAnalyzer<'a> {
             image_placements: RefCell::new(Vec::new()),
             undecodable_content_streams: Cell::new(0),
             page_facts: Cell::new(PageFacts::default()),
+            omitted: RefCell::new(Vec::new()),
+            folios: std::sync::Arc::default(),
             links: RefCell::new(None),
         }
     }
@@ -1783,6 +1790,23 @@ impl<'a> LayoutAnalyzer<'a> {
     pub fn with_running_head_omission(mut self, enabled: bool) -> Self {
         self.omit_running_heads = enabled;
         self
+    }
+
+    /// Share `folios` with the analyzers of the document's other pages.
+    pub(crate) fn with_folios(mut self, folios: std::sync::Arc<Folios>) -> Self {
+        self.folios = folios;
+        self
+    }
+
+    /// The page numbers left out of the page last analysed
+    /// (see [`Page::omitted_page_numbers`](crate::model::Page::omitted_page_numbers)).
+    pub fn omitted_page_numbers(&self) -> Vec<OmittedPageNumber> {
+        self.omitted
+            .borrow()
+            .iter()
+            .filter(|o| !o.in_cell)
+            .map(|o| o.number.clone())
+            .collect()
     }
 
     /// Whether any page analysed so far had its OCR text layer dropped.
@@ -2052,7 +2076,22 @@ impl<'a> LayoutAnalyzer<'a> {
         let pages = self.backend.pages();
         if let Some(&page_id) = pages.get(&page_num) {
             let page_box = self.page_turn(page_id).shown;
-            let mut omitted = filter_header_footer_spans(spans, page_box);
+            self.folios.note(page_num, folios_of(spans, page_box));
+            let count = pages.len() as u32;
+            let count_on = |folio: Folio, enough: usize| {
+                self.folios
+                    .count_on(folio, page_num, count, enough, |p| self.read_folios(p))
+            };
+            let numbering = Numbering {
+                page: page_num,
+                count_on: &count_on,
+            };
+            let numbers =
+                filter_header_footer_spans(spans, page_box, (count > 1).then_some(&numbering));
+            let mut omitted = numbers
+                .iter()
+                .fold(0u32, |n, o| n.saturating_add(o.chars()));
+            self.omitted.borrow_mut().extend(numbers);
             if self.omit_running_heads {
                 omitted = omitted.saturating_add(remove_running_lines(spans, page_box));
             }
@@ -2060,6 +2099,19 @@ impl<'a> LayoutAnalyzer<'a> {
             facts.omitted_page_number_chars =
                 facts.omitted_page_number_chars.saturating_add(omitted);
             self.page_facts.set(facts);
+        }
+    }
+
+    /// The numbers of another page of the document that may be its page number.
+    fn read_folios(&self, page_num: u32) -> Vec<Folio> {
+        let page = LayoutAnalyzer::new(self.backend)
+            .with_ocr_suppression(self.suppress_low_confidence_ocr);
+        match (
+            self.backend.pages().get(&page_num),
+            page.extract_page_spans(page_num),
+        ) {
+            (Some(&id), Ok(spans)) => folios_of(&spans, page.page_turn(id).shown),
+            _ => Vec::new(),
         }
     }
 
@@ -2084,6 +2136,7 @@ impl<'a> LayoutAnalyzer<'a> {
             let there = |s: &TextSpan| s.x == cell.x && s.y == cell.y && s.text == cell.text;
             if !spans.iter().any(there) {
                 returned += cell.text.chars().filter(|c| !c.is_whitespace()).count();
+                self.mark_omitted(&cell, true);
                 spans.push(cell);
             }
         }
@@ -2095,8 +2148,20 @@ impl<'a> LayoutAnalyzer<'a> {
         spans.len() - kept
     }
 
+    /// Say of the number left out that `span` is a piece of whether it stands in a table's cell.
+    fn mark_omitted(&self, span: &TextSpan, in_cell: bool) {
+        for omitted in self.omitted.borrow_mut().iter_mut() {
+            if omitted.pieces.contains(&(span.x, span.y)) {
+                omitted.in_cell = in_cell;
+            }
+        }
+    }
+
     /// Count `spans` as page numbers left out after all: the ruled row that held them made no table.
     pub(crate) fn count_as_page_numbers(&self, spans: &[TextSpan]) {
+        for span in spans {
+            self.mark_omitted(span, false);
+        }
         let chars = spans
             .iter()
             .flat_map(|s| s.text.chars())
@@ -2220,6 +2285,7 @@ impl<'a> LayoutAnalyzer<'a> {
         self.unreadable_fonts.borrow_mut().clear();
         self.damaged_fonts.borrow_mut().clear();
         self.unseen_text.borrow_mut().clear();
+        self.omitted.borrow_mut().clear();
         let mut facts = self.page_facts.get();
         facts.omitted_page_number_chars = 0;
         self.page_facts.set(facts);
@@ -4154,61 +4220,295 @@ fn retain_marked<T>(list: &mut Vec<T>, keep: &[bool]) {
     list.retain(|_| keep.next().is_none_or(|&k| k));
 }
 
-/// Filter out header/footer text spans (page numbers, running headers).
+/// A page number left out of a page, with where its pieces stood.
+struct Omitted {
+    number: OmittedPageNumber,
+    pieces: Vec<(f32, f32)>,
+    /// It is a table's after all: it stands in a cell of a ruled row.
+    in_cell: bool,
+}
+
+impl Omitted {
+    fn chars(&self) -> u32 {
+        let chars = self.number.text.chars().filter(|c| !c.is_whitespace());
+        u32::try_from(chars.count()).unwrap_or(u32::MAX)
+    }
+}
+
+/// How the pages near a page of more than one are numbered.
+struct Numbering<'a> {
+    page: u32,
+    /// Whether so many of the pages near it hold a number that counts on to this one.
+    count_on: &'a dyn Fn(Folio, usize) -> bool,
+}
+
+/// Where `span` stands up the page, as a share of its height.
+fn place_on_page(span: &TextSpan, page_box: super::backend::PageBox) -> f32 {
+    (span.y - page_box.lly) / page_box.height()
+}
+
+/// The other spans on the line of `spans[i]` than those of its own number, from left to right.
+fn beside_number(spans: &[TextSpan], numbers: &[Option<(usize, String)>], i: usize) -> Vec<usize> {
+    let s = &spans[i];
+    let mut beside: Vec<usize> = (0..spans.len())
+        .filter(|&j| {
+            let o = &spans[j];
+            j != i
+                && (numbers[i].is_none() || numbers[j] != numbers[i])
+                && (o.y - s.y).abs() <= s.font_size.max(o.font_size) * LEVEL_EM
+                && !o.text.trim().is_empty()
+        })
+        .collect();
+    beside.sort_by(|&a, &b| spans[a].x.total_cmp(&spans[b].x));
+    beside
+}
+
+/// The numbers of a page that may be its page number, by where they stand: in its margins, and no
+/// other number on their line -- the years over a table's columns count on as well.
+fn folios_of(spans: &[TextSpan], page_box: super::backend::PageBox) -> Vec<Folio> {
+    let (width, height) = (page_box.width(), page_box.height());
+    if width <= 0.0 || height <= 0.0 {
+        return Vec::new();
+    }
+    let numbers = page_numbers(spans);
+    let mut seen = std::collections::HashSet::new();
+    let mut folios = Vec::new();
+    for (i, s) in spans.iter().enumerate() {
+        let Some((stretch, text)) = &numbers[i] else {
+            continue;
+        };
+        let place = place_on_page(s, page_box);
+        let (x0, x1) = s.ink_extent();
+        let in_margin = place <= FOOTER_SHARE
+            || place >= 1.0 - HEADER_SHARE
+            || x1 <= page_box.llx + width * SIDE_MARGIN_SHARE
+            || x0 >= page_box.urx - width * SIDE_MARGIN_SHARE;
+        if !in_margin || !seen.insert(*stretch) {
+            continue;
+        }
+        let value = text
+            .split(|c: char| !c.is_ascii_digit())
+            .find(|t| !t.is_empty())
+            .and_then(|t| t.parse().ok());
+        let only = || {
+            beside_number(spans, &numbers, i)
+                .iter()
+                .all(|&j| numbers[j].is_none())
+        };
+        if let Some(value) = value.filter(|_| only()) {
+            folios.push(Folio { value, place });
+        }
+    }
+    folios
+}
+
+/// Whether the line of `spans[i]`, at the foot of the page, is one more of the lines over it: set
+/// in one size with the two before it, and as far from the last as that is from the one before.
+fn is_next_line(spans: &[TextSpan], i: usize, page_box: super::backend::PageBox) -> bool {
+    /// How far two distances between lines may differ, in ems, and be one.
+    const EVEN_EM: f32 = 0.1;
+
+    let of = &spans[i];
+    let em = of.font_size;
+    if place_on_page(of, page_box) > FOOTER_SHARE {
+        return false;
+    }
+    let mut last = 0.0;
+    let mut advances = [0.0; 2];
+    for advance in &mut advances {
+        let over = spans
+            .iter()
+            .filter(|s| !s.text.trim().is_empty())
+            .map(|s| s.y - of.y)
+            .filter(|d| *d > last + em * LEVEL_EM)
+            .fold(f32::MAX, f32::min);
+        *advance = over - last;
+        last = over;
+    }
+    (advances[0] - advances[1]).abs() <= em * EVEN_EM
+        && spans
+            .iter()
+            .filter(|s| s.y - of.y <= last + em * LEVEL_EM && !s.text.trim().is_empty())
+            .all(|s| (s.font_size - em).abs() <= em * EVEN_EM)
+}
+
+/// Take out of `leaves` the numbers with text on their line that no other page confirms as page
+/// numbers, and count them among the figures of tables' `rows`.
+///
+/// `Total  1740` is set as `Annual Report  17` is, and one page does not tell the value from the
+/// page number. The pages of a document do: its page number is the page's place in the document,
+/// or counts on from the pages near it. A document of one page has its own lines alone to go by:
+/// a line at its foot set as the two over it are, and as far from them as they are from each
+/// other, is one more of them. A number without a word on its line says nothing else than a page number
+/// would, and is one by its place.
+fn keep_values(
+    spans: &[TextSpan],
+    leaves: &mut [bool],
+    rows: &mut [bool],
+    page_box: super::backend::PageBox,
+    numbering: Option<&Numbering>,
+) {
+    if !leaves.contains(&true) {
+        return;
+    }
+    let numbers = page_numbers(spans);
+    for i in 0..spans.len() {
+        let Some((_, text)) = numbers[i].as_ref().filter(|_| leaves[i]) else {
+            continue;
+        };
+        let beside = beside_number(spans, &numbers, i);
+        if beside.is_empty() || !text.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let value = match numbering {
+            None => is_next_line(spans, i, page_box),
+            Some(numbering) => {
+                let only = beside.iter().all(|&j| numbers[j].is_none());
+                let folio = text.parse().ok().filter(|_| only).map(|value| Folio {
+                    value,
+                    place: place_on_page(&spans[i], page_box),
+                });
+                !folio.is_some_and(|f: Folio| {
+                    f.value == u64::from(numbering.page) || (numbering.count_on)(f, 1)
+                })
+            }
+        };
+        if value {
+            for j in (0..spans.len()).filter(|&j| numbers[j] == numbers[i]) {
+                leaves[j] = false;
+                rows[j] = true;
+            }
+        }
+    }
+}
+
+/// Take out of `rows` the number of the page's first or last line that the pages near it count on
+/// to: a running head set close over a table's figures looks like one more row of it.
+fn release_page_numbers(
+    spans: &[TextSpan],
+    rows: &mut [bool],
+    page_box: super::backend::PageBox,
+    numbering: &Numbering,
+) {
+    let numbers = page_numbers(spans);
+    let written = || spans.iter().filter(|s| !s.text.trim().is_empty());
+    let highest = written().map(|s| s.y).fold(f32::MIN, f32::max);
+    let lowest = written().map(|s| s.y).fold(f32::MAX, f32::min);
+    for i in 0..spans.len() {
+        let Some((_, text)) = numbers[i].as_ref().filter(|_| rows[i]) else {
+            continue;
+        };
+        let place = place_on_page(&spans[i], page_box);
+        let level = spans[i].font_size * LEVEL_EM;
+        let outermost = place <= FOOTER_SHARE && spans[i].y <= lowest + level
+            || place >= 1.0 - HEADER_SHARE && spans[i].y >= highest - level;
+        let only = || {
+            beside_number(spans, &numbers, i)
+                .iter()
+                .all(|&j| numbers[j].is_none())
+        };
+        let Some(value) = text.parse().ok().filter(|_| outermost && only()) else {
+            continue;
+        };
+        if (numbering.count_on)(Folio { value, place }, 2) {
+            for j in (0..spans.len()).filter(|&j| numbers[j] == numbers[i]) {
+                rows[j] = false;
+            }
+        }
+    }
+}
+
+/// Take the spans that leave out of `spans`, and out of `rows` with them, and say which numbers
+/// they were in `omitted`.
+fn omit(
+    spans: &mut Vec<TextSpan>,
+    rows: &mut Vec<bool>,
+    leaves: &[bool],
+    omitted: &mut Vec<Omitted>,
+) {
+    if !leaves.contains(&true) {
+        return;
+    }
+    let numbers = page_numbers(spans);
+    let mut told = std::collections::HashSet::new();
+    for i in (0..spans.len()).filter(|&i| leaves[i]) {
+        let Some((stretch, text)) = &numbers[i] else {
+            continue; // An empty span.
+        };
+        if !told.insert(*stretch) {
+            continue;
+        }
+        let beside = beside_number(spans, &numbers, i);
+        omitted.push(Omitted {
+            number: OmittedPageNumber {
+                text: text.clone(),
+                line: stretch_text(spans, &beside),
+            },
+            pieces: (0..spans.len())
+                .filter(|&j| numbers[j] == numbers[i])
+                .map(|j| (spans[j].x, spans[j].y))
+                .collect(),
+            in_cell: false,
+        });
+    }
+    let keep: Vec<bool> = leaves.iter().map(|&l| !l).collect();
+    retain_marked(spans, &keep);
+    retain_marked(rows, &keep);
+}
+
+/// Take a page's numbers out of its text.
 ///
 /// Removes spans in the top/bottom margin that contain only numbers or short
 /// page-number patterns (e.g. "- 3 -", "Page 5", "2 / 10"). A figure of a table's row is kept
-/// wherever the row stands ([`figures_of_rows`]).
-fn filter_header_footer_spans(spans: &mut Vec<TextSpan>, page_box: super::backend::PageBox) -> u32 {
+/// wherever the row stands ([`figures_of_rows`]), and so is a value beside its label where other
+/// pages can tell it from a page number ([`keep_values`]).
+fn filter_header_footer_spans(
+    spans: &mut Vec<TextSpan>,
+    page_box: super::backend::PageBox,
+    numbering: Option<&Numbering>,
+) -> Vec<Omitted> {
     let page_height = page_box.height();
+    let mut omitted = Vec::new();
     if spans.is_empty() || page_height <= 0.0 {
-        return 0;
+        return omitted;
     }
-
-    let chars = |spans: &[TextSpan]| {
-        spans
-            .iter()
-            .flat_map(|span| span.text.chars())
-            .filter(|c| !c.is_whitespace())
-            .count()
-    };
-    let before = chars(spans);
 
     // Define margin regions: top/bottom 5% of page height.
     // PDF Y axis is bottom-up, measured from the page box's lower edge.
     let margin = page_height * 0.05;
     let top_threshold = page_box.ury - margin; // Near the top edge
     let bottom_threshold = page_box.lly + margin; // Near the bottom edge
+    let in_header = |s: &TextSpan| s.y >= top_threshold;
+    let in_footer = |s: &TextSpan| s.y <= bottom_threshold;
 
-    let numbers = page_numbers(spans);
     let mut rows = figures_of_rows(spans, page_box);
+    if let Some(numbering) = numbering {
+        release_page_numbers(spans, &mut rows, page_box, numbering);
+    }
+    let numbers = page_numbers(spans);
+    let mut leaves: Vec<bool> = (0..spans.len())
+        .map(|i| (in_header(&spans[i]) || in_footer(&spans[i])) && numbers[i].is_some() && !rows[i])
+        .collect();
+    keep_values(spans, &mut leaves, &mut rows, page_box, numbering);
     // Whether the page's number stood at its very top, and at its very bottom.
     let mut found = (false, false);
-    let keep: Vec<bool> = spans
-        .iter()
-        .zip(numbers.iter().zip(&rows))
-        .map(|(span, (number, &row))| {
-            let in_header = span.y >= top_threshold;
-            let in_footer = span.y <= bottom_threshold;
-            if !in_header && !in_footer {
-                return true; // Keep spans that are not in the margins
-            }
-            let is_page_num = number.is_some() && !row;
-            found.0 |= is_page_num && in_header;
-            found.1 |= is_page_num && in_footer;
-            // Neither an empty span nor a bare page number.
-            !span.text.trim().is_empty() && !is_page_num
-        })
-        .collect();
-    retain_marked(spans, &keep);
-    retain_marked(&mut rows, &keep);
+    for (s, leaves) in spans.iter().zip(&mut leaves) {
+        found.0 |= *leaves && in_header(s);
+        found.1 |= *leaves && in_footer(s);
+        // Neither an empty span nor a bare page number.
+        *leaves |= (in_header(s) || in_footer(s)) && s.text.trim().is_empty();
+    }
+    omit(spans, &mut rows, &leaves, &mut omitted);
 
     let keep = folio_lines(spans, &rows, page_box, found);
-    retain_marked(spans, &keep);
-    retain_marked(&mut rows, &keep);
+    let mut leaves: Vec<bool> = keep.iter().map(|&k| !k).collect();
+    keep_values(spans, &mut leaves, &mut rows, page_box, numbering);
+    omit(spans, &mut rows, &leaves, &mut omitted);
 
-    remove_side_margin_numbers(spans, &rows, page_box);
-    u32::try_from(before - chars(spans)).unwrap_or(u32::MAX)
+    let mut leaves = side_margin_numbers(spans, &rows, page_box);
+    keep_values(spans, &mut leaves, &mut rows, page_box, numbering);
+    omit(spans, &mut rows, &leaves, &mut omitted);
+    omitted
 }
 
 /// How far, as a share of the page height, a running head or a running foot may sit from the
@@ -4397,7 +4697,7 @@ fn folio_lines(
 /// How far, as a share of the page width, the side margins reach in from the page edges.
 const SIDE_MARGIN_SHARE: f32 = 0.15;
 
-/// Remove page numbers set in a side margin — beside the text rather than above or below
+/// Which of `spans` are page numbers set in a side margin — beside the text rather than above or below
 /// it, as books and reports with a thumb tab or an outer-edge folio do.
 ///
 /// Such a number often shares a baseline with a body line, which then reads it as a word:
@@ -4407,14 +4707,15 @@ const SIDE_MARGIN_SHARE: f32 = 0.15;
 /// section number hanging in the margin beside its heading (its baseline holds bold or larger
 /// text), and line numbers (more than two numbers down one margin). So are the numbers of a
 /// contents list, however short ([`contents_numbers`]), and the figures of a table's column.
-fn remove_side_margin_numbers(
-    spans: &mut Vec<TextSpan>,
+fn side_margin_numbers(
+    spans: &[TextSpan],
     rows: &[bool],
     page_box: super::backend::PageBox,
-) {
+) -> Vec<bool> {
+    let none = vec![false; spans.len()];
     let width = page_box.urx - page_box.llx;
     if spans.len() < 2 || width <= 0.0 {
-        return;
+        return none;
     }
     let extent = |s: &TextSpan| {
         let w = if s.width > 0.0 {
@@ -4438,7 +4739,7 @@ fn remove_side_margin_numbers(
         .map(|(s, _)| s)
         .collect();
     if text.is_empty() {
-        return;
+        return none;
     }
     let left = text.iter().map(|s| extent(s).0).fold(f32::MAX, f32::min);
     let right = text.iter().map(|s| extent(s).1).fold(f32::MIN, f32::max);
@@ -4451,7 +4752,7 @@ fn remove_side_margin_numbers(
         .collect();
     sizes.sort_by(f32::total_cmp);
     let Some(&body) = sizes.get(sizes.len() / 2) else {
-        return;
+        return none;
     };
 
     // -1 for the left margin, 1 for the right, 0 for neither.
@@ -4499,12 +4800,25 @@ fn remove_side_margin_numbers(
         baselines.len()
     };
     let (left_count, right_count) = (down(-1), down(1));
-    let mut i = 0;
-    spans.retain(|_| {
-        let d = sides[i];
-        i += 1;
-        rows[i - 1] || !(d == -1 && left_count <= 2 || d == 1 && right_count <= 2)
-    });
+    // A page number stands in the margin. What ends within the text's own block -- its margin on
+    // the right as wide as the one on the left -- beside words of its line is their value, but for
+    // the lines at the page's head and foot, which are set to the block's width as well.
+    let numbers = page_numbers(spans);
+    let in_block = |i: usize| {
+        let place = place_on_page(&spans[i], page_box);
+        place > FOOTER_SHARE
+            && place < 1.0 - HEADER_SHARE
+            && extent(&spans[i]).1
+                <= page_box.urx - (left - page_box.llx) + spans[i].font_size * 0.5
+            && !beside_number(spans, &numbers, i).is_empty()
+    };
+    sides
+        .iter()
+        .enumerate()
+        .map(|(i, &d)| {
+            !rows[i] && (d == -1 && left_count <= 2 || d == 1 && right_count <= 2 && !in_block(i))
+        })
+        .collect()
 }
 
 /// Return `true` if `text` matches a common page-number decoration pattern.
@@ -7991,6 +8305,13 @@ mod tests {
         spans
     }
 
+    fn omitted_chars(spans: &mut Vec<TextSpan>) -> u32 {
+        filter_header_footer_spans(spans, REPORT_PAGE, None)
+            .iter()
+            .map(Omitted::chars)
+            .sum()
+    }
+
     const REPORT_PAGE: super::super::backend::PageBox = super::super::backend::PageBox {
         llx: 0.0,
         lly: 0.0,
@@ -8018,9 +8339,9 @@ mod tests {
             number("- 12 -", 300.0, 20.0, 8.6),
             number("   ", 400.0, 20.0, 8.6),
         ]);
-        assert_eq!(filter_header_footer_spans(&mut spans, REPORT_PAGE), 10);
+        assert_eq!(omitted_chars(&mut spans), 10);
         assert_eq!(spans.len(), 3);
-        assert_eq!(filter_header_footer_spans(&mut spans, REPORT_PAGE), 0);
+        assert_eq!(omitted_chars(&mut spans), 0);
     }
 
     /// The folio on the outer edge shares a body line's baseline; it goes, as a folio at the
@@ -8061,7 +8382,7 @@ mod tests {
                 let mut spans = margin_page(vec![]);
                 let body = spans.len();
                 spans.extend(in_letters(line, 440.0, y, 9.0, space));
-                filter_header_footer_spans(&mut spans, REPORT_PAGE);
+                filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
                 assert_eq!(joined(&spans[body..]), line.replace(' ', ""), "at {y}");
             }
         }
@@ -8075,7 +8396,7 @@ mod tests {
             let mut spans = margin_page(vec![]);
             let body = spans.len();
             spans.extend(in_letters(line, 300.0, 20.0, 9.0, 0.55));
-            filter_header_footer_spans(&mut spans, REPORT_PAGE);
+            filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
             assert_eq!(joined(&spans[body..]), kept, "{line}");
         }
     }
@@ -8091,7 +8412,7 @@ mod tests {
             spans.push(number(figure, 400.0, y, 11.0));
         }
         spans.extend(extra);
-        filter_header_footer_spans(&mut spans, REPORT_PAGE);
+        filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
         spans[body.min(spans.len())..]
             .iter()
             .map(|s| s.text.clone())
@@ -8127,7 +8448,7 @@ mod tests {
             spans.push(number(label, 57.0, y, 11.0));
             spans.push(number(figure, 400.0, y, 11.0));
         }
-        filter_header_footer_spans(&mut spans, REPORT_PAGE);
+        filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
         assert!(texts(&spans).contains(&"844"), "{:?}", texts(&spans));
     }
 
@@ -8145,7 +8466,7 @@ mod tests {
                 spans.push(number(label, 187.0, y, 9.7));
                 spans.push(number(page, 466.0, y, size));
             }
-            filter_header_footer_spans(&mut spans, REPORT_PAGE);
+            filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
             for page in ["45", "48", "49"] {
                 assert!(texts(&spans).contains(&page), "{page}: {:?}", texts(&spans));
             }
@@ -8183,7 +8504,7 @@ mod tests {
     #[test]
     fn a_run_without_a_place_does_not_hold_up_the_page_numbers() {
         let mut spans = margin_page(vec![number("46", f32::NAN, f32::NAN, 8.6)]);
-        filter_header_footer_spans(&mut spans, REPORT_PAGE);
+        filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
         assert!(spans.len() >= 3);
     }
 
@@ -8193,7 +8514,7 @@ mod tests {
             number("46", 30.0, 546.0, 8.6),
             number("47", 495.0, 546.0, 8.6),
         ]);
-        filter_header_footer_spans(&mut spans, REPORT_PAGE);
+        filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
         assert_eq!(
             texts(&spans),
             [
@@ -8212,7 +8533,7 @@ mod tests {
         heading.width = 40.0;
         heading.width_measured = true;
         let mut spans = margin_page(vec![heading, number("3", 50.0, 600.0, 9.3)]);
-        filter_header_footer_spans(&mut spans, REPORT_PAGE);
+        filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
         assert!(texts(&spans).contains(&"3"));
     }
 
@@ -8224,7 +8545,7 @@ mod tests {
                 .map(|i| number(&(i + 1).to_string(), 40.0, 560.0 - i as f32 * 14.0, 8.6))
                 .collect(),
         );
-        filter_header_footer_spans(&mut spans, REPORT_PAGE);
+        filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
         assert_eq!(texts(&spans).iter().filter(|t| t.len() == 1).count(), 3);
     }
 
@@ -8232,7 +8553,7 @@ mod tests {
     #[test]
     fn a_number_within_the_text_is_kept() {
         let mut spans = margin_page(vec![number("46", 200.0, 518.0, 9.3)]);
-        filter_header_footer_spans(&mut spans, REPORT_PAGE);
+        filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
         assert!(texts(&spans).contains(&"46"));
     }
 

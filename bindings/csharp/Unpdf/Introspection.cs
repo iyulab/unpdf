@@ -323,6 +323,13 @@ public sealed class PageStats
     public uint OmittedPageNumberChars { get; init; }
 
     /// <summary>
+    /// The page numbers left out of the text, each with what else its line says. Empty when
+    /// none was.
+    /// </summary>
+    [JsonPropertyName("omitted_page_numbers")]
+    public IReadOnlyList<OmittedPageNumber> OmittedPageNumbers { get; init; } = System.Array.Empty<OmittedPageNumber>();
+
+    /// <summary>
     /// A link resource bound was reached or supported URI/text association was unresolved.
     /// Text and proven links remain; incomplete annotation reading or indexing clears links.
     /// </summary>
@@ -401,6 +408,21 @@ public sealed class UnseenText
     /// <summary>The text.</summary>
     [JsonPropertyName("text")]
     public string Text { get; init; } = "";
+}
+
+/// <summary>A page number left out of a page's text.</summary>
+public sealed class OmittedPageNumber
+{
+    /// <summary>The number as the page writes it: <c>17</c>, <c>- 17 -</c>, <c>Page 17 of 20</c>.</summary>
+    [JsonPropertyName("text")]
+    public string Text { get; init; } = "";
+
+    /// <summary>
+    /// The other text on its line, which stays in the page: a running head or foot, or the label
+    /// of a value taken for a page number. Empty when there is none.
+    /// </summary>
+    [JsonPropertyName("line")]
+    public string Line { get; init; } = "";
 }
 
 /// <summary>

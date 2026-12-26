@@ -30,6 +30,17 @@ pub struct UnreadableFont {
     pub codes: u32,
 }
 
+/// A page number left out of a page's text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OmittedPageNumber {
+    /// The number as the page writes it: `17`, `- 17 -`, `Page 17 of 20`.
+    pub text: String,
+
+    /// The other text on its line, which stays in the page: a running head or foot, or the label
+    /// of a value taken for a page number. Empty when there is none.
+    pub line: String,
+}
+
 /// Text of a page that a viewer does not show, with why. The OCR layer of a scan -- a page an image
 /// covers and nearly all of whose text is unseen -- is not listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +246,13 @@ pub struct Page {
     /// text runs; saturates at `u32::MAX`. Omitted from JSON when 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub omitted_page_number_chars: u32,
+
+    /// The page numbers left out, each with what else its line says, to check that none was a
+    /// value. The running heads and feet `ParseOptions::omit_running_heads` leaves out are not
+    /// among them. Omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted_page_numbers: Vec<OmittedPageNumber>,
+
     /// A link bound or unsupported text association limited URI preservation. Text and
     /// proven links remain; unread annotations or incomplete indexing clear all page links.
     /// Missing means false.
@@ -328,6 +346,7 @@ impl Page {
             painted_text_chars: 0,
             margin_text_chars: 0,
             omitted_page_number_chars: 0,
+            omitted_page_numbers: Vec::new(),
             link_annotations_incomplete: false,
             clipped_text_runs: 0,
             hidden_layer_text_chars: 0,

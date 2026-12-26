@@ -82,6 +82,7 @@ fn page_stats_distinguishes_image_only_page() {
         assert_eq!(v["reading_regions"], 0);
         assert_eq!(v["column_count"], 0);
         assert_eq!(v["unseen_text"], serde_json::json!([]));
+        assert_eq!(v["omitted_page_numbers"], serde_json::json!([]));
         for key in [
             "rotated_text_runs",
             "fill_op_count",
@@ -141,6 +142,11 @@ fn page_stats_reports_omitted_page_number_chars() {
         let json = take_string(unpdf_page_stats(doc, 1));
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["omitted_page_number_chars"], 2, "{json}");
+        assert_eq!(
+            value["omitted_page_numbers"],
+            serde_json::json!([{ "text": "12", "line": "" }]),
+            "{json}"
+        );
         unpdf_free_document(doc);
     }
 }

@@ -2,8 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A page lists the page numbers it leaves out**: `Page::omitted_page_numbers`, `omitted_page_numbers` in the page
+  statistics of the C ABI, C# and Python and in the JSON. Each has the number as the page writes it, `text`, and what
+  else its line says, `line`, which stays in the page: a running head, or the label of a value taken for a page number.
+
+### Changed
+
+- `Page` has a new field, `omitted_page_numbers`. A `Page` built field by field needs it.
+
 ### Fixed
 
+- **A value beside its label is no page number.** `Total  840` as the first line of a page, the last row of a table that
+  began on the page before, and `Total  1740` as the last line of one lost their number. A number with other words on its
+  line is now left out only where it is the page's place in the document or counts on from the numbers of the pages near
+  it, at their height. In a document of one page a line at the foot, set and spaced as the two over it are, keeps its
+  number; one set apart from them is still read as a running foot. A number alone on its line is left out as before.
+- **A number at the end of a line of the text block is not in the margin beside it**, however short the page's other
+  lines are.
+- **A running head's number over a table's column of figures is left out** where the pages near it count on to it. It was
+  taken for a figure of the table.
 - **A table without rules keeps its amounts when sums or a list stand under it.** Sums fill two cells of a row and the
   items of a list none of the table's, and counted among its rows they made the whole of it no table: its rows ran
   together in one paragraph, and its last column came after everything else on the page. Such rows no longer speak

@@ -306,7 +306,8 @@ char* unpdf_get_extraction_quality(const UnpdfDocument* doc);
  *  "undecodable_content_streams":N,"image_coverage":F,"bilevel_image_coverage":F,
  *  "rotated_text_runs":N,
  *  "invisible_text_chars":N,"painted_text_chars":N,"margin_text_chars":N,
- *  "omitted_page_number_chars":N,"link_annotations_incomplete":bool,
+ *  "omitted_page_number_chars":N,"omitted_page_numbers":[{"text":S,"line":S}],
+ *  "link_annotations_incomplete":bool,
  *  "clipped_text_runs":N,"hidden_layer_text_chars":N,"blank_text_runs":N,
  *  "ruled_grids":N,"ruled_tables":N,
  *  "reading_regions":N,"column_count":N,"ambiguous_layout_regions":N}
@@ -350,6 +351,9 @@ char* unpdf_get_extraction_quality(const UnpdfDocument* doc);
  * heads and page numbers sit.
  * omitted_page_number_chars counts non-whitespace Unicode scalar values removed
  * by the page-number filters, including decorations; saturates at UINT32_MAX.
+ * omitted_page_numbers lists them: the number as the page writes it, and the
+ * other text on its line, which stays in the page ("" when there is none). A
+ * line that is the label of a value shows a value taken for a page number.
  * link_annotations_incomplete means a link bound was reached or supported URI/text
  * association was unresolved: text and proven links remain, unless incomplete
  * annotation reading or indexing made their overlap priority unknown.

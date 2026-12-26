@@ -22,6 +22,53 @@ fn parse_page(content: &str) -> Page {
 const BODY: &str = "BT /F1 11 Tf 72 700 Td (A paragraph of body text on the page.) Tj ET\n\
                     BT /F1 11 Tf 72 686 Td (It goes on for a second line.) Tj ET\n";
 
+/// A document of a page for each of `contents`.
+fn pages_pdf(contents: &[String]) -> Vec<u8> {
+    let font_id = 3 + 2 * contents.len();
+    let kids: String = (0..contents.len())
+        .map(|i| format!("{} 0 R ", 3 + 2 * i))
+        .collect();
+    let mut objects = vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        format!("<</Type/Pages/Kids[{kids}]/Count {}>>", contents.len()).into_bytes(),
+    ];
+    for (i, content) in contents.iter().enumerate() {
+        objects.push(
+            format!(
+                "<</Type/Page/Parent 2 0 R{LETTER}/Resources<</Font<</F1 {font_id} 0 R>>>>/Contents {} 0 R>>",
+                4 + 2 * i
+            )
+            .into_bytes(),
+        );
+        objects.push(stream_object(
+            &format!("<</Length {}>>", content.len()),
+            content.as_bytes(),
+        ));
+    }
+    objects.push(b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_vec());
+    assemble(objects)
+}
+
+/// `text` at `x`, `y`, set in `size` points.
+fn at(x: u32, y: u32, size: u32, text: &str) -> String {
+    format!("BT /F1 {size} Tf {x} {y} Td ({text}) Tj ET\n")
+}
+
+/// What each page says was left out: the number, and the rest of its line.
+fn omitted(contents: &[String]) -> Vec<Vec<(String, String)>> {
+    let document = unpdf::parse_bytes(&pages_pdf(contents)).expect("parses");
+    document
+        .pages
+        .iter()
+        .map(|p| {
+            p.omitted_page_numbers
+                .iter()
+                .map(|n| (n.text.clone(), n.line.clone()))
+                .collect()
+        })
+        .collect()
+}
+
 /// A folio 9% above the bottom edge — inside the page's margin, outside the 5% band.
 #[test]
 fn a_folio_in_the_bottom_margin_is_left_out() {
@@ -196,26 +243,7 @@ fn batch_and_streaming_keep_each_pages_omission_count() {
         BODY.to_string(),
         "BT /F1 10 Tf 500 20 Td (362) Tj ET".to_string(),
     ];
-    let font_id = 3 + 2 * content.len();
-    let mut objects = vec![
-        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
-        b"<</Type/Pages/Kids[3 0 R 5 0 R 7 0 R]/Count 3>>".to_vec(),
-    ];
-    for (i, content) in content.iter().enumerate() {
-        objects.push(
-            format!(
-                "<</Type/Page/Parent 2 0 R{LETTER}/Resources<</Font<</F1 {font_id} 0 R>>>>/Contents {} 0 R>>",
-                4 + 2 * i
-            )
-            .into_bytes(),
-        );
-        objects.push(stream_object(
-            &format!("<</Length {}>>", content.len()),
-            content.as_bytes(),
-        ));
-    }
-    objects.push(b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_vec());
-    let parser = unpdf::PdfParser::from_bytes(&assemble(objects)).unwrap();
+    let parser = unpdf::PdfParser::from_bytes(&pages_pdf(&content)).unwrap();
     let document = parser.parse().unwrap();
     let expected = [2, 0, 3];
     let counts: Vec<_> = document
@@ -266,4 +294,137 @@ fn a_folio_alone_in_a_row_of_the_pages_frame_is_left_out() {
          BT /F1 10 Tf 420 30 Td (17) Tj ET"
     ));
     assert_eq!(page.omitted_page_number_chars, 2);
+}
+
+fn left_out(text: &str, line: &str) -> Vec<(String, String)> {
+    vec![(text.to_string(), line.to_string())]
+}
+
+/// The last row of a table, alone at the head of the next page: `Total` is not a running head.
+#[test]
+fn a_value_beside_its_label_at_the_head_of_a_page_is_kept() {
+    let table = [("Part A", "704"), ("Part B", "401"), ("Part C", "334")];
+    let first: String = table
+        .iter()
+        .zip([88, 72, 56])
+        .map(|((name, n), y)| at(72, y, 11, name) + &at(520, y, 11, n))
+        .collect();
+    let last = at(72, 735, 11, "Total") + &at(520, 735, 11, "840");
+    for after in ["", BODY] {
+        let contents = [format!("{BODY}{first}"), format!("{last}{after}")];
+        let document = unpdf::parse_bytes(&pages_pdf(&contents)).unwrap();
+        for value in ["704", "401", "334"] {
+            assert!(document.pages[0].plain_text().contains(value), "{value}");
+        }
+        let text = document.pages[1].plain_text();
+        assert!(text.contains("Total") && text.contains("840"), "{text}");
+        assert!(document
+            .pages
+            .iter()
+            .all(|p| p.omitted_page_numbers.is_empty()));
+    }
+}
+
+/// A running head with its number: beside the same words on each page a number that counts on.
+#[test]
+fn a_number_beside_a_running_head_is_left_out_and_listed_with_it() {
+    let page = |number: u32| {
+        at(72, 735, 9, "Annual report") + &at(520, 735, 9, &number.to_string()) + BODY
+    };
+    let contents: Vec<String> = [212, 213, 214].map(page).to_vec();
+    assert_eq!(
+        omitted(&contents),
+        ["212", "213", "214"].map(|n| left_out(n, "Annual report"))
+    );
+    // The numbers of pages that do not follow one another say nothing of the kind.
+    let contents: Vec<String> = [212, 340, 97].map(page).to_vec();
+    assert_eq!(omitted(&contents), [vec![], vec![], vec![]]);
+    // The page's place in the document does, though no other page has a number.
+    let contents = [BODY.to_string(), page(2)];
+    assert_eq!(omitted(&contents), [vec![], left_out("2", "Annual report")]);
+}
+
+/// The years over a table's columns count on from page to page as page numbers do.
+#[test]
+fn the_years_at_the_head_of_every_page_are_kept() {
+    let head = at(72, 735, 9, "Item") + &at(300, 735, 9, "2023") + &at(420, 735, 9, "2024");
+    let contents = vec![format!("{head}{BODY}"); 3];
+    assert!(omitted(&contents).iter().all(Vec::is_empty));
+}
+
+/// A running head's number over a table's column is no row of the table.
+#[test]
+fn a_page_number_in_line_with_a_column_under_it_is_left_out() {
+    let page = |number: u32| {
+        let rows: String = [("Alpha", "41"), ("Beta", "57"), ("Gamma", "63")]
+            .iter()
+            .zip([718, 702, 686])
+            .map(|((name, n), y)| at(72, y, 10, name) + &at(520, y, 10, n))
+            .collect();
+        at(72, 735, 10, "Annual report") + &at(520, 735, 10, &number.to_string()) + &rows
+    };
+    let contents: Vec<String> = [12, 13, 14].map(page).to_vec();
+    assert_eq!(
+        omitted(&contents),
+        ["12", "13", "14"].map(|n| left_out(n, "Annual report"))
+    );
+}
+
+/// The only line of the page as wide as its text block ends in a value: within the block, not in
+/// the margin beside it.
+#[test]
+fn a_value_at_the_end_of_a_line_of_the_text_block_is_kept() {
+    let page = parse_page(&format!(
+        "{BODY}{}{}",
+        at(72, 640, 11, "Total"),
+        at(520, 640, 11, "1740")
+    ));
+    assert!(page.plain_text().contains("1740"), "{}", page.plain_text());
+    assert!(page.omitted_page_numbers.is_empty());
+}
+
+/// A number alone on its line is a page number by its place, and is listed without a line.
+#[test]
+fn a_number_alone_on_its_line_is_listed() {
+    let contents = [
+        format!("{BODY}{}", at(300, 20, 10, "- 7 -")),
+        format!("{BODY}{}", at(300, 20, 10, "31")),
+    ];
+    assert_eq!(
+        omitted(&contents),
+        [left_out("- 7 -", ""), left_out("31", "")]
+    );
+}
+
+/// A number returned to a ruled table is not left out.
+#[test]
+fn a_number_in_a_ruled_row_is_not_listed() {
+    let page = parse_page(&format!(
+        "{BODY}0.5 w 72 42 m 372 42 l S 72 22 m 372 22 l S 72 62 m 372 62 l S \
+         72 22 m 72 62 l S 222 22 m 222 62 l S 372 22 m 372 62 l S \
+         BT /F1 10 Tf 78 48 Td (Outlet) Tj ET BT /F1 10 Tf 228 48 Td (open) Tj ET \
+         BT /F1 10 Tf 78 28 Td (Bypass) Tj ET BT /F1 10 Tf 228 28 Td (6) Tj ET"
+    ));
+    assert!(page.plain_text().contains('6'));
+    assert!(
+        page.omitted_page_numbers.is_empty(),
+        "{:?}",
+        page.omitted_page_numbers
+    );
+}
+
+/// On the only page of a document, the last of evenly set lines is one of them, a foot set apart
+/// or in another size is not.
+#[test]
+fn a_value_on_the_last_of_the_pages_even_lines_is_kept() {
+    let lines: String = [150, 130, 110]
+        .map(|y| at(72, y, 11, "Return goods apart."))
+        .concat();
+    let with = |y, size| {
+        let foot = at(72, y, size, "Total") + &at(520, y, size, "1740");
+        parse_page(&format!("{BODY}{lines}{foot}")).plain_text()
+    };
+    assert!(with(90, 11).contains("1740"));
+    assert!(!with(80, 11).contains("1740"));
+    assert!(!with(90, 8).contains("1740"));
 }

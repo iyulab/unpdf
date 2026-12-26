@@ -54,8 +54,9 @@ pub use detect::{detect_format_from_path, is_pdf};
 pub use error::{Error, ErrorKind, Result};
 pub use model::{
     Alignment, Block, Document, ExtractionQuality, FieldType, FieldValue, FormField, InlineContent,
-    ListInfo, Metadata, Outline, Page, Paragraph, ParagraphStyle, QualityAccumulator, Resource,
-    ResourceType, Table, TableCell, TableRow, TextRun, TextStyle, UnreadableFont,
+    ListInfo, Metadata, OmittedPageNumber, Outline, Page, Paragraph, ParagraphStyle,
+    QualityAccumulator, Resource, ResourceType, Table, TableCell, TableRow, TextRun, TextStyle,
+    UnreadableFont,
 };
 pub use parser::{ErrorMode, PageStreamOptions, ParseEvent, ParseOptions, PdfParser};
 #[cfg(feature = "ai")]

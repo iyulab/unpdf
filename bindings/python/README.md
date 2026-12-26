@@ -156,7 +156,10 @@ photograph), `rotated_text_runs`, `invisible_text_chars` / `painted_text_chars`
 (characters drawn in a rendering mode that paints nothing, still counted when
 the OCR layer was dropped, and in one that paints them), `margin_text_chars`
 (painted characters in the top or bottom tenth of the page, where running heads
-and page numbers sit), `clipped_text_runs` (text the clipping path hides),
+and page numbers sit), `omitted_page_numbers` (the page numbers left out of the
+text, `{"text", "line"}` each: the number and the other words on its line, which
+stay in the text — a `line` like `Total` shows a value taken for a page number),
+`clipped_text_runs` (text the clipping path hides),
 `hidden_layer_text_chars` (characters of text in layers the document leaves off,
 left out unless `include_hidden_layers` is set), `unseen_text` (text a viewer
 does not show although it is in the page's text, for the caller to judge:

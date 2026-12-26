@@ -64,6 +64,7 @@ public class IntrospectionTests
         using var doc = UnpdfDocument.ParseBytes(
             PdfFixtures.TextPdf("BT /F1 10 Tf 290 20 Td (Page 12) Tj ET\n"));
         Assert.Equal(6u, doc.GetPageStats(1).OmittedPageNumberChars);
+        Assert.Equal(6, doc.GetPageStats(1).OmittedPageNumbers.Sum(n => n.Text.Count(c => c != ' ')));
         Assert.Contains("Hello World", doc.PlainText());
         Assert.DoesNotContain("Page 12", doc.PlainText());
     }
