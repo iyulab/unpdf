@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A table without rules keeps its amounts when sums or a list stand under it.** Sums fill two cells of a row and the
+  items of a list none of the table's, and counted among its rows they made the whole of it no table: its rows ran
+  together in one paragraph, and its last column came after everything else on the page. Such rows no longer speak
+  against the rows above them.
+- **The labels over such a table and the sums under it are rows of it.** Labels centred over their columns begin at none
+  of them, and were left out as a line of text; the names of the sums and the sums themselves were read as two columns.
+  A line right above the table with one label over each column is now its header, and a line right under it that holds a
+  name and a figure flush with the last column's figures is its last row.
+
 ## 0.64.2 — 2026-12-26
 
 ### Fixed

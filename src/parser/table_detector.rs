@@ -282,7 +282,8 @@ impl TableDetector {
         let mut used_span_indices: std::collections::HashSet<usize> =
             std::collections::HashSet::new();
 
-        for (start_row, end_row) in table_regions {
+        let mut waiting: std::collections::VecDeque<(usize, usize)> = table_regions.into();
+        while let Some((start_row, end_row)) = waiting.pop_front() {
             let table_rows: Vec<TableRowData> = rows[start_row..=end_row].to_vec();
 
             if table_rows.is_empty() {
@@ -355,6 +356,16 @@ impl TableDetector {
                     log::debug!(
                         "TableDetector: skipping region [{start_row}..{end_row}] — {reason}"
                     );
+                    // What stands under a table -- its sums, a list of terms -- fills few of its
+                    // columns, and counted among its rows speaks against the grid above it.
+                    let kept = self.rows_over_the_foot(&rows[start_row..=end_row]);
+                    if start_row + kept <= end_row {
+                        let shorter = (start_row, start_row + kept - 1);
+                        if local {
+                            local_regions.insert(shorter);
+                        }
+                        waiting.push_front(shorter);
+                    }
                     continue;
                 }
 
@@ -402,6 +413,10 @@ impl TableDetector {
             self.read_placed_grid(&grid, starts, &mut detected_tables, &mut used_span_indices);
         }
 
+        for table in &mut detected_tables {
+            take_in_head_and_sums(table, &rows, &mut used_span_indices);
+        }
+
         // Return unused spans
         let unused_spans: Vec<TextSpan> = spans
             .into_iter()
@@ -411,6 +426,26 @@ impl TableDetector {
             .collect();
 
         (detected_tables, unused_spans)
+    }
+
+    /// How many of a region's rows are left without the ones at its foot that are no rows of cells:
+    /// items of a list, and sums ([`is_sum_row`]). All of them when too few rows of three cells or
+    /// more would be left to be a table.
+    fn rows_over_the_foot(&self, rows: &[TableRowData]) -> usize {
+        let mut kept = rows.len();
+        while kept > self.config.min_rows {
+            let (over, last) = (&rows[..kept - 1], &rows[kept - 1]);
+            if !is_list_item(last) && !is_sum_row(last, over) {
+                break;
+            }
+            kept -= 1;
+        }
+        let rows_of_cells = rows[..kept].iter().filter(|r| separated_runs(r) >= 3);
+        if rows_of_cells.count() >= self.config.min_rows {
+            kept
+        } else {
+            rows.len()
+        }
     }
 
     /// Take the rows of a placed grid (see [`placed_grids`]) for a table where the search by
@@ -2443,22 +2478,169 @@ fn join_wrapped_rows(rows: Vec<TableRowData>, starts: &[usize]) -> Vec<TableRowD
 /// (a quarter to a third of the size) does not, and a tight table column gap (two-thirds
 /// of the size, measured) still does.
 fn separated_runs(row: &TableRowData) -> usize {
+    runs_of(row).len()
+}
+
+/// A run of text in a row: where it starts and ends, and what it says.
+struct Run {
+    left: f32,
+    right: f32,
+    text: String,
+}
+
+/// The runs of text [`separated_runs`] counts, from left to right.
+fn runs_of(row: &TableRowData) -> Vec<Run> {
     let mut spans: Vec<&TextSpan> = row.spans.iter().collect();
     spans.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
-    let mut runs = 0;
-    let mut previous_end: Option<f32> = None;
+    let mut runs: Vec<Run> = Vec::new();
     for span in spans {
-        let separated = match previous_end {
-            None => true,
-            Some(end) => span.x - end > span.font_size * CELL_GAP_EM,
-        };
-        if separated {
-            runs += 1;
-        }
         let end = span.x + span.width;
-        previous_end = Some(previous_end.map_or(end, |p| p.max(end)));
+        match runs.last_mut() {
+            Some(run) if span.x - run.right <= span.font_size * CELL_GAP_EM => {
+                run.right = run.right.max(end);
+                run.text.push(' ');
+                run.text.push_str(span.text.trim());
+            }
+            _ => runs.push(Run {
+                left: span.x,
+                right: end,
+                text: span.text.trim().to_string(),
+            }),
+        }
     }
     runs
+}
+
+/// Whether a cell holds a figure and nothing else: digits with their separators, sign, currency
+/// or per cent sign.
+fn is_figure(text: &str) -> bool {
+    text.chars().any(|c| c.is_ascii_digit())
+        && text.chars().all(|c| {
+            c.is_ascii_digit() || c.is_whitespace() || ",.'-−()+%$€£¥₩￦원円元".contains(c)
+        })
+}
+
+/// Whether a row is one item of a list: its marker, and one run of text after it. A bare number is
+/// no marker here -- it numbers the rows of a table as well.
+fn is_list_item(row: &TableRowData) -> bool {
+    match runs_of(row).as_slice() {
+        [marker, _] => {
+            is_bullet_marker(&marker.text)
+                || (is_number_marker(&marker.text) && marker.text.parse::<u32>().is_err())
+        }
+        _ => false,
+    }
+}
+
+/// How far apart the ends of figures set flush right may lie.
+const FLUSH_EDGE: f32 = 1.5;
+
+/// Whether `row` gives a sum of the rows `over` it: a name, and one figure that ends where the
+/// figures of their last column do.
+fn is_sum_row(row: &TableRowData, over: &[TableRowData]) -> bool {
+    let runs = runs_of(row);
+    let [name, sum] = runs.as_slice() else {
+        return false;
+    };
+    if is_figure(&name.text) || !name.text.chars().any(char::is_alphabetic) || !is_figure(&sum.text)
+    {
+        return false;
+    }
+    let edge = over
+        .iter()
+        .flat_map(|r| &r.spans)
+        .map(|s| s.x + s.width)
+        .fold(f32::MIN, f32::max);
+    let flush = over
+        .iter()
+        .filter(|r| {
+            runs_of(r).last().is_some_and(|last| {
+                is_figure(&last.text) && (last.right - edge).abs() <= FLUSH_EDGE
+            })
+        })
+        .count();
+    flush >= 2 && (sum.right - edge).abs() <= FLUSH_EDGE
+}
+
+/// Whether `row` names the columns of the rows under it: as many labels as there are columns, each
+/// over a column of its own, over a first row that holds figures and so is no header itself.
+fn heads_the_columns(row: &TableRowData, columns: &[f32], under: &[TableRowData]) -> bool {
+    let labels = runs_of(row);
+    if columns.len() < 3
+        || labels.len() != columns.len()
+        || labels.iter().any(|label| {
+            !label.text.chars().any(char::is_alphabetic)
+                || label.text.split_whitespace().count() > HEADER_MAX_WORDS
+        })
+        || !under
+            .first()
+            .is_some_and(|first| runs_of(first).iter().any(|run| is_figure(&run.text)))
+    {
+        return false;
+    }
+    let right = region_bounds(under).3;
+    labels.iter().enumerate().all(|(i, label)| {
+        let middle = (label.left + label.right) / 2.0;
+        let end = columns.get(i + 1).copied().unwrap_or(right + FLUSH_EDGE);
+        columns[i] <= middle && middle < end
+    })
+}
+
+/// Give a table the row of labels right above it ([`heads_the_columns`]) and the sums right under
+/// it ([`is_sum_row`]) that the search left out: labels centred over their columns start at none of
+/// them, and a sum fills two cells of the row. Left outside, the names of the sums and the sums
+/// themselves are read as two columns of text.
+fn take_in_head_and_sums(
+    table: &mut DetectedTable,
+    rows: &[TableRowData],
+    used: &mut std::collections::HashSet<usize>,
+) {
+    // How many times the widest step between the table's rows the step to one more may be.
+    const STEP: f32 = 1.5;
+    let place = |row: &TableRowData| {
+        let source = row.sources.first()?;
+        rows.iter().position(|r| r.sources.contains(source))
+    };
+    let (Some(first), Some(last)) = (
+        table.rows.first().and_then(place),
+        table.rows.last().and_then(place),
+    ) else {
+        return;
+    };
+    let step = table
+        .rows
+        .windows(2)
+        .map(|w| (w[0].y - w[1].y).abs())
+        .fold(0.0, f32::max)
+        * STEP;
+    let body = table.rows.len();
+    let is_free = |row: &TableRowData, used: &std::collections::HashSet<usize>| {
+        !row.sources.iter().any(|i| used.contains(i))
+    };
+    let mut bottom = table.bottom_y;
+    for row in rows.iter().skip(last + 1) {
+        if (bottom - row.y).abs() > step
+            || !is_free(row, used)
+            || !is_sum_row(row, &table.rows[..body])
+        {
+            break;
+        }
+        bottom = row.y;
+        used.extend(row.sources.iter().copied());
+        table.rows.push(row.clone());
+    }
+    table.bottom_y = bottom;
+    if let Some(row) = first.checked_sub(1).map(|above| &rows[above]) {
+        if (row.y - table.top_y).abs() <= step
+            && is_free(row, used)
+            && heads_the_columns(row, &table.columns, &table.rows[..body])
+        {
+            table.top_y = row.y;
+            table.left_x = table.left_x.min(region_bounds(std::slice::from_ref(row)).2);
+            used.extend(row.sources.iter().copied());
+            table.rows.insert(0, row.clone());
+        }
+    }
 }
 
 /// The rows of a table region that are its rows, not the headings at its ends: a line of one
@@ -2783,6 +2965,174 @@ mod tests {
             font_size: size,
             ..make_span(text, x, y)
         }
+    }
+
+    /// A cell whose text is as wide as it says, ending at `right`.
+    fn ending_at(text: &str, right: f32, y: f32) -> TextSpan {
+        let width = text.chars().count() as f32 * 5.0;
+        set_at(text, right - width, y)
+    }
+
+    fn set_at(text: &str, x: f32, y: f32) -> TextSpan {
+        TextSpan {
+            width: text.chars().count() as f32 * 5.0,
+            width_measured: true,
+            font_size: 10.0,
+            ..make_span(text, x, y)
+        }
+    }
+
+    /// An order without rules: labels centred over their columns, figures set flush right, the
+    /// names of three sums halfway across the row, and the terms under it as a numbered list.
+    fn order_without_rules(items: usize) -> Vec<TextSpan> {
+        const ITEMS: [[&str; 5]; 5] = [
+            ["Sensor", "M12", "1", "1,018,500", "1,018,500"],
+            [
+                "Cabinet, made",
+                "W800 D400",
+                "150",
+                "924,500",
+                "138,675,000",
+            ],
+            ["Cylinder", "80 x 300", "5", "781,000", "3,905,000"],
+            ["Reducer", "0.75 kW", "150", "433,500", "65,025,000"],
+            ["Inverter", "380 V", "1", "1,003,000", "1,003,000"],
+        ];
+        let mut spans = vec![
+            set_at("No", 58.0, 600.0),
+            set_at("Item", 110.0, 600.0),
+            set_at("Size", 214.0, 600.0),
+            set_at("Qty", 350.0, 600.0),
+            set_at("Price", 405.0, 600.0),
+            set_at("Amount", 485.0, 600.0),
+        ];
+        let mut y = 600.0;
+        for (i, [name, size, count, price, amount]) in ITEMS.iter().take(items).enumerate() {
+            y -= 30.0;
+            spans.push(set_at(&(i + 1).to_string(), 54.0, y));
+            spans.push(set_at(name, 82.0, y));
+            spans.push(set_at(size, 180.0, y));
+            spans.push(ending_at(count, 377.0, y));
+            spans.push(ending_at(price, 451.0, y));
+            spans.push(ending_at(amount, 541.0, y));
+        }
+        for (name, sum) in [
+            ("Net", "209,626,500"),
+            ("VAT (10%)", "20,962,650"),
+            ("Total", "230,589,150"),
+        ] {
+            y -= 30.0;
+            spans.push(set_at(name, 230.0, y));
+            spans.push(ending_at(sum, 541.0, y));
+        }
+        for (marker, term) in [
+            ("1.", "Delivery: 30 days after the order"),
+            ("2.", "Valid for: 30 days"),
+            ("3.", "Payment: in cash, at the end of the month"),
+        ] {
+            y -= 12.0;
+            spans.push(set_at(marker, 72.0, y));
+            spans.push(set_at(term, 87.0, y));
+        }
+        spans
+    }
+
+    /// The sums and the terms under a table fill few of its columns: counted among its rows they
+    /// made the whole region no grid, and its amounts were read as a column of text of their own.
+    #[test]
+    fn a_table_without_rules_keeps_its_sums_and_leaves_the_list_under_it() {
+        for items in 3..=5 {
+            let detector = TableDetector::new();
+            let (tables, rest) = detector.detect(order_without_rules(items));
+            assert_eq!(tables.len(), 1, "{items} items");
+            let table = detector.to_table_model(&tables[0]);
+            let rows: Vec<Vec<String>> = table
+                .rows
+                .iter()
+                .map(|r| r.cells.iter().map(|c| c.plain_text()).collect())
+                .collect();
+            assert_eq!(rows.len(), 1 + items + 3, "{items} items: {rows:?}");
+            assert_eq!(rows[0], ["No", "Item", "Size", "Qty", "Price", "Amount"]);
+            assert_eq!(
+                rows[2],
+                [
+                    "2",
+                    "Cabinet, made",
+                    "W800 D400",
+                    "150",
+                    "924,500",
+                    "138,675,000"
+                ]
+            );
+            let total = rows.last().unwrap();
+            assert_eq!(total[5], "230,589,150");
+            assert_eq!(total.iter().filter(|c| !c.is_empty()).count(), 2);
+            assert_eq!(rest.len(), 6, "{items} items: the terms stay text");
+        }
+    }
+
+    #[test]
+    fn a_sum_is_a_name_and_a_figure_flush_with_the_last_column() {
+        let over = vec![
+            row_of(vec![
+                set_at("Pump", 50.0, 90.0),
+                ending_at("1,200", 300.0, 90.0),
+            ]),
+            row_of(vec![
+                set_at("Valve", 50.0, 80.0),
+                ending_at("80", 300.0, 80.0),
+            ]),
+        ];
+        let is_sum = |spans| is_sum_row(&row_of(spans), &over);
+        assert!(is_sum(vec![
+            set_at("Total", 150.0, 70.0),
+            ending_at("1,280", 300.0, 70.0)
+        ]));
+        // Ends elsewhere: a figure of something else.
+        assert!(!is_sum(vec![
+            set_at("Total", 150.0, 70.0),
+            ending_at("1,280", 290.0, 70.0)
+        ]));
+        // Text where the figure would be, and a figure where the name would.
+        assert!(!is_sum(vec![
+            set_at("See", 150.0, 70.0),
+            ending_at("page 4", 300.0, 70.0)
+        ]));
+        assert!(!is_sum(vec![
+            set_at("12", 150.0, 70.0),
+            ending_at("1,280", 300.0, 70.0)
+        ]));
+    }
+
+    #[test]
+    fn labels_head_a_table_one_to_each_column() {
+        let columns = [50.0, 120.0, 200.0];
+        let under = vec![row_of(vec![
+            set_at("Pump", 50.0, 90.0),
+            set_at("DN50", 120.0, 90.0),
+            ending_at("1,200", 280.0, 90.0),
+        ])];
+        let heads = |spans| heads_the_columns(&row_of(spans), &columns, &under);
+        assert!(heads(vec![
+            set_at("Item", 70.0, 100.0),
+            set_at("Size", 145.0, 100.0),
+            set_at("Price", 235.0, 100.0)
+        ]));
+        // A column without a label, two labels over one column, and a row of cells.
+        assert!(!heads(vec![
+            set_at("Item", 70.0, 100.0),
+            set_at("Price", 235.0, 100.0)
+        ]));
+        assert!(!heads(vec![
+            set_at("Item", 50.0, 100.0),
+            set_at("Kind", 85.0, 100.0),
+            set_at("Price", 235.0, 100.0)
+        ]));
+        assert!(!heads(vec![
+            set_at("Valve", 50.0, 100.0),
+            set_at("DN80", 120.0, 100.0),
+            ending_at("80", 280.0, 100.0)
+        ]));
     }
 
     /// `0.31*` with the star set as a superscript: one row, the star after the value.
