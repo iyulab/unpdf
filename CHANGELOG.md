@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Two rows of a table without rules read across.** Where only the first or the last two rows of such a table stand on a
+  page, its names at one edge and its figures at the other were taken for two columns: `Item  Part A` came before
+  `Amount  558`. Two lines a gap much wider than one of their ends divides are now read as lines. So are two rows of a
+  statement's figures whose names are set apart from them: the figures of a row stay together.
+
 ## 0.65.0 — 2026-12-26
 
 ### Added

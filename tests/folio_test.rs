@@ -428,3 +428,22 @@ fn a_value_on_the_last_of_the_pages_even_lines_is_kept() {
     assert!(!with(80, 11).contains("1740"));
     assert!(!with(90, 8).contains("1740"));
 }
+
+/// Two rows are not two columns: each name keeps its figure.
+#[test]
+fn two_rows_of_a_table_at_the_foot_of_a_page_read_across() {
+    let paragraph: String = (0..6u32)
+        .map(|i| at(72, 700 - i * 30, 11, "Lock the gate at six."))
+        .collect();
+    let md = markdown(&format!(
+        "{paragraph}{}{}{}{}",
+        at(72, 520, 11, "Item"),
+        at(500, 520, 11, "Amount"),
+        at(72, 500, 11, "Part A"),
+        at(519, 500, 11, "558"),
+    ));
+    let words: Vec<&str> = md.split_whitespace().filter(|w| *w != "|").collect();
+    let text = words.join(" ");
+    assert!(text.contains("Item Amount"), "{md}");
+    assert!(text.contains("Part A 558"), "{md}");
+}

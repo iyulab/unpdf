@@ -799,6 +799,9 @@ fn find_best_vertical_gap(
         {
             return false;
         }
+        if two_lines_across(&left, &right, width, em) {
+            return false;
+        }
         if width >= config.min_x_gap {
             return true;
         }
@@ -913,6 +916,36 @@ fn stand_side_by_side(left: &[Block], right: &[Block], em: f32) -> bool {
         }
     }
     false
+}
+
+/// Whether what a channel `gap` wide divides is two lines read across, and no columns: one side
+/// is much narrower than the gap and is two lines, each on the baseline of a line of the other
+/// side, whose own further lines are all above the two or all below them.
+///
+/// The first rows of a table that goes on over the page are such, `Item  Amount` over
+/// `Part A  558` under the paragraph before it. As columns the names would come apart from their
+/// figures.
+fn two_lines_across(left: &[Block], right: &[Block], gap: f32, em: f32) -> bool {
+    /// Two baselines this close, in ems, are one.
+    const LEVEL: f32 = 0.1;
+
+    let level = |a: f32, b: f32| (a - b).abs() <= em * LEVEL;
+    let ends = |side: &[Block], other: &[Block]| {
+        let start = side.iter().map(|b| b.x).fold(f32::MAX, f32::min);
+        let end = side.iter().map(Block::right).fold(f32::MIN, f32::max);
+        let low = side.iter().map(Block::bottom).fold(f32::MAX, f32::min);
+        let high = side.iter().map(Block::bottom).fold(f32::MIN, f32::max);
+        let either = |b: &Block| level(b.bottom(), low) || level(b.bottom(), high);
+        let further = || other.iter().filter(|b| !either(b));
+        (end - start) * 2.0 <= gap
+            && !level(low, high)
+            && side.iter().all(either)
+            && [low, high]
+                .iter()
+                .all(|&line| other.iter().any(|b| level(b.bottom(), line)))
+            && (further().all(|b| b.bottom() > high) || further().all(|b| b.bottom() < low))
+    };
+    ends(left, right) || ends(right, left)
 }
 
 /// Baselines at least this many ems apart leave room for a line between them.
@@ -1308,5 +1341,36 @@ mod tests {
         assert!(!split(660.0, 1));
         assert!(!split(640.0, 1), "one line with a part at either edge");
         assert!(split(640.0, 2));
+    }
+
+    /// Two names at one edge and their figures at the other are two lines; three are left to be
+    /// columns, and so are lines not on the names' baselines.
+    #[test]
+    fn the_ends_of_two_lines_are_no_column() {
+        let config = XyCutConfig {
+            min_x_gap: 60.0,
+            min_y_gap: 36.0,
+            min_gutter: 5.0,
+        };
+        let split = |count: usize, down: f32| {
+            let mut blocks = column(72.0, 640.0, count, 40.0, 10.0);
+            blocks.extend(column(500.0, 640.0 - down, count, 20.0, 10.0));
+            find_best_vertical_gap(&blocks, 72.0, 520.0, &config).is_some()
+        };
+        assert!(!split(2, 0.0));
+        assert!(split(3, 0.0));
+        assert!(split(2, 4.0));
+
+        // Under a paragraph's short lines they are still two lines; with a line of the paragraph
+        // between them they are notes at its side.
+        let mut blocks = column(72.0, 700.0, 3, 90.0, 10.0);
+        blocks.extend(column(72.0, 640.0, 2, 40.0, 10.0));
+        blocks.extend(column(500.0, 640.0, 2, 20.0, 10.0));
+        assert!(find_best_vertical_gap(&blocks, 72.0, 520.0, &config).is_none());
+        blocks.push(Block {
+            y: 634.0,
+            ..blocks[3]
+        });
+        assert!(find_best_vertical_gap(&blocks, 72.0, 520.0, &config).is_some());
     }
 }
