@@ -191,9 +191,18 @@ fn partition_recursive(
     // A line centred over the region and standing above where its columns begin -- a byline
     // or a subtitle under a title -- is read before the columns, not as the first line of the
     // one it happens to stand over.
-    if v_gap.is_some() {
+    if let Some((channel, _)) = v_gap {
         let head = centred_head(&blocks, min_x, max_x, config).map(split_h);
-        if let Some(parts) = head.filter(|parts| !parts.is_empty()) {
+        // So is a caption with the channel between its number and its title; what is under it
+        // divides at the channel all the same.
+        let caption = || {
+            let at = divided_head(&blocks, channel, config)?;
+            let [caption, under] = <[Vec<usize>; 2]>::try_from(split_h(at)).ok()?;
+            let sides = split_indices(all, &under, |b| b.x + b.width / 2.0 < channel);
+            Some(std::iter::once(caption).chain(sides).collect())
+        };
+        let parts = head.filter(|parts| !parts.is_empty()).or_else(caption);
+        if let Some(parts) = parts {
             for part in parts {
                 partition_recursive(all, &part, config, out);
             }
@@ -278,6 +287,67 @@ fn centred_head(blocks: &[Block], min_x: f32, max_x: f32, config: &XyCutConfig) 
     }
     let others_top = others().map(|b| b.y).fold(f32::MIN, f32::max);
     (others_top > f32::MIN && centre(&top.extent) > others_top).then_some(others_top)
+}
+
+/// The height to cut `blocks` at to set apart their top line, when the `channel` found in what is
+/// under it runs through a wide space of its own: `FIGURE 1-2:`, a tab, `BLOCK DIAGRAM` over a
+/// drawing whose labels stand to the left of its boxes. Cut at the channel, the title would come
+/// after the labels.
+///
+/// The line is in one size, larger than all under it. Titles of two columns side by side are, too,
+/// and each of them starts where its column does or stands centred over it: here the part before
+/// the channel starts where nothing under it does, and the one after it does neither.
+fn divided_head(blocks: &[Block], channel: f32, config: &XyCutConfig) -> Option<f32> {
+    /// How much larger the line is set than what is under it, at the least.
+    const LARGER: f32 = 1.1;
+
+    let centre = |b: &Block| b.y - b.height / 2.0;
+    let middle = |b: &Block| b.x + b.width / 2.0;
+    let top = blocks
+        .iter()
+        .max_by(|a, b| centre(a).total_cmp(&centre(b)))?;
+    let (line, under): (Vec<&Block>, Vec<&Block>) = blocks
+        .iter()
+        .partition(|b| (centre(b) - centre(top)).abs() <= top.height / 2.0);
+    let one_size = line
+        .iter()
+        .all(|b| (b.height - top.height).abs() <= top.height * 0.05);
+    let under_top = under.iter().map(|b| b.y).fold(f32::MIN, f32::max);
+    if !one_size
+        || under.is_empty()
+        || under.iter().any(|b| b.height * LARGER > top.height)
+        || centre(top) <= under_top
+    {
+        return None;
+    }
+    // Where a side's part of the line, and its lines under it, start and end.
+    let side = |of: &[&Block], left: bool| -> Vec<Block> {
+        of.iter()
+            .filter(|b| (middle(b) < channel) == left)
+            .map(|b| **b)
+            .collect()
+    };
+    let extent = |of: &[Block]| {
+        let start = of.iter().map(|b| b.x).fold(f32::MAX, f32::min);
+        (start, of.iter().map(Block::right).fold(f32::MIN, f32::max))
+    };
+    let heads = [side(&line, true), side(&line, false)];
+    let columns = [side(&under, true), side(&under, false)];
+    if heads.iter().chain(&columns).any(Vec::is_empty) {
+        return None;
+    }
+    let aligned = |i: usize| {
+        let (at, _) = extent(&heads[i]);
+        lines_of(&columns[i], config.min_gutter)
+            .iter()
+            .any(|l| (l.extent.x - at).abs() <= config.min_gutter / 2.0)
+    };
+    let centred = {
+        let centre_of = |(start, end): (f32, f32)| (start + end) / 2.0;
+        let apart = centre_of(extent(&heads[1])) - centre_of(extent(&columns[1]));
+        apart.abs() <= config.min_gutter
+    };
+    (!aligned(0) && !aligned(1) && !centred).then_some(under_top)
 }
 
 /// `indices` split into those whose block satisfies `first` and the rest, in that order.
@@ -770,7 +840,8 @@ fn find_best_vertical_gap(
     for block in blocks {
         let start = ((block.x - min_x) / resolution) as usize;
         let right = (block.right() - edge_slack).max(block.x);
-        let end = ((right - min_x) / resolution) as usize;
+        // However narrow it is, something stands there: a full stop drawn by itself.
+        let end = (((right - min_x) / resolution) as usize).max(start + 1);
         for slot in profile.iter_mut().take(end.min(num_bins)).skip(start) {
             *slot += 1;
         }
@@ -1321,6 +1392,66 @@ mod tests {
         let left = column(72.0, 700.0, 6, 220.0, 0.12);
         let right = column(312.0, 697.0, 6, 220.0, 0.12);
         assert!(stand_side_by_side(&left, &right, 8.0));
+    }
+
+    /// A full stop drawn by itself, narrower than the profile is fine, is there all the same: the
+    /// room around it is no gap between two columns.
+    #[test]
+    fn a_full_stop_by_itself_stands_in_the_space_around_it() {
+        let config = XyCutConfig {
+            min_x_gap: 60.0,
+            min_y_gap: 36.0,
+            min_gutter: 5.0,
+        };
+        let line = |y: f32| {
+            let at = |x: f32, width: f32| Block {
+                x,
+                y,
+                width,
+                height: 11.0,
+            };
+            // Two passages, the stop of each line under 3 points from either.
+            [at(72.0, 200.0), at(274.8, 2.4), at(279.8, 200.0)]
+        };
+        let blocks: Vec<Block> = (0..6).flat_map(|i| line(700.0 - 16.0 * i as f32)).collect();
+        assert_eq!(xycut_segment(&blocks, &config).len(), 1);
+    }
+
+    /// `FIGURE 1-2:   BLOCK DIAGRAM` over a drawing with labels to the left of its boxes, and two
+    /// titles each over a column of its own.
+    #[test]
+    fn a_caption_with_the_channel_in_it_is_read_before_the_drawing() {
+        let config = XyCutConfig {
+            min_x_gap: 10.0,
+            min_y_gap: 36.0,
+            min_gutter: 5.0,
+        };
+        let under = |x: f32, width: f32| {
+            (0..6).map(move |i| Block {
+                x,
+                y: 460.0 - 20.0 * i as f32,
+                width,
+                height: 8.0,
+            })
+        };
+        let first_group = |number_at: f32, title_at: f32| {
+            let head = |x: f32, width: f32| Block {
+                x,
+                y: 485.0,
+                width,
+                height: 10.0,
+            };
+            let mut blocks = vec![head(number_at, 40.0), head(title_at, 86.0)];
+            blocks.extend(under(106.0, 18.0));
+            blocks.extend(under(160.0, 10.0));
+            // The rest of each line is a piece of its own, by chance where the title starts.
+            blocks.extend(under(171.0, 229.0));
+            xycut_segment(&blocks, &config)[0].len()
+        };
+        assert_eq!(first_group(81.0, 171.0), 2, "the caption by itself");
+        assert_eq!(first_group(81.0, 160.0), 7, "a title at its column's edge");
+        assert_eq!(first_group(81.0, 237.0), 7, "a title centred over it");
+        assert_eq!(first_group(106.0, 171.0), 7, "the first at its column's");
     }
 
     /// Two passages of text at the two edges, one ending above where the other starts, are
