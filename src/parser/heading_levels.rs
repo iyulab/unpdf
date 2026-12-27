@@ -56,6 +56,8 @@ pub(crate) struct HeadingLevels {
     sizes: Vec<f32>,
     /// The headings among them that open with a section number: size and depth of the number.
     numbered: Vec<(f32, u8)>,
+    /// The least depth of a section number among the run-in titles that open with one.
+    run_in_depth: Option<u8>,
     /// Whether any heading was found by its section number or style.
     styled: bool,
     /// On how many pages each run-in title stands at the page's edge, by its letters.
@@ -76,6 +78,10 @@ impl HeadingLevels {
         for mark in marks.iter().flatten() {
             if mark.sign != HeadingSign::Size {
                 self.styled |= mark.sign != HeadingSign::RunIn;
+                if mark.sign == HeadingSign::RunIn && mark.number > 0 {
+                    let depth = self.run_in_depth.unwrap_or(mark.number);
+                    self.run_in_depth = Some(depth.min(mark.number));
+                }
                 continue;
             }
             if mark.number > 0 && !self.numbered.contains(&(mark.size, mark.number)) {
@@ -103,7 +109,8 @@ impl HeadingLevels {
 
     /// The level of a heading among the sizes noted so far.
     ///
-    /// One found by its size stands at the rank of that size. One found otherwise stands below
+    /// One found by its size stands at the rank of that size, and a part of a section set in the
+    /// size of the section's own title below it by the depth of its number. One found otherwise stands below
     /// every larger heading, and no higher than its style alone would put it: a section title in
     /// the body's own size under the title of a paper, under the chapter titles of a report.
     fn level(&self, mark: HeadingMark) -> u8 {
@@ -111,7 +118,12 @@ impl HeadingLevels {
         let rank = |size: f32| self.tiers(|s| s >= size - SAME_SIZE);
         let above = self.tiers(|s| s > size + SAME_SIZE);
         let level = match sign {
-            HeadingSign::Size => rank(size),
+            HeadingSign::Size => {
+                let of_this_size = self.numbered.iter().filter(|(s, depth)| {
+                    number > 0 && (s - size).abs() < SAME_SIZE && *depth < number
+                });
+                rank(size) + of_this_size.map(|(_, d)| number - d).max().unwrap_or(0)
+            }
             HeadingSign::Number => {
                 // The section it is part of may be set large enough to be found by its size:
                 // `4.2` is one level below the size `4` is set in.
@@ -134,7 +146,10 @@ impl HeadingLevels {
             HeadingSign::RunIn if self.sizes.iter().any(|s| (s - size).abs() < SAME_SIZE) => {
                 rank(size)
             }
-            HeadingSign::RunIn => (above + 1 + u8::from(self.styled)).max(3),
+            HeadingSign::RunIn => {
+                let depth = number.saturating_sub(self.run_in_depth.unwrap_or(number));
+                (above + 1 + u8::from(self.styled)).max(3) + depth
+            }
         };
         level.clamp(1, DEEPEST)
     }
@@ -315,5 +330,19 @@ mod tests {
             (11.0, HeadingSign::Number, 3),
         ]]);
         assert_eq!(got[0], [Some(1), Some(2), Some(3), Some(4)]);
+    }
+
+    /// `2.1` in the size of `2`, or both as run-in titles, stands below it.
+    #[test]
+    fn a_part_in_the_size_of_its_section_is_below_it() {
+        let got = levels_of(&[&[
+            (24.0, Size, 0),
+            (13.0, Size, 1),
+            (13.0, Size, 2),
+            (13.0, Size, 0),
+        ]]);
+        assert_eq!(got[0], [Some(1), Some(2), Some(3), Some(2)]);
+        let got = levels_of(&[&[(24.0, Size, 0), (11.0, RunIn, 1), (11.0, RunIn, 2)]]);
+        assert_eq!(got[0], [Some(1), Some(3), Some(4)]);
     }
 }

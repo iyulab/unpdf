@@ -1163,6 +1163,74 @@ fn section_number_depth(text: &str) -> Option<usize> {
     (title_start && !sentence_end && words <= 16).then_some(depth)
 }
 
+/// The section number `text` opens with, number by number: `[2, 1]` for `2.1 Results`, a letter by
+/// its place in the alphabet. None for a Roman one, and where [`section_number_depth`] sees none.
+fn section_path(text: &str) -> Option<Vec<u32>> {
+    section_number_depth(text)?;
+    let number = text.split_whitespace().next()?;
+    number
+        .trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
+        .split('.')
+        .map(|part| match part.as_bytes() {
+            [letter @ b'A'..=b'Z'] => Some(u32::from(letter - b'A') + 1),
+            _ => part.parse().ok(),
+        })
+        .collect()
+}
+
+/// Whether `lower` is the title of the first part of the section `upper` is the title of: `2.1 …`
+/// right under `2. …`. Entries of a contents page, which end in their page numbers, are not.
+fn opens_its_first_part(upper: &str, lower: &str) -> bool {
+    let is_entry = |text: &str| ends_in_a_page_number(text) || ends_a_contents_entry(text);
+    match (section_path(upper), section_path(lower)) {
+        (Some(section), Some(part)) => {
+            part.split_last() == Some((&1, section.as_slice()))
+                && !is_entry(upper)
+                && !is_entry(lower)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `lower` is the title of the section after the one `upper` is the title of: `2.2 …`
+/// after `2.1 …`.
+fn is_the_next_section(upper: &str, lower: &str) -> bool {
+    match (section_path(upper), section_path(lower)) {
+        (Some(one), Some(next)) => match (one.split_last(), next.split_last()) {
+            (Some((a, before_a)), Some((b, before_b))) => before_a == before_b && *b == a + 1,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether `line`, set as the body is, titles a part of a numbered section. The type says nothing,
+/// so all else has to: a number of two parts or more that goes on from the `before` heading, a
+/// few words that are no sentence, and the text under it running on past them.
+fn is_plain_part_title(
+    line: &TextLine,
+    text: &str,
+    visible_chars: usize,
+    below: Option<(&LineSetting, &str)>,
+    before: Option<&str>,
+    body_size: f32,
+) -> bool {
+    let size = line.font_size;
+    (size - body_size).abs() <= 0.5
+        && visible_chars <= 40
+        && !text
+            .trim_end()
+            .ends_with(['!', '?', ':', '。', '，', '、', ')'])
+        && section_path(text).is_some_and(|path| path.len() > 1)
+        && before.is_some_and(|b| opens_its_first_part(b, text) || is_the_next_section(b, text))
+        && below.is_some_and(|(l, text_below)| {
+            (l.size - body_size).abs() <= 0.5
+                && (l.left - line.x).abs() <= size * 2.0
+                && l.right > line.ink_right() + size
+                && section_path(text_below).is_none()
+        })
+}
+
 /// Whether `line` could title what follows as a run-in title in the body face: bold
 /// throughout, the body's size or a little above it, a dozen words at most, and not a sentence (it may end in a
 /// colon, not a full stop). A line that opens with a number is a section title only by its
@@ -1217,13 +1285,16 @@ const TITLE_STEP: f32 = 0.7;
 /// after it. A line that size is a heading by size alone only from
 /// [`FontStatistics::get_heading_level`]'s threshold up; below it, the line has to be set in one
 /// size throughout, stand alone in that size, be a few words that are no sentence, leave the
-/// rest of its line empty, and have plain body text start under its own first word.
+/// rest of its line empty, and have plain body text start under its own first word. The title of a
+/// numbered section may instead have the first of its parts or of a list under it (`numbers_follow`),
+/// however short that is.
 fn is_plain_title(
     line: &TextLine,
     text: &str,
     visible_chars: usize,
     (above, below): (Option<&LineSetting>, Option<&LineSetting>),
     text_above: Option<&LineSetting>,
+    numbers_follow: bool,
     body_size: f32,
 ) -> bool {
     let text = text.trim_end();
@@ -1247,6 +1318,7 @@ fn is_plain_title(
         && one_size()
         && above.is_none_or(|l| (l.size - size).abs() >= 0.5)
         && match (above, below) {
+            (_, Some(l)) if numbers_follow => (l.size - body_size).abs() < 0.3,
             (_, Some(l)) => is_body(l) && l.right > line.ink_right() + size,
             // At the foot of a page what it stands over is on the next one: the body text it
             // follows, the headings between them aside, has to say where the body's lines start.
@@ -3180,6 +3252,8 @@ impl<'a> LayoutAnalyzer<'a> {
         // Whether each line, once reached, was made a heading: a bold line under a larger heading
         // is a heading's heading-chain, not a bold neighbour.
         let mut titled = vec![false; lines.len()];
+        // Whether it was made one by its number alone (see `is_plain_part_title`).
+        let mut plain_part = vec![false; lines.len()];
 
         for (i, line) in lines.iter_mut().enumerate() {
             let visible_chars: usize = line
@@ -3272,6 +3346,13 @@ impl<'a> LayoutAnalyzer<'a> {
                     settings.get(i + 1),
                 ),
                 (0..i).rev().find(|&j| !titled[j]).map(|j| &settings[j]),
+                texts.get(i + 1).is_some_and(|below| {
+                    ys[i + 1] < line.y
+                        && section_path(trimmed).is_some()
+                        && (opens_its_first_part(trimmed, below)
+                            || detect_list_marker(below)
+                                .is_some_and(|m| m.ordered_number == Some(1)))
+                }),
                 body_size,
             ) || (!lists_contents
                 && is_clause_title(trimmed, line, body_size)
@@ -3288,6 +3369,27 @@ impl<'a> LayoutAnalyzer<'a> {
                     }
                 })
             {
+                (3, HeadingSign::RunIn)
+            } else if !has_bold[i]
+                && !lists_contents
+                && is_plain_part_title(
+                    line,
+                    trimmed,
+                    visible_chars,
+                    settings
+                        .get(i + 1)
+                        .filter(|_| ys[i + 1] < line.y)
+                        .map(|below| (below, texts[i + 1].as_str())),
+                    // The heading right above, or the last one where that was such a title too.
+                    (0..i)
+                        .rev()
+                        .find(|&j| titled[j])
+                        .filter(|&j| j + 1 == i || plain_part[j])
+                        .map(|j| texts[j].as_str()),
+                    body_size,
+                )
+            {
+                plain_part[i] = true;
                 (3, HeadingSign::RunIn)
             } else {
                 continue;
@@ -3310,20 +3412,33 @@ impl<'a> LayoutAnalyzer<'a> {
                 // between them: the titles above and below it are next to each other only in
                 // the list. Only a ruled one -- a table guessed from aligned text (a page of
                 // displayed equations) is not evidence enough to part lines of one size.
-                let sibling = |j: usize| {
+                let sibling = |at: usize, j: usize| {
+                    let (upper, lower) = (at.min(j), at.max(j));
                     same(sizes[j], line.font_size)
                         && !tables
                             .iter()
-                            .any(|t| t.ruled && t.parts(&places[i], &places[j]))
+                            .any(|t| t.ruled && t.parts(&places[at], &places[j]))
                         && !is_bare_section_number(&texts[j])
-                        && !(if j < i {
-                            wraps_into(&texts[j], ys[j], trimmed, line.y, line.font_size)
-                        } else {
-                            wraps_into(trimmed, line.y, &texts[j], ys[j], line.font_size)
-                        })
+                        && !wraps_into(
+                            &texts[upper],
+                            ys[upper],
+                            &texts[lower],
+                            ys[lower],
+                            line.font_size,
+                        )
                 };
-                let matches_prev = i > 0 && sibling(i - 1);
-                let matches_next = i + 1 < sizes.len() && sibling(i + 1);
+                // A section's title and that of its first part right under it ("2. Methods" |
+                // "2.1 Materials") are not siblings either: together they stand as one title does.
+                let opens = |upper: usize| {
+                    upper + 1 < sizes.len()
+                        && ys[upper + 1] < ys[upper]
+                        && same(sizes[upper], sizes[upper + 1])
+                        && opens_its_first_part(&texts[upper], &texts[upper + 1])
+                };
+                let first = (0..i).rev().take_while(|&j| opens(j)).last().unwrap_or(i);
+                let last = (i..sizes.len()).find(|&j| !opens(j)).unwrap_or(i);
+                let matches_prev = first > 0 && sibling(first, first - 1);
+                let matches_next = last + 1 < sizes.len() && sibling(last, last + 1);
                 if (matches_prev || matches_next) && line.font_size < body_size + 6.0 {
                     continue;
                 }
@@ -3653,8 +3768,12 @@ impl<'a> LayoutAnalyzer<'a> {
             {
                 return false;
             }
+            // Two section numbers are two titles, however close.
+            let (upper, lower) = (prev_line.text(), curr_line.text());
             if prev_line.is_heading
                 && (prev_line.font_size - curr_line.font_size).abs() < TITLE_STEP
+                && !opens_its_first_part(&upper, &lower)
+                && !is_the_next_section(&upper, &lower)
             {
                 let gap = (prev_line.y - curr_line.y).abs();
                 let bigger = prev_line.font_size.max(curr_line.font_size);

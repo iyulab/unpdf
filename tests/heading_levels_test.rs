@@ -298,3 +298,78 @@ fn a_section_title_under_its_chapter_at_the_foot_of_a_page_is_a_heading() {
     assert_eq!(found.len(), 3, "{found:?}");
     assert_eq!(found[2], (3, "Scope of the work".to_string()));
 }
+
+/// The title of a numbered section right over that of its first part, or over a numbered list, is a
+/// heading, and the part one level below the section however the two are set.
+#[test]
+fn a_section_and_its_first_part_under_it_are_two_headings() {
+    const TEXT: &str = "The paragraph under the title runs on well past the end of it.";
+    let page = |section: u32, part: u32| {
+        [
+            (20, 760, "Plating Standard"),
+            (section, 725, "1. Scope of use"),
+            (10, 705, TEXT),
+            (section, 675, "2. Preparation"),
+            (part, 652, "2.1 Degreasing"),
+            (10, 632, TEXT),
+            (part, 602, "2.2 Pickling"),
+            (10, 582, TEXT),
+            (section, 552, "3. When it fails"),
+            (10, 532, "1. Turn off the rectifier."),
+            (10, 517, "2. Tell the foreman."),
+            (section, 487, "4. Plating"),
+            (10, 467, TEXT),
+        ]
+    };
+    let expect = |found: Vec<(u8, String)>, section: u8, how: &str| {
+        let expected = [
+            (1, "Plating Standard"),
+            (section, "1. Scope of use"),
+            (section, "2. Preparation"),
+            (section + 1, "2.1 Degreasing"),
+            (section + 1, "2.2 Pickling"),
+            (section, "3. When it fails"),
+            (section, "4. Plating"),
+        ]
+        .map(|(level, text)| (level, text.to_string()));
+        assert_eq!(found, expected, "{how}");
+    };
+    // In bold, both a little larger than the text or the section alone.
+    for part in [13, 11] {
+        let doc = parse_bytes(&with_bold_titles(&[&page(13, part)])).unwrap();
+        expect(headings(&doc.pages), 2, &format!("bold, part {part}"));
+    }
+    // In no bold, the part in the size of the text: its number alone says what it is.
+    let doc = parse_bytes(&document(&[&page(12, 10)])).unwrap();
+    expect(headings(&doc.pages), 3, "one face");
+}
+
+/// Lines of the text that open with a number like a section's are no titles without one to go on
+/// from, nor are the entries of a contents page.
+#[test]
+fn a_numbered_line_of_the_text_is_not_a_part_title() {
+    let page = [
+        (20, 760, "Plating Standard"),
+        (10, 725, "2.4 Rinse"),
+        (
+            10,
+            710,
+            "The paragraph under the line runs on well past the end of it.",
+        ),
+        (12, 675, "1. Scope of use 3"),
+        (10, 660, "1.1 Where it holds 4"),
+        (
+            10,
+            645,
+            "1.2 Where it does not hold, with the reasons for each case 5",
+        ),
+    ];
+    let doc = parse_bytes(&document(&[&page])).unwrap();
+    let found = headings(&doc.pages);
+    assert!(
+        !found
+            .iter()
+            .any(|(_, t)| t.starts_with("2.4") || t.starts_with("1.")),
+        "{found:?}"
+    );
+}
