@@ -1,9 +1,28 @@
 # Changelog
 
-## Unreleased
+## 0.66.0 — 2026-12-27
+
+### Added
+
+- **Render options in the WebAssembly package**: `PdfDocument.toMarkdownWithOptions(opts)` takes a `RenderOptions` with
+  `withPageMarkers`, `withTableFallback`, `withFrontmatter`, `withMaxHeadingLevel`, `withLineBreaks` and `withCleanup`.
+  `withPageMarkers(true)` writes `<!-- page N -->` before each page (#53). `toMarkdown()` is as it was.
+
+### Changed
+
+- A part of a section set in the size of the section's own title is one heading level below it: `2.1` under `2.`.
 
 ### Fixed
 
+- **A section's title right over that of its first part is a heading.** `2. Preparation` directly above
+  `2.1 Degreasing` was joined with it into one paragraph, or neither was a heading. So was a numbered title right over a
+  numbered list. `2.1`, `2.2` in the size and weight of the text are headings where they go on from the title above them.
+- **A paragraph whose full stop is drawn by itself stays whole.** Where a font draws each character as a run of its own,
+  a narrow full stop left what looked like a gap between two columns, and the lines were read half by half.
+- **A page number in the side margin stays out of the sentence beside it** where a chart in the next column has a tick, in
+  smaller type, at the same height.
+- **A figure's number and its title stay on one line** where the space between them is over the one between a drawing's
+  labels and its boxes: `FIGURE 1-2:` came first, then the labels, then `BLOCK DIAGRAM`.
 - **Two rows of a table without rules read across.** Where only the first or the last two rows of such a table stand on a
   page, its names at one edge and its figures at the other were taken for two columns: `Item  Part A` came before
   `Amount  558`. Two lines a gap much wider than one of their ends divides are now read as lines. So are two rows of a
