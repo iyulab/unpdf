@@ -1,4 +1,5 @@
-use unpdf::render::PageSelection;
+use unpdf::render::{PageMarkerStyle, PageSelection, TableFallback};
+use unpdf::CleanupPreset;
 use wasm_bindgen::prelude::*;
 
 #[derive(Default)]
@@ -77,6 +78,106 @@ impl ParseOptions {
     }
 }
 
+/// How `PdfDocument.toMarkdownWithOptions` writes the Markdown. With none of these set it is what
+/// `toMarkdown` gives.
+#[derive(Default)]
+#[wasm_bindgen]
+pub struct RenderOptions {
+    pub(crate) inner: unpdf::RenderOptions,
+}
+
+#[wasm_bindgen]
+impl RenderOptions {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Write `<!-- page N -->` before the content of each page. Off by default.
+    #[wasm_bindgen(js_name = withPageMarkers)]
+    pub fn with_page_markers(mut self, enabled: bool) -> Self {
+        self.inner.page_markers = if enabled {
+            PageMarkerStyle::Comment
+        } else {
+            PageMarkerStyle::None
+        };
+        self
+    }
+
+    /// How a table with merged cells, which Markdown cannot express, is written: `"markdown"`
+    /// (the default; a merged cell's text in the first position it covers), `"html"` (with
+    /// `rowspan` and `colspan`) or `"repeat"` (the text in every position it covers). Throws on
+    /// another name.
+    #[wasm_bindgen(js_name = withTableFallback)]
+    pub fn with_table_fallback(mut self, fallback: &str) -> Result<RenderOptions, JsValue> {
+        self.inner.table_fallback =
+            table_fallback(fallback).ok_or_else(|| unknown("table fallback", fallback))?;
+        Ok(self)
+    }
+
+    /// Start with a YAML front matter of the document's metadata. Off by default.
+    #[wasm_bindgen(js_name = withFrontmatter)]
+    pub fn with_frontmatter(mut self, include: bool) -> Self {
+        self.inner = self.inner.with_frontmatter(include);
+        self
+    }
+
+    /// The deepest heading level written, 1 to 6; deeper headings take it. 6 by default. Throws on
+    /// another number.
+    #[wasm_bindgen(js_name = withMaxHeadingLevel)]
+    pub fn with_max_heading_level(mut self, level: f64) -> Result<RenderOptions, JsValue> {
+        self.inner.max_heading_level =
+            heading_level(level).ok_or_else(|| unknown("heading level", &level.to_string()))?;
+        Ok(self)
+    }
+
+    /// Keep the line breaks inside paragraphs. Off by default: the lines are joined.
+    #[wasm_bindgen(js_name = withLineBreaks)]
+    pub fn with_line_breaks(mut self, preserve: bool) -> Self {
+        self.inner = self.inner.with_line_breaks(preserve);
+        self
+    }
+
+    /// The cleanup run over the output: `"none"`, `"minimal"`, `"standard"` (the default) or
+    /// `"aggressive"`. Throws on another name.
+    #[wasm_bindgen(js_name = withCleanup)]
+    pub fn with_cleanup(mut self, preset: &str) -> Result<RenderOptions, JsValue> {
+        self.inner = match cleanup_preset(preset).ok_or_else(|| unknown("cleanup", preset))? {
+            Some(preset) => self.inner.with_cleanup_preset(preset),
+            None => self.inner.without_cleanup(),
+        };
+        Ok(self)
+    }
+}
+
+fn unknown(what: &str, value: &str) -> JsValue {
+    JsValue::from_str(&format!("invalid {what}: {value}"))
+}
+
+fn table_fallback(name: &str) -> Option<TableFallback> {
+    match name {
+        "markdown" => Some(TableFallback::Markdown),
+        "html" => Some(TableFallback::Html),
+        "repeat" => Some(TableFallback::Repeat),
+        _ => None,
+    }
+}
+
+/// The preset `name` stands for, `Some(None)` for no cleanup at all.
+fn cleanup_preset(name: &str) -> Option<Option<CleanupPreset>> {
+    match name {
+        "none" => Some(None),
+        "minimal" => Some(Some(CleanupPreset::Minimal)),
+        "standard" => Some(Some(CleanupPreset::Standard)),
+        "aggressive" => Some(Some(CleanupPreset::Aggressive)),
+        _ => None,
+    }
+}
+
+fn heading_level(n: f64) -> Option<u8> {
+    (n.fract() == 0.0 && (1.0..=6.0).contains(&n)).then_some(n as u8)
+}
+
 /// `n` as a page number, or `None` where it is not a whole number a `u32` holds.
 fn page_number(n: f64) -> Option<u32> {
     (n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&n)).then_some(n as u32)
@@ -128,6 +229,32 @@ mod tests {
         ] {
             assert_eq!(page_number(n), None, "{n}");
         }
+    }
+
+    #[test]
+    fn render_options_take_the_names_and_levels_there_are() {
+        assert_eq!(table_fallback("markdown"), Some(TableFallback::Markdown));
+        assert_eq!(table_fallback("html"), Some(TableFallback::Html));
+        assert_eq!(table_fallback("repeat"), Some(TableFallback::Repeat));
+        assert_eq!(table_fallback("HTML"), None);
+        assert_eq!(cleanup_preset("none"), Some(None));
+        assert!(matches!(
+            cleanup_preset("aggressive"),
+            Some(Some(CleanupPreset::Aggressive))
+        ));
+        assert_eq!(cleanup_preset(""), None);
+        assert_eq!(heading_level(1.0), Some(1));
+        assert_eq!(heading_level(6.0), Some(6));
+        for n in [0.0, 7.0, 2.5, 257.0, f64::NAN] {
+            assert_eq!(heading_level(n), None, "{n}");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn test_render_options_throw_on_a_value_there_is_not() {
+        assert!(RenderOptions::new().with_table_fallback("xml").is_err());
+        assert!(RenderOptions::new().with_max_heading_level(7.0).is_err());
+        assert!(RenderOptions::new().with_cleanup("some").is_err());
     }
 
     #[wasm_bindgen_test]

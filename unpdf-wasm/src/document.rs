@@ -1,4 +1,5 @@
-use unpdf::render::{JsonFormat, RenderOptions};
+use crate::RenderOptions;
+use unpdf::render::JsonFormat;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -18,14 +19,19 @@ impl PdfDocument {
 
     #[wasm_bindgen(js_name = toMarkdown)]
     pub fn to_markdown(&self) -> Result<String, JsValue> {
-        let opts = RenderOptions::default();
-        unpdf::render::to_markdown(&self.inner, &opts)
+        self.to_markdown_with_options(&RenderOptions::default())
+    }
+
+    /// The Markdown as `opts` asks for it, with a marker before each page for example.
+    #[wasm_bindgen(js_name = toMarkdownWithOptions)]
+    pub fn to_markdown_with_options(&self, opts: &RenderOptions) -> Result<String, JsValue> {
+        unpdf::render::to_markdown(&self.inner, &opts.inner)
             .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     #[wasm_bindgen(js_name = toText)]
     pub fn to_text(&self) -> Result<String, JsValue> {
-        let opts = RenderOptions::default();
+        let opts = unpdf::RenderOptions::default();
         unpdf::render::to_text(&self.inner, &opts).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
@@ -97,6 +103,18 @@ startxref\n\
         let doc = PdfDocument::from_bytes(MINIMAL_PDF).unwrap();
         let md = doc.to_markdown().unwrap();
         let _ = md;
+    }
+
+    #[wasm_bindgen_test]
+    fn test_page_markers_are_written_where_asked_for() {
+        let doc = PdfDocument::from_bytes(MINIMAL_PDF).unwrap();
+        let marked = |opts: &RenderOptions| {
+            let md = doc.to_markdown_with_options(opts).unwrap();
+            md.contains("<!-- page 1 -->")
+        };
+        assert!(marked(&RenderOptions::new().with_page_markers(true)));
+        assert!(!marked(&RenderOptions::new()));
+        assert!(!doc.to_markdown().unwrap().contains("<!--"));
     }
 
     #[wasm_bindgen_test]

@@ -42,6 +42,17 @@ const doc = parseWithOptions(bytes, opts);
 console.log(doc.toMarkdown());
 ```
 
+`RenderOptions` says how the Markdown is written. With a marker before each page, `<!-- page N -->`,
+a passage can be traced back to its page:
+
+```js
+import { parse, RenderOptions } from '@iyulab/unpdf';
+
+const markdown = parse(bytes).toMarkdownWithOptions(
+  new RenderOptions().withPageMarkers(true).withTableFallback('html')
+);
+```
+
 ### Node.js
 
 The bundler target is an ES module, so import it rather than `require` it, and run it
@@ -70,6 +81,7 @@ console.log(doc.toText());
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `toMarkdown()` | `string` | Markdown 변환 |
+| `toMarkdownWithOptions(opts: RenderOptions)` | `string` | 옵션 지정 Markdown 변환 |
 | `toText()` | `string` | Plain text 변환 |
 | `toJson()` | `string` | JSON 변환 |
 | `pageCount()` | `number` | 총 페이지 수 |
@@ -79,11 +91,23 @@ console.log(doc.toText());
 
 | Method | Description |
 |--------|-------------|
-| `new()` | 기본 옵션 생성 |
+| `new ParseOptions()` | 기본 옵션 생성 |
 | `lenient()` | 오류 무시 모드 |
-| `textOnly()` | 텍스트만 추출 |
+| `withResources(extract: boolean)` | 문서에 든 이미지 추출 (기본은 끔) |
 | `withPassword(pw: string)` | 비밀번호 설정 |
 | `withPages(from: number, to: number)` | 페이지 범위 설정 (1-indexed) |
+
+### RenderOptions
+
+| Method | Description |
+|--------|-------------|
+| `new RenderOptions()` | 기본 옵션 생성 |
+| `withPageMarkers(enabled: boolean)` | 페이지마다 앞에 `<!-- page N -->` 표시 |
+| `withTableFallback(name: string)` | 병합된 셀이 있는 표: `"markdown"`(기본) · `"html"` · `"repeat"` |
+| `withFrontmatter(include: boolean)` | 메타데이터를 YAML front matter 로 시작 |
+| `withMaxHeadingLevel(level: number)` | 가장 깊은 제목 수준 (1–6) |
+| `withLineBreaks(preserve: boolean)` | 문단 안 줄바꿈 유지 |
+| `withCleanup(name: string)` | `"none"` · `"minimal"` · `"standard"`(기본) · `"aggressive"` |
 
 ## License
 

@@ -2,7 +2,7 @@ mod document;
 mod options;
 
 pub use document::PdfDocument;
-pub use options::ParseOptions;
+pub use options::{ParseOptions, RenderOptions};
 
 use wasm_bindgen::prelude::*;
 

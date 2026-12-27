@@ -891,6 +891,17 @@ const doc = parseWithOptions(bytes, opts);
 console.log(doc.toMarkdown());
 ```
 
+`RenderOptions` says how the Markdown is written. With a marker before each page, `<!-- page N -->`,
+a passage can be traced back to its page:
+
+```js
+import { parse, RenderOptions } from '@iyulab/unpdf';
+
+const markdown = parse(bytes).toMarkdownWithOptions(
+  new RenderOptions().withPageMarkers(true).withTableFallback('html')
+);
+```
+
 ### API Reference
 
 **Functions**
@@ -906,6 +917,7 @@ console.log(doc.toMarkdown());
 |--------|---------|-------------|
 | `PdfDocument.fromBytes(data)` | `PdfDocument` | Parse PDF bytes (static; same as `parse`) |
 | `toMarkdown()` | `string` | Convert to Markdown |
+| `toMarkdownWithOptions(opts: RenderOptions)` | `string` | Convert to Markdown, written as the options ask |
 | `toText()` | `string` | Convert to plain text |
 | `toJson()` | `string` | Convert to JSON |
 | `pageCount()` | `number` | Total page count |
@@ -916,11 +928,23 @@ console.log(doc.toMarkdown());
 
 | Method | Description |
 |--------|-------------|
-| `new()` | Default options |
+| `new ParseOptions()` | Default options |
 | `lenient()` | Ignore recoverable errors |
-| `textOnly()` | Skip image extraction |
+| `withResources(extract: boolean)` | Extract embedded images (off by default) |
 | `withPassword(pw: string)` | Set decryption password |
 | `withPages(from: number, to: number)` | Page range (1-indexed) |
+
+**RenderOptions**
+
+| Method | Description |
+|--------|-------------|
+| `new RenderOptions()` | Default options |
+| `withPageMarkers(enabled: boolean)` | Write `<!-- page N -->` before each page |
+| `withTableFallback(name: string)` | A table with merged cells: `"markdown"` (default), `"html"` or `"repeat"` |
+| `withFrontmatter(include: boolean)` | Start with a YAML front matter of the metadata |
+| `withMaxHeadingLevel(level: number)` | Deepest heading level written (1–6) |
+| `withLineBreaks(preserve: boolean)` | Keep line breaks inside paragraphs |
+| `withCleanup(name: string)` | `"none"`, `"minimal"`, `"standard"` (default) or `"aggressive"` |
 
 ---
 
