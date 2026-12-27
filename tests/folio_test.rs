@@ -447,3 +447,32 @@ fn two_rows_of_a_table_at_the_foot_of_a_page_read_across() {
     assert!(text.contains("Item Amount"), "{md}");
     assert!(text.contains("Part A 558"), "{md}");
 }
+
+/// A page number in the side margin level with a line of the text is left out of the sentence,
+/// though a chart in the next column has a tick, in smaller type, at the same height.
+#[test]
+fn a_page_number_in_line_with_a_charts_tick_is_left_out() {
+    let page = |number: u32| {
+        let text: String = [
+            "The growth of the region goes on as",
+            "production and exports hold up in",
+            "the second half of the year and the",
+            "next, as the survey of firms shows.",
+        ]
+        .iter()
+        .zip([420, 404, 388, 372])
+        .map(|(line, y)| at(72, y, 11, line))
+        .collect();
+        let ticks: String = [("30", 420), ("20", 404), ("10", 388), ("0", 372)]
+            .iter()
+            .map(|(n, y)| at(330, *y, 6, n))
+            .collect();
+        at(20, 404, 10, &number.to_string()) + &text + &ticks
+    };
+    let contents: Vec<String> = [64, 65, 66].map(page).to_vec();
+    let document = unpdf::parse_bytes(&pages_pdf(&contents)).unwrap();
+    for (page, number) in document.pages.iter().zip(["64", "65", "66"]) {
+        assert!(!page.plain_text().contains(number), "{}", page.plain_text());
+        assert_eq!(page.omitted_page_numbers[0].text, number);
+    }
+}

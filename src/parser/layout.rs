@@ -4263,6 +4263,19 @@ fn beside_number(spans: &[TextSpan], numbers: &[Option<(usize, String)>], i: usi
     beside
 }
 
+/// Whether the number of `spans[i]` is the only one on its line. One set in another size, the tick of
+/// a chart in the next column, is not of its line.
+fn is_only_number(spans: &[TextSpan], numbers: &[Option<(usize, String)>], i: usize) -> bool {
+    /// How far two sizes may differ, as a share, and be one.
+    const SIZE: f32 = 0.1;
+
+    let em = spans[i].font_size;
+    beside_number(spans, numbers, i)
+        .iter()
+        .filter(|&&j| (spans[j].font_size - em).abs() <= em * SIZE)
+        .all(|&j| numbers[j].is_none())
+}
+
 /// The numbers of a page that may be its page number, by where they stand: in its margins, and no
 /// other number on their line -- the years over a table's columns count on as well.
 fn folios_of(spans: &[TextSpan], page_box: super::backend::PageBox) -> Vec<Folio> {
@@ -4290,11 +4303,7 @@ fn folios_of(spans: &[TextSpan], page_box: super::backend::PageBox) -> Vec<Folio
             .split(|c: char| !c.is_ascii_digit())
             .find(|t| !t.is_empty())
             .and_then(|t| t.parse().ok());
-        let only = || {
-            beside_number(spans, &numbers, i)
-                .iter()
-                .all(|&j| numbers[j].is_none())
-        };
+        let only = || is_only_number(spans, &numbers, i);
         if let Some(value) = value.filter(|_| only()) {
             folios.push(Folio { value, place });
         }
@@ -4363,7 +4372,7 @@ fn keep_values(
         let value = match numbering {
             None => is_next_line(spans, i, page_box),
             Some(numbering) => {
-                let only = beside.iter().all(|&j| numbers[j].is_none());
+                let only = is_only_number(spans, &numbers, i);
                 let folio = text.parse().ok().filter(|_| only).map(|value| Folio {
                     value,
                     place: place_on_page(&spans[i], page_box),
@@ -4402,11 +4411,7 @@ fn release_page_numbers(
         let level = spans[i].font_size * LEVEL_EM;
         let outermost = place <= FOOTER_SHARE && spans[i].y <= lowest + level
             || place >= 1.0 - HEADER_SHARE && spans[i].y >= highest - level;
-        let only = || {
-            beside_number(spans, &numbers, i)
-                .iter()
-                .all(|&j| numbers[j].is_none())
-        };
+        let only = || is_only_number(spans, &numbers, i);
         let Some(value) = text.parse().ok().filter(|_| outermost && only()) else {
             continue;
         };
