@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.67.0 — 2026-12-28
+
 ### Added
 
 - **What the output leaves out, in one list**: `Document::omissions()`, `unpdf_omissions` in C, `get_omissions()` in Python, `GetOmissions()` in C#
