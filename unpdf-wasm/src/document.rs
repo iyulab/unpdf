@@ -50,6 +50,16 @@ impl PdfDocument {
         serde_json::to_string(&self.inner.metadata).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// What the output leaves out, as a JSON array of
+    /// `{"reason","unit","count","lost","option"}`: text in layers the document leaves off or
+    /// outside the page, page numbers, and what could not be read: fonts, damaged content,
+    /// images in an unsupported form. `lost` is true where the document shows it and it could
+    /// not be read.
+    pub fn omissions(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.inner.omissions())
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     /// Extraction diagnostics as a JSON string, mirroring the other bindings.
     ///
     /// `pagesIncomplete` is the field to check before indexing the result: a damaged

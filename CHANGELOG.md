@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **What the output leaves out, in one list**: `Document::omissions()`, `unpdf_omissions` in C, `get_omissions()` in Python, `GetOmissions()` in C#
+  and `omissions()` in JavaScript. An entry says why (`hidden`, `out_of_view`, `page_furniture`, `unreadable`, `damaged`, `unsupported`), how much, whether it was `lost` -- the document
+  shows it and it could not be read -- and which option decides it. `unpdf`, `undoc` and `unhwp` report it in one shape.
+
 ### Fixed
 
 - **A table without rules whose cells wrap is read by its rows.** Where every cell is centred in the height of its row, no

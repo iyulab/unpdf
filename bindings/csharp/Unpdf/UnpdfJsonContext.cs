@@ -112,6 +112,7 @@ internal sealed class PageListPayload
 [JsonSerializable(typeof(MarkdownOptionsPayload))]
 [JsonSerializable(typeof(ExtractionQuality))]
 [JsonSerializable(typeof(PageStats))]
+[JsonSerializable(typeof(Omission[]))]
 [JsonSerializable(typeof(TableText[]))]
 [JsonSerializable(typeof(PageSize))]
 [JsonSerializable(typeof(RenderInfoPayload))]

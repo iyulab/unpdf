@@ -347,8 +347,18 @@ class TestTextAViewerDoesNotShow:
         pdf = _layered_pdf()
         assert unpdf.to_text(pdf).split() == ["Shown", "White"]
         assert unpdf.get_page_stats(pdf, 1)["hidden_layer_text_chars"] == 5
+        assert unpdf.get_omissions(pdf) == [
+            {
+                "reason": "hidden",
+                "unit": "characters",
+                "count": 5,
+                "lost": False,
+                "option": "include_hidden_layers",
+            }
+        ]
         options = {"include_hidden_layers": True}
         assert unpdf.to_text(pdf, options=options).split() == ["Shown", "Layer", "White"]
+        assert unpdf.get_omissions(pdf, options=options) == []
 
     def test_unseen_text_is_listed_with_why(self):
         stats = unpdf.get_page_stats(_layered_pdf(), 1)

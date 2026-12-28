@@ -198,6 +198,9 @@ _lib.unpdf_page_stats.restype = ctypes.c_void_p
 _lib.unpdf_tables.argtypes = [ctypes.c_void_p, ctypes.c_int]
 _lib.unpdf_tables.restype = ctypes.c_void_p
 
+_lib.unpdf_omissions.argtypes = [ctypes.c_void_p]
+_lib.unpdf_omissions.restype = ctypes.c_void_p
+
 _lib.unpdf_get_resource_ids.argtypes = [ctypes.c_void_p]
 _lib.unpdf_get_resource_ids.restype = ctypes.c_void_p
 

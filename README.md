@@ -773,6 +773,13 @@ if q.pages_incomplete {
 | `unsupported_image_count` | Embedded images recognized as image XObjects but not extractable (unsupported color space/bit depth), so dropped. Distinguishes "no image" from "image present but couldn't be extracted". |
 | `ai_fallback_count` | Times VLM image understanding fell back to the non-AI result (transport failure, non-success status, malformed response, or retries exhausted). Only ever non-zero when AI parse options are configured; extraction still succeeds, so treat it as a quality signal, not a failure. The render-side refine pass is not counted here. |
 
+`Document::omissions()` (`unpdf_omissions` in C, `get_omissions()` in Python, `GetOmissions()` in .NET, `omissions()` in
+JavaScript) sums up what the output leaves out, one `{reason, unit, count, lost, option}` to each reason, in the shape
+`undoc` and `unhwp` report it too. `lost` is true for `unreadable`, `damaged` and `unsupported` content: the output is
+incomplete. It is false for what is left out on purpose: `hidden` layers, text `out_of_view`, `page_furniture` such as page
+numbers. `option` names the parse option that decides it, if there is one. An empty list means that nothing is known to
+be missing; treat a `reason` you do not recognise as a generic "left out".
+
 `suppressed_text_runs` covers a second way content goes missing without an error. When a
 font's character codes cannot be resolved — a composite (Type0/CID) font with no usable
 `ToUnicode` map, most often — the decoder discards the run rather than emit the raw bytes

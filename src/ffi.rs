@@ -1056,6 +1056,28 @@ unparser_shared::export_optional_string_getter!(
 );
 
 unparser_shared::export_string_getter!(
+    /// What the output leaves out, as a JSON array of
+    /// {"reason","unit","count","lost","option"}: text in layers the document leaves off or
+    /// outside the page, page numbers, and what could not be read: fonts, damaged content,
+    /// images in an unsupported form. "lost" is true where the document shows it and it could
+    /// not be read; "option" names the option that decides it, or is null. An array without
+    /// entries means that nothing is known to be missing. Treat a "reason" or "unit" you do not
+    /// know as a generic "left out".
+    ///
+    /// # Safety
+    ///
+    /// - `doc` must be a valid document handle.
+    /// - Returns null on error. Use `unpdf_last_error` to get the error message.
+    /// - The returned string must be freed with `unpdf_free_string`.
+    LAST_ERROR,
+    unpdf_omissions(doc: UnpdfDocument),
+    {
+        let document = (*doc).inner.document()?;
+        serde_json::to_string(&document.omissions()).map_err(json_err)
+    }
+);
+
+unparser_shared::export_string_getter!(
     /// Get all resource IDs as a JSON array, in reading order.
     ///
     /// Each id is the one the rendered output references for that image (`page1_Im0.jpg`,

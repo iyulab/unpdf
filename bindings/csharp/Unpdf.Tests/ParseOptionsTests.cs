@@ -37,6 +37,12 @@ public class ParseOptionsTests
 
         Assert.DoesNotContain("Layer", shown.ToText());
         Assert.Equal(5u, shown.GetPageStats(1).HiddenLayerTextChars);
+        var omission = Assert.Single(shown.GetOmissions());
+        Assert.Equal("hidden", omission.Reason);
+        Assert.Equal("characters", omission.Unit);
+        Assert.Equal(5, omission.Count);
+        Assert.False(omission.Lost);
+        Assert.Equal("include_hidden_layers", omission.Option);
         Assert.Contains("Layer", all.ToText());
     }
 

@@ -417,6 +417,43 @@ def get_extraction_quality(
         lib.unpdf_free_document(handle)
 
 
+def get_omissions(
+    source: PdfSource, options: "dict[str, Any] | None" = None
+) -> "list[dict[str, Any]]":
+    """
+    What the output leaves out.
+
+    One ``{"reason", "unit", "count", "lost", "option"}`` to each reason and unit: text
+    in layers the document leaves off or outside the page, page numbers, and what could
+    not be read: fonts, damaged content, images in an unsupported form. ``lost`` is
+    ``True`` where the document shows it and it could not be read, so that the output is
+    incomplete; ``option`` names the option that decides it, or is ``None``. An empty
+    list means that nothing is known to be missing. Treat a ``reason`` or ``unit`` you
+    do not know as a generic "left out".
+
+    Args:
+        source: Path to the PDF file (``str`` or ``os.PathLike``), or the
+            PDF's own bytes.
+        options: Parsing options — see :data:`ParseOptions`. ``None`` (the
+            default) uses unpdf's own defaults.
+
+    Returns:
+        A list, empty when nothing is known to be missing
+
+    Raises:
+        UnpdfError: If extraction fails. Its ``kind`` says why.
+    """
+    lib = get_library()
+    handle = _parse_file(lib, source, options)
+    try:
+        result = lib.unpdf_omissions(handle)
+        if not result:
+            raise _native_error(lib)
+        return json.loads(_take_string(lib, result))
+    finally:
+        lib.unpdf_free_document(handle)
+
+
 def get_page_stats(
     source: PdfSource, page_number: int, options: "dict[str, Any] | None" = None
 ) -> dict[str, Any]:

@@ -824,6 +824,33 @@ public class UnpdfDocument : IDisposable
     }
 
     /// <summary>
+    /// What the output leaves out: text in layers the document leaves off or outside the page,
+    /// page numbers, and what could not be read: fonts, damaged content, images in an
+    /// unsupported form.
+    /// </summary>
+    /// <returns>
+    /// One entry to each reason and unit; none when nothing is known to be missing. The output is
+    /// incomplete when an entry's <see cref="Omission.Lost"/> is set.
+    /// </returns>
+    public Omission[] GetOmissions()
+    {
+        ThrowIfDisposed();
+        var ptr = NativeMethods.unpdf_omissions(_handle);
+        if (ptr == IntPtr.Zero)
+            throw Failure("Failed to get omissions");
+
+        try
+        {
+            return JsonSerializer.Deserialize(PtrToStringUtf8(ptr), UnpdfJsonContext.Default.OmissionArray)
+                ?? throw new UnpdfException("Failed to deserialize omissions");
+        }
+        finally
+        {
+            NativeMethods.unpdf_free_string(ptr);
+        }
+    }
+
+    /// <summary>
     /// Get list of resource IDs in the document, in reading order.
     /// </summary>
     /// <remarks>

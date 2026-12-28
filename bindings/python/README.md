@@ -121,6 +121,11 @@ Document-level extraction diagnostics: `char_count`, `word_count`,
 `skipped_object_count`, `unsupported_image_count`, `ai_fallback_count`. See
 "Incomplete extraction" below.
 
+### `get_omissions(source: PdfSource, options: dict | None = None) -> list[dict]`
+What the output leaves out: one `{"reason", "unit", "count", "lost", "option"}` to each reason, in the shape `undoc` and
+`unhwp` use too. `lost` is `True` for what could not be read (`unreadable`, `damaged`, `unsupported`) and `False` for what
+is left out on purpose (`hidden`, `out_of_view`, `page_furniture`). Empty when nothing is known to be missing.
+
 ### `get_page_stats(source: PdfSource, page_number: int, options: dict | None = None) -> dict`
 Per-page content-stream operator counts (1-indexed): `page`, `text_op_count`,
 `image_op_count`, `form_op_count`, `fill_op_count`, `stroke_op_count`, `ocr_text_suppressed`,

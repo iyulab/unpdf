@@ -388,6 +388,21 @@ char* unpdf_page_stats(const UnpdfDocument* doc, int page_number);
 char* unpdf_tables(const UnpdfDocument* doc, int tsv);
 
 /**
+ * What the output leaves out, as a JSON array of
+ * {"reason","unit","count","lost","option"}: text in layers the document
+ * leaves off or outside the page, page numbers, and what could not be read:
+ * fonts, damaged content, images in an unsupported form. "lost" is true where
+ * the document shows it and it could not be read; "option" names the option
+ * that decides it, or is null. An array without entries means that nothing is
+ * known to be missing. Treat a "reason" or "unit" you do not know as a generic
+ * "left out".
+ *
+ * @param doc Document handle
+ * @return JSON string or NULL on error. Must be freed with unpdf_free_string().
+ */
+char* unpdf_omissions(const UnpdfDocument* doc);
+
+/**
  * All resource IDs as a JSON array of strings.
  * @return JSON string (must be freed with unpdf_free_string), or NULL.
  */

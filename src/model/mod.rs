@@ -6,6 +6,7 @@
 
 mod document;
 mod form;
+mod omission;
 mod page;
 mod paragraph;
 mod quality;
@@ -14,6 +15,7 @@ mod table;
 
 pub use document::{Document, Metadata, Outline, OutlineItem};
 pub use form::{FieldType, FieldValue, FormField};
+pub use omission::{Omission, OmissionReason, OmissionUnit};
 pub use page::{
     Block, ImagePlacement, OmittedPageNumber, Page, UnreadableFont, UnseenReason, UnseenText,
 };

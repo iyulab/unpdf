@@ -197,6 +197,12 @@ internal static class NativeMethods
     public static extern IntPtr unpdf_tables(IntPtr doc, int tsv);
 
     /// <summary>
+    /// Get what the output leaves out, as a JSON array.
+    /// </summary>
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr unpdf_omissions(IntPtr doc);
+
+    /// <summary>
     /// Get all resource IDs as a JSON array.
     /// </summary>
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

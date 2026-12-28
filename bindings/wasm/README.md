@@ -86,6 +86,7 @@ console.log(doc.toText());
 | `toJson()` | `string` | JSON 변환 |
 | `pageCount()` | `number` | 총 페이지 수 |
 | `metadata()` | `string` | 메타데이터 JSON |
+| `omissions()` | `string` | 출력에서 빠진 것의 JSON: `[{reason, unit, count, lost, option}]`. `lost` 가 참이면 읽지 못해 빠진 것이다. 알려진 것이 없으면 빈 배열 |
 
 ### ParseOptions
 
