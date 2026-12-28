@@ -15,6 +15,7 @@ use crate::model::{
 use super::backend::{CodecParms, PdfBackend, RawBackend, RawXObject};
 use super::heading_levels::{HeadingLevels, HeadingMark};
 use super::options::{ErrorMode, ParseOptions};
+use super::page_break::PageEnds;
 
 /// PDF document parser.
 pub struct PdfParser {
@@ -278,6 +279,14 @@ impl PdfParser {
 // Module-level free functions (backend-agnostic page parsing)
 // ---------------------------------------------------------------------------
 
+/// A page read by itself, with what is the document's to settle.
+pub(crate) struct ParsedPage {
+    pub page: Page,
+    /// What the page knows of each of its elements as a heading ([`HeadingLevels`]).
+    pub marks: Vec<Option<HeadingMark>>,
+    pub ends: PageEnds,
+}
+
 /// Parse a single page without requiring `&PdfParser`. Enables per-page
 /// parallel invocation in `run_stream`.
 ///
@@ -288,8 +297,9 @@ pub(crate) fn parse_single_page(
     page_num: u32,
     options: &ParseOptions,
     folios: &std::sync::Arc<super::numbering::Folios>,
-) -> Result<(Page, Vec<Option<HeadingMark>>)> {
+) -> Result<ParsedPage> {
     let mut marks = Vec::new();
+    let mut ends = PageEnds::default();
     let (width, height) = get_page_dimensions_fn(backend, page_num)?;
     let mut page = Page::new(page_num, width, height);
     if let Some(page_id) = backend.pages().get(&page_num) {
@@ -308,7 +318,8 @@ pub(crate) fn parse_single_page(
         let mut kept = Vec::new();
         let keep = options.keep_text_spans.then_some(&mut kept);
         match extract_page_with_tables_fn(&mut analyzer, page_num, keep) {
-            Ok(blocks) if !blocks.is_empty() => {
+            Ok((blocks, at_ends)) if !blocks.is_empty() => {
+                ends = at_ends;
                 for (block, mark) in blocks {
                     page.add_block(block);
                     marks.push(mark);
@@ -421,7 +432,7 @@ pub(crate) fn parse_single_page(
         }
     }
 
-    Ok((page, marks))
+    Ok(ParsedPage { page, marks, ends })
 }
 
 /// Free-function version of `PdfParser::convert_xobject` so `parse_single_page`
@@ -721,6 +732,8 @@ struct Element {
     y: f32,
     single_line: bool,
     block: Block,
+    /// Which of the page's text blocks it is, when it is one as a whole.
+    source: Option<usize>,
 }
 
 /// The share of a table's cells that must hold text for it to be read as a table. Structure
@@ -778,6 +791,7 @@ fn table_elements(top: f32, table: crate::model::Table) -> Vec<Element> {
             single_line: false,
             block: Block::Paragraph(crate::model::Paragraph::with_text(text)),
             heading: None,
+            source: None,
         })
         .collect()
 }
@@ -789,6 +803,7 @@ impl Element {
             single_line: true,
             block: Block::Table(table),
             heading: None,
+            source: None,
         }
     }
 }
@@ -812,6 +827,7 @@ fn row_as_text(top: f32, table: crate::model::Table) -> Element {
         single_line: false,
         block: Block::Paragraph(line),
         heading: None,
+        source: None,
     }
 }
 
@@ -1007,6 +1023,7 @@ fn merge_same_row_paragraphs(elements: Vec<Element>) -> Vec<Element> {
             single_line,
             block,
             heading,
+            source,
         } = element;
         // Only plain single-line paragraphs (not headings or list items) are merge candidates.
         let para = match block {
@@ -1023,6 +1040,7 @@ fn merge_same_row_paragraphs(elements: Vec<Element>) -> Vec<Element> {
                     single_line,
                     block: other,
                     heading,
+                    source,
                 });
                 continue;
             }
@@ -1032,6 +1050,7 @@ fn merge_same_row_paragraphs(elements: Vec<Element>) -> Vec<Element> {
             y: prev_y,
             single_line: true,
             block: Block::Paragraph(prev_p),
+            source: prev_source,
             ..
         }) = out.last_mut()
         {
@@ -1052,6 +1071,7 @@ fn merge_same_row_paragraphs(elements: Vec<Element>) -> Vec<Element> {
                     }));
                 }
                 prev_p.content.extend(para.content);
+                *prev_source = None;
                 continue;
             }
         }
@@ -1061,6 +1081,7 @@ fn merge_same_row_paragraphs(elements: Vec<Element>) -> Vec<Element> {
             single_line,
             block: Block::Paragraph(para),
             heading,
+            source,
         });
     }
     out
@@ -1132,11 +1153,14 @@ fn body_text_sizes(
     }
 }
 
+/// A block and what the page knows of it as a heading.
+type MarkedBlock = (Block, Option<HeadingMark>);
+
 fn extract_page_with_tables_fn(
     analyzer: &mut super::layout::LayoutAnalyzer,
     page_num: u32,
     keep: Option<&mut Vec<super::layout::TextSpan>>,
-) -> Result<Vec<(Block, Option<HeadingMark>)>> {
+) -> Result<(Vec<MarkedBlock>, PageEnds)> {
     let (mut spans, rulings) = analyzer.extract_page_spans_and_lattice_grids(page_num)?;
     if let Some(kept) = keep {
         kept.clone_from(&spans);
@@ -1149,7 +1173,7 @@ fn extract_page_with_tables_fn(
     let numbers_in_cells = analyzer.filter_spans_around_grids(&mut spans, page_num, &drawn);
 
     if spans.is_empty() {
-        return Ok(vec![]);
+        return Ok(Default::default());
     }
 
     // The page's text, for the body size when the text beside its tables has no body of its
@@ -1260,7 +1284,10 @@ fn extract_page_with_tables_fn(
         .collect();
     let (detected_tables, remaining_spans) = table_detector.detect_around(spans.clone(), &cuts);
 
-    let mut blocks: Vec<(Block, Option<HeadingMark>)> = Vec::new();
+    let mut blocks: Vec<MarkedBlock> = Vec::new();
+    // The page's text, and which piece of it each block is.
+    let mut text_blocks: Vec<super::layout::TextBlock> = Vec::new();
+    let mut sources: Vec<Option<usize>> = Vec::new();
 
     if !lattice_tables.is_empty() || !ruled_lines.is_empty() || !detected_tables.is_empty() {
         log::debug!(
@@ -1310,6 +1337,7 @@ fn extract_page_with_tables_fn(
                         single_line: true,
                         block: Block::Paragraph(super::inline::paragraph(text)),
                         heading: None,
+                        source: None,
                     })
                     .collect();
                 if !rows.is_empty() {
@@ -1345,24 +1373,25 @@ fn extract_page_with_tables_fn(
             table_rows.retain(|row| !gutter.is_some_and(|at| row.x < at && at < row.right()));
             let lines = a.group_spans_into_lines_around(remaining_spans, &table_rows);
             let lines = a.detect_headings_around_pub(lines, &taken);
-            let text_blocks = a.group_lines_into_blocks_around_pub(lines, &taken);
+            text_blocks = a.group_lines_into_blocks_around_pub(lines, &taken);
 
-            for mut block in text_blocks {
+            for (i, block) in text_blocks.iter_mut().enumerate() {
                 block.page_words = words.clone();
+                let block = &*block;
                 if !block.is_empty() {
-                    let extent = Extent::of_block(&block);
+                    let extent = Extent::of_block(block);
                     let baseline = block.lines.first().map(|l| l.y).unwrap_or(0.0);
                     let para_block = match block.block_type {
                         super::layout::BlockType::Heading => {
                             let level = block.heading_level.clamp(1, 6);
-                            Block::Paragraph(super::inline::heading(&block, level))
+                            Block::Paragraph(super::inline::heading(block, level))
                         }
-                        _ if is_code_block(&block) => code_block(&block),
+                        _ if is_code_block(block) => code_block(block),
                         super::layout::BlockType::Paragraph | super::layout::BlockType::Unknown => {
-                            Block::Paragraph(styled_paragraph(&block))
+                            Block::Paragraph(styled_paragraph(block))
                         }
                         super::layout::BlockType::ListItem => {
-                            Block::Paragraph(list_item_paragraph(&block))
+                            Block::Paragraph(list_item_paragraph(block))
                         }
                     };
                     text.push((
@@ -1370,6 +1399,7 @@ fn extract_page_with_tables_fn(
                         Element {
                             y: baseline,
                             single_line: block.lines.len() == 1,
+                            source: matches!(para_block, Block::Paragraph(_)).then_some(i),
                             block: para_block,
                             heading: block.heading_mark(),
                         },
@@ -1380,12 +1410,14 @@ fn extract_page_with_tables_fn(
 
         let elements = place_tables_in_reading_order(text, tables);
         let merged = merge_same_row_paragraphs(elements);
+        sources = merged.iter().map(|e| e.source).collect();
         blocks = merged.into_iter().map(|e| (e.block, e.heading)).collect();
     } else {
         analyzer.count_as_page_numbers(&as_drawn.split_off(as_drawn.len() - numbers_in_cells));
-        let text_blocks = analyzer.blocks_of(as_drawn);
-        for mut block in text_blocks {
+        text_blocks = analyzer.blocks_of(as_drawn);
+        for (i, block) in text_blocks.iter_mut().enumerate() {
             block.page_words = words.clone();
+            let block = &*block;
             if !block.is_empty() {
                 let text = block.text();
                 log::debug!(
@@ -1404,22 +1436,29 @@ fn extract_page_with_tables_fn(
                 let para_block = match block.block_type {
                     super::layout::BlockType::Heading => {
                         let level = block.heading_level.clamp(1, 6);
-                        Block::Paragraph(super::inline::heading(&block, level))
+                        Block::Paragraph(super::inline::heading(block, level))
                     }
-                    _ if is_code_block(&block) => code_block(&block),
+                    _ if is_code_block(block) => code_block(block),
                     super::layout::BlockType::Paragraph | super::layout::BlockType::Unknown => {
-                        Block::Paragraph(styled_paragraph(&block))
+                        Block::Paragraph(styled_paragraph(block))
                     }
                     super::layout::BlockType::ListItem => {
-                        Block::Paragraph(list_item_paragraph(&block))
+                        Block::Paragraph(list_item_paragraph(block))
                     }
                 };
+                sources.push(matches!(para_block, Block::Paragraph(_)).then_some(i));
                 blocks.push((para_block, mark));
             }
         }
     }
 
-    Ok(blocks)
+    let block_at = |end: Option<&Option<usize>>| end.copied().flatten().map(|i| &text_blocks[i]);
+    let ends = PageEnds::of(
+        &text_blocks,
+        block_at(sources.first()),
+        block_at(sources.last()),
+    );
+    Ok((blocks, ends))
 }
 
 fn fallback_text_extraction_fn(

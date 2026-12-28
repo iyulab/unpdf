@@ -101,12 +101,24 @@ impl Document {
     }
 
     /// Get plain text content of the entire document.
+    ///
+    /// A paragraph that goes on over a page break is one.
     pub fn plain_text(&self) -> String {
-        self.pages
-            .iter()
-            .map(|page| page.plain_text())
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        Self::text_of(self.pages.iter())
+    }
+
+    /// The text of `pages`, one after another.
+    pub(crate) fn text_of<'a>(pages: impl Iterator<Item = &'a Page>) -> String {
+        let mut out = String::new();
+        let mut previous: Option<&Page> = None;
+        for page in pages {
+            if let Some(previous) = previous {
+                out.push_str(page.join_to(previous).unwrap_or("\n\n"));
+            }
+            out.push_str(&page.plain_text());
+            previous = Some(page);
+        }
+        out
     }
 }
 

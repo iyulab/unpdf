@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- **`continues_previous` on a page**: the page opens in the middle of the paragraph the page before ends with -- `"paragraph"` between two words,
+  `"word"` inside one, as Korean, Chinese and Japanese lines may break. `Page::join_to` gives what stands between the two, and
+  `BlockRenderer::render_page` and `finish` write pages one by one as `to_markdown` writes the document.
+
+### Changed
+
+- **A paragraph a page break runs through is one paragraph** in Markdown and text of the whole document, from every binding and the command
+  line. It was two, the second starting in the middle of a sentence. Each page keeps its half, and with page markers on they
+  stay apart.
+
 ### Fixed
 
 - **The page number under text that ends early is left out.** A web page printed with the breaks it asks for, as annual

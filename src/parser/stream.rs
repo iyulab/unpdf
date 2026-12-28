@@ -41,9 +41,6 @@ pub enum ParseEvent {
     },
 }
 
-/// A parsed page and what it knows of its headings.
-type MarkedPage = (Page, Vec<Option<HeadingMark>>);
-
 /// 스트리밍 파싱 옵션.
 #[derive(Debug, Clone)]
 pub struct PageStreamOptions {
@@ -212,7 +209,10 @@ impl<T> ReorderBuffer<T> {
 use std::ops::ControlFlow;
 
 use super::backend::PdfBackend;
-use super::pdf_parser::{convert_outline_item_pub, parse_pdf_date_pub, parse_single_page};
+use super::page_break::PageEnds;
+use super::pdf_parser::{
+    convert_outline_item_pub, parse_pdf_date_pub, parse_single_page, ParsedPage,
+};
 
 /// Run `parse` over `pages` on the rayon pool, at most `window` pages at a time, and hand each
 /// result to `receive` on this thread as it arrives.
@@ -441,14 +441,18 @@ where
     // 3. 실행
     let mut quality = QualityAccumulator::new();
     let mut progress = ProgressCounter::new(targets.len() as u32, opts.emit_progress_every);
-    let mut reorder: ReorderBuffer<crate::error::Result<MarkedPage>> =
+    let mut reorder: ReorderBuffer<crate::error::Result<ParsedPage>> =
         ReorderBuffer::new(first_expected);
+
+    // The page passed on last, whose last paragraph the next may go on with.
+    let mut before: Option<(u32, PageEnds)> = None;
 
     // flush_ready: 준비된 페이지를 consumer 에 전달한다.
     fn flush_ready<F2>(
-        reorder: &mut ReorderBuffer<crate::error::Result<MarkedPage>>,
+        reorder: &mut ReorderBuffer<crate::error::Result<ParsedPage>>,
         quality: &mut QualityAccumulator,
         progress: &mut ProgressCounter,
+        before: &mut Option<(u32, PageEnds)>,
         on_event: &mut F2,
     ) -> ControlFlow<()>
     where
@@ -456,7 +460,16 @@ where
     {
         while let Some((n, item)) = reorder.try_pop_next() {
             match item {
-                Ok((page, marks)) => {
+                Ok(ParsedPage {
+                    mut page,
+                    marks,
+                    ends,
+                }) => {
+                    page.continues_previous = before
+                        .take()
+                        .filter(|(number, _)| number + 1 == n)
+                        .and_then(|(_, above)| above.goes_on(&ends));
+                    *before = Some((n, ends));
                     if page.ocr_text_suppressed {
                         quality.note_suppressed_ocr_page();
                     }
@@ -531,9 +544,13 @@ where
                 };
                 reorder.push(page_num, item);
                 let waiting = reorder.len();
-                if let ControlFlow::Break(_) =
-                    flush_ready(&mut reorder, &mut quality, &mut progress, &mut on_event)
-                {
+                if let ControlFlow::Break(_) = flush_ready(
+                    &mut reorder,
+                    &mut quality,
+                    &mut progress,
+                    &mut before,
+                    &mut on_event,
+                ) {
                     cancelled = true;
                     return ControlFlow::Break(());
                 }
@@ -556,9 +573,13 @@ where
                 }
             };
             reorder.push(page_num, item);
-            if let ControlFlow::Break(_) =
-                flush_ready(&mut reorder, &mut quality, &mut progress, &mut on_event)
-            {
+            if let ControlFlow::Break(_) = flush_ready(
+                &mut reorder,
+                &mut quality,
+                &mut progress,
+                &mut before,
+                &mut on_event,
+            ) {
                 cancelled = true;
                 break;
             }
@@ -572,9 +593,13 @@ where
     if !cancelled {
         while !reorder.is_empty() {
             reorder.skip_to_next_present();
-            if let ControlFlow::Break(_) =
-                flush_ready(&mut reorder, &mut quality, &mut progress, &mut on_event)
-            {
+            if let ControlFlow::Break(_) = flush_ready(
+                &mut reorder,
+                &mut quality,
+                &mut progress,
+                &mut before,
+                &mut on_event,
+            ) {
                 break;
             }
         }

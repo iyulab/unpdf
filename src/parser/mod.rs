@@ -42,6 +42,7 @@ mod ocr_gate;
 mod optional_content;
 mod options;
 mod overprint;
+mod page_break;
 mod page_turn;
 mod paint_space;
 mod pdf_parser;

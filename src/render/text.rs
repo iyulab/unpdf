@@ -1,7 +1,7 @@
 //! Plain text rendering for PDF documents.
 
 use crate::error::Result;
-use crate::model::{Block, Document};
+use crate::model::{Block, Document, Page};
 
 use super::{CleanupPipeline, RenderOptions};
 
@@ -17,8 +17,7 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
         .iter()
         .filter(|page| options.page_selection.includes(page.number));
     let Some(ref cleanup_options) = options.cleanup else {
-        let output = pages.map(|page| page.plain_text()).collect::<Vec<_>>();
-        return Ok(output.join("\n\n").trim().to_string());
+        return Ok(Document::text_of(pages).trim().to_string());
     };
 
     // Clean-up joins and rewrites prose; a code block's lines are literal. So the text is
@@ -35,18 +34,26 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
             }
         }
     };
-    for block in pages.flat_map(|page| page.elements.iter()) {
-        let mut text = String::new();
-        block.append_plain_text(&mut text);
-        if text.is_empty() {
-            continue;
+    let mut previous: Option<&Page> = None;
+    for page in pages {
+        let mut join = previous.and_then(|p| page.join_to(p));
+        for block in &page.elements {
+            let mut text = String::new();
+            block.append_plain_text(&mut text);
+            if text.is_empty() {
+                continue;
+            }
+            if matches!(block, Block::Code { .. }) {
+                flush(&mut prose, &mut parts);
+                parts.push(text);
+            } else if let Some((join, above)) = join.take().zip(prose.last_mut()) {
+                above.push_str(join);
+                above.push_str(&text);
+            } else {
+                prose.push(text);
+            }
         }
-        if matches!(block, Block::Code { .. }) {
-            flush(&mut prose, &mut parts);
-            parts.push(text);
-        } else {
-            prose.push(text);
-        }
+        previous = Some(page);
     }
     flush(&mut prose, &mut parts);
     Ok(parts.join("\n\n").trim().to_string())
@@ -55,7 +62,7 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Page, Paragraph};
+    use crate::model::Paragraph;
 
     #[test]
     fn test_to_text() {

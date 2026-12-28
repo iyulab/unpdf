@@ -17,7 +17,8 @@ pub use document::{Document, Metadata, Outline, OutlineItem};
 pub use form::{FieldType, FieldValue, FormField};
 pub use omission::{Omission, OmissionReason, OmissionUnit};
 pub use page::{
-    Block, ImagePlacement, OmittedPageNumber, Page, UnreadableFont, UnseenReason, UnseenText,
+    Block, Continuation, ImagePlacement, OmittedPageNumber, Page, UnreadableFont, UnseenReason,
+    UnseenText,
 };
 pub use paragraph::{
     Alignment, InlineContent, ListInfo, ListStyle, NumberStyle, Paragraph, ParagraphStyle, TextRun,

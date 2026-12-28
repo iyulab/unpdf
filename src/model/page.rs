@@ -72,6 +72,26 @@ pub enum UnseenReason {
     Covered,
 }
 
+/// What the first paragraph of a page goes on with from the page before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Continuation {
+    /// Its last paragraph, between two words.
+    Paragraph,
+    /// The last word of its last paragraph, as Korean, Chinese and Japanese lines may break.
+    Word,
+}
+
+impl Continuation {
+    /// What stands between the two halves once they are one paragraph.
+    pub fn separator(self) -> &'static str {
+        match self {
+            Self::Paragraph => " ",
+            Self::Word => "",
+        }
+    }
+}
+
 /// A single page in the document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Page {
@@ -88,6 +108,13 @@ pub struct Page {
 
     /// Content blocks on the page
     pub elements: Vec<Block>,
+
+    /// Whether the page opens in the middle of the paragraph the page before ends with, by the
+    /// layout of both. The two halves stay on their pages here; Markdown and plain text written
+    /// of the whole document have them as one paragraph, unless pages are marked. Omitted from
+    /// JSON when the page starts with something of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues_previous: Option<Continuation>,
 
     /// Page rotation in degrees (0, 90, 180, 270): the page's `/Rotate`, how far clockwise
     /// it is turned for display. `width` and `height` are the unrotated page box's.
@@ -323,6 +350,7 @@ impl Page {
             width,
             height,
             elements: Vec::new(),
+            continues_previous: None,
             rotation: 0,
             images: Vec::new(),
             text_spans: Vec::new(),
@@ -396,6 +424,17 @@ impl Page {
             })
             .collect::<Vec<_>>()
             .join("\n\n")
+    }
+
+    /// What stands between the text of `previous` and this page's when a paragraph goes on from
+    /// one to the other and nothing comes between its halves; `None` when each ends and starts
+    /// blocks of its own.
+    pub fn join_to(&self, previous: &Page) -> Option<&'static str> {
+        let is_text = |b: Option<&Block>| matches!(b, Some(Block::Paragraph(p)) if !p.is_empty());
+        let adjacent = previous.number.checked_add(1) == Some(self.number);
+        (adjacent && is_text(previous.elements.last()) && is_text(self.elements.first()))
+            .then_some(self.continues_previous?)
+            .map(Continuation::separator)
     }
 
     /// Check if the page is empty (no content blocks).

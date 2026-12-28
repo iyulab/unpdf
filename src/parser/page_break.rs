@@ -1,0 +1,263 @@
+//! Paragraphs a page break runs through.
+//!
+//! Each page is read by itself, so a paragraph that goes on over the page is two: the end of one
+//! page and the start of the next. What tells is on both sides of the break -- a line that runs to
+//! the column's edge without ending a sentence, and text of the same size that starts where a line
+//! of the paragraph would -- so a page keeps those two of its lines until its neighbour is read.
+//!
+//! The pages stay as they are: the second only says that it goes on ([`Continuation`]), and what
+//! writes the pages one after another joins the two halves.
+
+use super::layout::{line_join, BlockType, TextBlock, TextLine};
+use crate::model::Continuation;
+
+/// The first and the last block of a page's text, as far as a paragraph may run through them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PageEnds {
+    opens: Option<Opening>,
+    closes: Option<Closing>,
+}
+
+/// How a page's text opens: with a paragraph.
+#[derive(Debug, Clone)]
+struct Opening {
+    text: String,
+    x: f32,
+    size: f32,
+    /// Where the second line of the paragraph starts, when it has one.
+    second_line: Option<f32>,
+}
+
+/// How a page's text ends: with a paragraph or a list's item whose last line is full.
+#[derive(Debug, Clone)]
+struct Closing {
+    text: String,
+    x: f32,
+    size: f32,
+    /// How far the last line stops short of the lines over it, in ems.
+    short: f32,
+    /// Whether the lines of the paragraph break inside Korean words.
+    breaks_words: bool,
+    /// Whether the paragraph has a line over its last one.
+    lines_above: bool,
+}
+
+/// Sizes this close are one.
+const SAME_SIZE: f32 = 0.5;
+/// Two lines whose starts are this close, in ems, start at one place.
+const IN_LINE_EM: f32 = 0.5;
+/// A line broken inside words stops short of the column by less than a letter and a half.
+const FULL_EM: f32 = 1.5;
+/// A line broken between words stops short of it by less than a long word.
+const NEARLY_FULL_EM: f32 = 8.0;
+
+impl PageEnds {
+    /// The ends of a page whose text is `blocks`, in reading order, where `first` and `last` are
+    /// the blocks its elements start and end with, if those are text.
+    pub fn of(blocks: &[TextBlock], first: Option<&TextBlock>, last: Option<&TextBlock>) -> Self {
+        let runs_on = |b: &&TextBlock| b.block_type != BlockType::Heading;
+        let opens = first
+            .filter(|b| matches!(b.block_type, BlockType::Paragraph | BlockType::Unknown))
+            .and_then(|b| {
+                let line = b.lines.first()?;
+                Some(Opening {
+                    text: line.text(),
+                    x: line.x,
+                    size: line.font_size,
+                    second_line: b.lines.get(1).map(|l| l.x),
+                })
+            });
+        let closes = last.filter(runs_on).and_then(|b| {
+            let line = b.lines.last()?;
+            Some(Closing {
+                text: line.text(),
+                x: line.x,
+                size: line.font_size,
+                short: short_of_column(line, blocks)?,
+                lines_above: b.lines.len() > 1,
+                breaks_words: b.hangul_breaks_in_words().last().is_some_and(|&b| b),
+            })
+        });
+        Self { opens, closes }
+    }
+
+    /// Whether the text of the page after this one goes on with this page's last paragraph.
+    pub fn goes_on(&self, next: &Self) -> Option<Continuation> {
+        let (above, below) = (self.closes.as_ref()?, next.opens.as_ref()?);
+        let em = above.size.max(1.0);
+        if (above.size - below.size).abs() > SAME_SIZE
+            || ends_a_sentence(&above.text)
+            || opens_an_item(&below.text)
+                // `다.` counts an item, and it is how a sentence ends when a line breaks before it.
+                && !(above.breaks_words && below.text.starts_with("다."))
+        {
+            return None;
+        }
+        let start = below
+            .text
+            .chars()
+            .find(|c| !c.is_whitespace() && !matches!(c, '(' | '“' | '"' | '‘' | '\''))?;
+        // A paragraph's first line may be set in, its others are not.
+        let set_in = match below.second_line {
+            Some(second) => (below.x - second).abs() > em * IN_LINE_EM,
+            None => (below.x - above.x).abs() > em * IN_LINE_EM,
+        };
+        // A name that only starts small (`eBay`) opens a line as any name does.
+        let cased = start.is_lowercase()
+            && below
+                .text
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| !word.contains(char::is_uppercase));
+        let uncased = start.is_alphabetic() && !start.is_uppercase() && !start.is_lowercase();
+        // A small letter does not open a paragraph, so under lines of text it goes on with them
+        // however short the last one is: a page broken by hand ends anywhere in a line.
+        let goes_on = cased && (above.lines_above || above.short <= NEARLY_FULL_EM)
+            || uncased && above.short <= FULL_EM && !set_in;
+        goes_on.then(|| {
+            if line_join(&above.text, &below.text, above.breaks_words).is_empty() {
+                Continuation::Word
+            } else {
+                Continuation::Paragraph
+            }
+        })
+    }
+}
+
+/// How far, in ems, `line` stops short of the edge the other lines of its column run to, of the
+/// page's `blocks`. `None` when no other line shows where that is.
+fn short_of_column(line: &TextLine, blocks: &[TextBlock]) -> Option<f32> {
+    let em = line.font_size.max(1.0);
+    let (x0, x1) = (line.x, line.ink_right());
+    let rights = blocks
+        .iter()
+        .flat_map(|b| &b.lines)
+        .filter(|l| {
+            !std::ptr::eq(*l, line)
+                && (l.font_size - line.font_size).abs() <= SAME_SIZE
+                && l.x < x1
+                && l.ink_right() > x0
+        })
+        .map(TextLine::ink_right);
+    let edge = rights.fold(None, |edge: Option<f32>, r| {
+        Some(edge.map_or(r, |e| e.max(r)))
+    })?;
+    Some((edge - x1).max(0.0) / em)
+}
+
+/// Whether `text` opens with what an item of an outline is counted by: `다. `, `(나) `, `b) `,
+/// `(ii) `.
+fn opens_an_item(text: &str) -> bool {
+    let text = text.trim_start().trim_start_matches('(');
+    let Some(end) = text.find(['.', ')']) else {
+        return false;
+    };
+    let (marker, rest) = (&text[..end], &text[end + 1..]);
+    let mut chars = marker.chars();
+    let one_letter = chars.next().is_some_and(char::is_alphabetic) && chars.next().is_none();
+    let roman = !marker.is_empty() && marker.chars().all(|c| matches!(c, 'i' | 'v' | 'x'));
+    (one_letter || roman) && !rest.starts_with(|c: char| !c.is_whitespace())
+}
+
+/// Whether `text` ends as a sentence, a clause a list follows, or a heading's leader does.
+fn ends_a_sentence(text: &str) -> bool {
+    let closing = |c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '”' | '’' | ')' | ']' | '}' | '〉' | '》' | '」' | '』' | '】'
+            )
+    };
+    text.trim_end_matches(closing)
+        .ends_with(['.', '!', '?', ':', ';', '。', '！', '？', '…', '：'])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn closing(text: &str, short: f32) -> Closing {
+        Closing {
+            text: text.into(),
+            x: 72.0,
+            size: 10.0,
+            short,
+            breaks_words: false,
+            lines_above: false,
+        }
+    }
+
+    fn join(above: Closing, below: &str, x: f32) -> Option<Continuation> {
+        let above = PageEnds {
+            opens: None,
+            closes: Some(above),
+        };
+        let below = PageEnds {
+            opens: Some(Opening {
+                text: below.into(),
+                x,
+                size: 10.0,
+                second_line: Some(72.0),
+            }),
+            closes: None,
+        };
+        above.goes_on(&below)
+    }
+
+    #[test]
+    fn a_small_letter_goes_on_with_a_line_that_ends_no_sentence() {
+        let on = Some(Continuation::Paragraph);
+        assert_eq!(join(closing("the total of", 3.0), "all orders", 72.0), on);
+        assert_eq!(
+            join(closing("the total is.", 0.0), "all orders", 72.0),
+            None
+        );
+        assert_eq!(join(closing("the total of", 0.0), "All orders", 72.0), None);
+    }
+
+    #[test]
+    fn a_short_last_line_goes_on_only_under_other_lines() {
+        let mut above = closing("as we", 40.0);
+        assert_eq!(join(above.clone(), "may find", 72.0), None);
+        above.lines_above = true;
+        let on = Some(Continuation::Paragraph);
+        assert_eq!(join(above, "may find", 72.0), on);
+    }
+
+    #[test]
+    fn korean_goes_on_only_under_a_full_line_and_not_set_in() {
+        let on = Some(Continuation::Paragraph);
+        assert_eq!(join(closing("작업 전에", 0.5), "확인한다.", 72.0), on);
+        assert_eq!(join(closing("작업 전에", 4.0), "확인한다.", 72.0), None);
+        assert_eq!(join(closing("작업 전에", 0.5), "확인한다.", 82.0), None);
+    }
+
+    #[test]
+    fn a_word_broken_between_its_letters_is_one_word() {
+        let mut above = closing("시작을 알", 0.2);
+        above.breaks_words = true;
+        assert_eq!(join(above, "린다.", 72.0), Some(Continuation::Word));
+    }
+
+    #[test]
+    fn an_item_or_a_name_that_starts_small_opens_a_paragraph() {
+        for below in [
+            "다. 도면",
+            "(나) 도면",
+            "b) drawings",
+            "(ii) drawings",
+            "eBay Inc.",
+        ] {
+            assert_eq!(
+                join(closing("나. 분양가", 0.0), below, 72.0),
+                None,
+                "{below}"
+            );
+        }
+        // The end of a sentence whose last word the page break runs through.
+        let mut above = closing("이미 확인했", 0.0);
+        above.breaks_words = true;
+        assert!(join(above.clone(), "다. 그 뒤에", 72.0).is_some());
+        assert_eq!(join(above, "(c) 서면으로", 72.0), None);
+    }
+}

@@ -31,7 +31,7 @@
 //! ```
 
 use crate::error::Result;
-use crate::model::{Block, Document, Metadata};
+use crate::model::{Block, Document, Metadata, Page};
 
 use super::syntax::{paragraph_markdown_in, render_table, OpenItems};
 use super::{PageMarkerStyle, RenderOptions};
@@ -182,6 +182,16 @@ impl<'a> StreamingRenderer<'a> {
     }
 }
 
+impl RenderOptions {
+    /// What stands between `previous` and the page rendered after it when one paragraph runs
+    /// through both. A page's marker keeps them apart.
+    pub(super) fn join(&self, previous: &Page, page: &Page) -> Option<&'static str> {
+        (self.page_markers == PageMarkerStyle::None)
+            .then(|| page.join_to(previous))
+            .flatten()
+    }
+}
+
 /// Renders single blocks to Markdown fragments, without a document.
 ///
 /// For consumers that drive their own page-by-page loop (a writer receiving pages as
@@ -192,6 +202,9 @@ pub struct BlockRenderer {
     options: RenderOptions,
     /// The list items open after the last block rendered with `render_block_after`.
     open_items: OpenItems,
+    /// The page [`render_page`](Self::render_page) rendered last: its number, whether it ends with
+    /// a paragraph, and the blank line after it, not yet written.
+    last_page: Option<(u32, bool, String)>,
 }
 
 impl BlockRenderer {
@@ -201,7 +214,40 @@ impl BlockRenderer {
         Self {
             options,
             open_items: OpenItems::default(),
+            last_page: None,
         }
+    }
+
+    /// Render a page's blocks as they follow those of the page rendered before it: a paragraph
+    /// that goes on from that page ([`Page::continues_previous`]) is one with its first half,
+    /// unless pages are marked. For that the blank line after a page is held back until the next
+    /// is rendered; [`finish`](Self::finish) gives the last. A page's marker is the caller's to
+    /// write, before the page.
+    pub fn render_page(&mut self, page: &Page) -> String {
+        let text = |b: Option<&Block>| matches!(b, Some(Block::Paragraph(p)) if !p.is_empty());
+        let mut out = String::new();
+        if let Some((number, ends_in_text, blank)) = self.last_page.take() {
+            let goes_on = page.continues_previous.filter(|_| {
+                self.options.page_markers == PageMarkerStyle::None
+                    && ends_in_text
+                    && number.checked_add(1) == Some(page.number)
+                    && text(page.elements.first())
+            });
+            out.push_str(goes_on.map_or(&blank, |c| c.separator()));
+        }
+        let mut previous = None;
+        for block in &page.elements {
+            out.push_str(&self.render_block_after(previous, block));
+            previous = Some(block);
+        }
+        let blank = out.split_off(out.trim_end_matches('\n').len());
+        self.last_page = Some((page.number, text(previous), blank));
+        out
+    }
+
+    /// The blank line after the last page rendered.
+    pub fn finish(&mut self) -> String {
+        self.last_page.take().map(|p| p.2).unwrap_or_default()
     }
 
     /// Render `block` as it appears after `previous` on the same page, including the
@@ -321,7 +367,15 @@ impl<'a> Iterator for StreamingRenderer<'a> {
                     if block_index < page.elements.len() {
                         let block = &page.elements[block_index];
                         let previous = block_index.checked_sub(1).map(|i| &page.elements[i]);
-                        let content = self.blocks.render_block_after(previous, block);
+                        let mut content = self.blocks.render_block_after(previous, block);
+                        if block_index + 1 == page.elements.len() {
+                            let next = self.find_next_page(page_index + 1);
+                            let next = next.map(|i| &self.doc.pages[i]);
+                            if let Some(join) = next.and_then(|n| self.options().join(page, n)) {
+                                content.truncate(content.trim_end_matches('\n').len());
+                                content.push_str(join);
+                            }
+                        }
 
                         self.state = StreamState::InPage {
                             page_index,
@@ -403,7 +457,7 @@ pub fn collect_content(renderer: StreamingRenderer<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Page, Paragraph};
+    use crate::model::Paragraph;
 
     /// Link text and title are document data: a `]` in the text and a `"` in the title must
     /// not end the link — in the streaming renderer exactly as in `to_markdown`.

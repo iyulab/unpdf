@@ -13,28 +13,37 @@ fn bin() -> &'static str {
 /// guard — a file never committed to the repo, so those three reported green
 /// without spawning the binary even once.
 fn minimal_pdf() -> Vec<u8> {
-    let stream = b"BT /F1 12 Tf 20 100 Td (Hello unpdf) Tj ET";
-    let bodies: Vec<Vec<u8>> = vec![
-        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
-        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
-        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R\
-           /Resources<</Font<</F1 5 0 R>>>>>>"
-            .to_vec(),
-        {
-            let mut v = format!("<</Length {}>>stream\n", stream.len()).into_bytes();
-            v.extend_from_slice(stream);
-            v.extend_from_slice(b"\nendstream");
-            v
-        },
-        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_vec(),
+    pages_pdf(&["BT /F1 12 Tf 20 100 Td (Hello unpdf) Tj ET"])
+}
+
+/// A PDF of a page for each of `contents`.
+fn pages_pdf(contents: &[&str]) -> Vec<u8> {
+    let kids: String = (0..contents.len())
+        .map(|i| format!("{} 0 R ", 4 + 2 * i))
+        .collect();
+    let mut bodies = vec![
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        format!("<</Type/Pages/Kids[{kids}]/Count {}>>", contents.len()),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_string(),
     ];
+    for (i, content) in contents.iter().enumerate() {
+        bodies.push(format!(
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Contents {} 0 R\
+             /Resources<</Font<</F1 3 0 R>>>>>>",
+            5 + 2 * i
+        ));
+        bodies.push(format!(
+            "<</Length {}>>stream\n{content}\nendstream",
+            content.len()
+        ));
+    }
 
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (i, body) in bodies.iter().enumerate() {
         offsets.push(out.len());
         out.extend_from_slice(format!("{} 0 obj", i + 1).as_bytes());
-        out.extend_from_slice(body);
+        out.extend_from_slice(body.as_bytes());
         out.extend_from_slice(b"endobj\n");
     }
 
@@ -245,4 +254,35 @@ fn convert_without_output_writes_next_to_the_input_named_by_its_extension() {
         "default output must sit beside the input as report_pdf_output/"
     );
     assert!(!tmp.path().join("report_output").exists());
+}
+
+/// The text and the Markdown files are written page by page, and a paragraph that goes on over
+/// the page is still one in both.
+#[test]
+fn a_paragraph_cut_by_a_page_break_is_written_as_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("input.pdf");
+    let first =
+        "BT /F1 11 Tf 14 TL 20 150 Td (The valve is opened only after the pressure has) Tj \
+                 T* (been read twice, and the reading is written in the) Tj ET";
+    let second =
+        "BT /F1 11 Tf 14 TL 20 150 Td (log that is kept with the machine until the shift) Tj \
+                  T* (that follows has signed it.) Tj ET";
+    std::fs::write(&fixture, pages_pdf(&[first, second])).unwrap();
+    let run = |out: &Path, extra: &[&str]| {
+        let status = Command::new(bin())
+            .args(["convert", fixture.to_str().unwrap(), "-o"])
+            .args([out.to_str().unwrap(), "--all", "--quiet"])
+            .args(extra)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    let out = tmp.path().join("out");
+    run(&out, &[]);
+    for name in ["extract.md", "extract.txt"] {
+        let text = std::fs::read_to_string(out.join(name)).unwrap();
+        assert!(text.contains("written in the log that is kept"), "{text}");
+        assert!(text.trim_end().ends_with("signed it."), "{text:?}");
+    }
 }

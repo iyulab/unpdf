@@ -66,6 +66,9 @@ pub struct MultiFormatWriter {
     /// Tracks whether any content has been written to the MD file.
     /// Used to determine correct page marker spacing.
     md_written: bool,
+    /// The page whose text the TXT file ends with, its last line not ended yet: its number, and
+    /// whether it ends with a paragraph.
+    txt_page: Option<(u32, bool)>,
 }
 
 impl MultiFormatWriter {
@@ -110,6 +113,7 @@ impl MultiFormatWriter {
             word_count: 0,
             image_dedup: HashMap::new(),
             md_written: false,
+            txt_page: None,
         })
     }
 
@@ -202,27 +206,44 @@ impl MultiFormatWriter {
                 } else {
                     format!("<!-- page {} -->\n\n", page.number)
                 };
+                w.write_all(self.blocks.finish().as_bytes())?;
                 w.write_all(marker.as_bytes())?;
                 self.md_written = true;
             }
-            let mut previous = None;
-            for block in &page.elements {
-                let chunk = self.blocks.render_block_after(previous, block);
-                if !chunk.is_empty() {
-                    w.write_all(chunk.as_bytes())?;
-                    self.md_written = true;
-                }
-                previous = Some(block);
+            let chunk = self.blocks.render_page(page);
+            if !chunk.is_empty() {
+                w.write_all(chunk.as_bytes())?;
+                self.md_written = true;
             }
         }
         if let Some(w) = self.txt.as_mut() {
+            // A paragraph that goes on from the page before is one line with its first half.
+            let text = |b: Option<&Block>| matches!(b, Some(Block::Paragraph(p)) if !p.is_empty());
+            let mut before = match (self.txt_page.take(), page.continues_previous) {
+                (Some((number, true)), Some(goes_on))
+                    if number + 1 == page.number && text(page.elements.first()) =>
+                {
+                    goes_on.separator()
+                }
+                (Some(_), _) => "\n",
+                (None, _) => "",
+            };
+            let mut written = false;
             for block in &page.elements {
                 let mut buf = String::new();
                 block.append_plain_text(&mut buf);
                 if !buf.is_empty() {
+                    w.write_all(before.as_bytes())?;
                     w.write_all(buf.as_bytes())?;
-                    w.write_all(b"\n")?;
+                    before = "\n";
+                    written = true;
                 }
+            }
+            if written || !before.is_empty() {
+                if !written {
+                    w.write_all(before.as_bytes())?;
+                }
+                self.txt_page = written.then(|| (page.number, text(page.elements.last())));
             }
         }
         if let Some(w) = self.json.as_mut() {
@@ -240,6 +261,7 @@ impl MultiFormatWriter {
             w.write_all(b"]}")?;
         }
         if let Some(mut w) = self.md.take() {
+            w.write_all(self.blocks.finish().as_bytes())?;
             w.flush()?;
             drop(w);
             // Streaming renderer bypasses the CleanupPipeline. Apply
@@ -265,6 +287,9 @@ impl MultiFormatWriter {
             }
         }
         if let Some(mut w) = self.txt.take() {
+            if self.txt_page.is_some() {
+                w.write_all(b"\n")?;
+            }
             w.flush()?;
         }
         if let Some(mut w) = self.json.take() {
