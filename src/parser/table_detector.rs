@@ -267,7 +267,8 @@ impl TableDetector {
             .map(|(range, starts)| (rows[range].to_vec(), starts))
             .chain(centred_grids(&rows));
         let grids: Vec<(Vec<TableRowData>, Vec<f32>)> = grids.collect();
-        if table_regions.is_empty() && grids.is_empty() {
+        let banded = banded_grids(&rows);
+        if table_regions.is_empty() && grids.is_empty() && banded.is_empty() {
             log::debug!("TableDetector: no table regions found");
             return (vec![], spans);
         }
@@ -413,6 +414,10 @@ impl TableDetector {
             self.read_placed_grid(&grid, starts, &mut detected_tables, &mut used_span_indices);
         }
 
+        for (grid, starts) in banded {
+            self.read_banded_grid(&grid, starts, &mut detected_tables, &mut used_span_indices);
+        }
+
         for table in &mut detected_tables {
             take_in_head_and_sums(table, &rows, &mut used_span_indices);
         }
@@ -500,6 +505,58 @@ impl TableDetector {
         }
         used.extend(own);
         let (top_y, bottom_y, left_x, right_x) = region_bounds(rows);
+        tables.push(DetectedTable {
+            top_y,
+            bottom_y,
+            left_x,
+            right_x,
+            confidence: Self::table_confidence(rows, columns.len()),
+            columns,
+            rows: rows.to_vec(),
+        });
+    }
+
+    /// Take the rows of a banded grid (see [`banded_grids`]) for a table, in place of what the
+    /// search by column gaps made of its lines.
+    fn read_banded_grid(
+        &self,
+        rows: &[TableRowData],
+        columns: Vec<f32>,
+        tables: &mut Vec<DetectedTable>,
+        used: &mut std::collections::HashSet<usize>,
+    ) {
+        if columns.len() > self.config.max_columns || self.is_list_pattern(rows, &columns) {
+            return;
+        }
+        let own: std::collections::HashSet<usize> = rows
+            .iter()
+            .flat_map(|r| r.sources.iter().copied())
+            .collect();
+        let is_own = |row: &TableRowData| row.sources.iter().any(|i| own.contains(i));
+        // A table that goes on past the grid with rows of cells knows more than the grid does.
+        let stands = tables.iter().any(|t| {
+            t.rows.iter().any(is_own) && t.rows.iter().any(|r| !is_own(r) && separated_runs(r) > 1)
+        });
+        if stands {
+            return;
+        }
+        tables.retain(|table| {
+            let shares = table.rows.iter().any(is_own);
+            if shares {
+                for i in table.rows.iter().flat_map(|r| &r.sources) {
+                    used.remove(i);
+                }
+            }
+            !shares
+        });
+        used.extend(own);
+        let (top_y, bottom_y, left_x, right_x) = region_bounds(rows);
+        // The table reaches down to the last line of its last row.
+        let bottom_y = rows
+            .iter()
+            .flat_map(|r| &r.spans)
+            .map(|s| s.y)
+            .fold(bottom_y, f32::min);
         tables.push(DetectedTable {
             top_y,
             bottom_y,
@@ -1814,6 +1871,191 @@ fn stretched_word_space(row: &TableRowData) -> Option<f32> {
     (even.len() >= MIN_SPACES && broadest >= narrowest * 2.0).then_some(widest)
 }
 
+/// Tables whose cells wrap, drawn without rules: the rows, each with all the lines of its cells,
+/// and where the columns start.
+///
+/// The cells of a row need not share a line -- each is centred in the height of the tallest -- so
+/// their lines interleave, and only the space above and below a row reaches across every column.
+/// A row of three labels or more says how many columns there are; the lines under it that keep to
+/// as many columns are its body, and the bands of them parted by more than the pitch of a cell's
+/// own lines are the rows.
+fn banded_grids(rows: &[TableRowData]) -> Vec<(Vec<TableRowData>, Vec<f32>)> {
+    const MIN_COLUMNS: usize = 3;
+    const MIN_BANDS: usize = 2;
+    const MAX_CELL_LINES: usize = 8;
+    // The furthest one line of a table stands below another, in ems.
+    const REACH_EM: f32 = 5.0;
+    // How far left of where a column has started a line of it may start, in ems.
+    const OUTDENT_EM: f32 = 0.5;
+
+    let is_header = |row: &TableRowData| {
+        let runs = runs_of(row);
+        runs.len() >= MIN_COLUMNS
+            && row
+                .spans
+                .iter()
+                .all(|s| s.width_measured && !s.is_rotated())
+            && runs.iter().all(|run| {
+                run.text.starts_with(char::is_alphabetic)
+                    && run.text.split_whitespace().count() <= HEADER_MAX_WORDS
+                    && !run.text.contains(':')
+                    && !run.text.ends_with(['.', ',', ';'])
+            })
+    };
+
+    let mut grids = Vec::new();
+    let mut start = 0;
+    while start < rows.len() {
+        let header = start;
+        start += 1;
+        if !is_header(&rows[header]) {
+            continue;
+        }
+        let size = rows[header].spans[0].font_size;
+        // What each column covers so far, and the heights its lines stand at.
+        let mut columns: Vec<(f32, f32)> = runs_of(&rows[header])
+            .iter()
+            .map(|run| (run.left, run.right))
+            .collect();
+        let mut lines: Vec<Vec<f32>> = vec![vec![rows[header].y]; columns.len()];
+        let mut placed: Vec<Vec<usize>> = Vec::new();
+        let mut end = header + 1;
+        while end < rows.len() && rows[end - 1].y - rows[end].y <= size * REACH_EM {
+            let mut wider = columns.clone();
+            let Some(at) = columns_of(&rows[end], &mut wider, size * OUTDENT_EM) else {
+                break;
+            };
+            columns = wider;
+            for (n, &c) in at.iter().enumerate() {
+                if n == 0 || at[n - 1] != c {
+                    lines[c].push(rows[end].y);
+                }
+            }
+            placed.push(at);
+            end += 1;
+        }
+
+        // The pitch of a cell's lines: the least any column steps by. Columns that never step by
+        // less than their rows do have no wrapped cell, and nothing here to tell.
+        let pitch = lines
+            .iter()
+            .flat_map(|ys| ys.windows(2).map(|w| w[0] - w[1]))
+            .filter(|&step| step >= size * 0.8)
+            .fold(f32::MAX, f32::min);
+        let mut bands: Vec<std::ops::Range<usize>> = Vec::new();
+        for i in header + 1..end {
+            let apart = rows[i - 1].y - rows[i].y > pitch * CELL_BREAK_PITCH;
+            match bands.last_mut() {
+                Some(band) if !apart => band.end = i + 1,
+                _ if apart => bands.push(i..i + 1),
+                // The first line stands right under the labels: they head no table of bands.
+                _ => break,
+            }
+        }
+        let filled = |band: &std::ops::Range<usize>| {
+            let mut at: Vec<usize> = band
+                .clone()
+                .flat_map(|i| placed[i - header - 1].iter().copied())
+                .collect();
+            at.sort_unstable();
+            at.dedup();
+            at.len()
+        };
+        // A line across one column is a title or a note under the table.
+        let keep = bands
+            .iter()
+            .position(|band| filled(band) < 2)
+            .unwrap_or(bands.len());
+        bands.truncate(keep);
+        let full = bands.iter().filter(|b| filled(b) == columns.len()).count();
+        // A cell of many lines is a column of the page's text beside a table.
+        let flows = bands.iter().any(|band| {
+            (0..columns.len()).any(|c| {
+                let lines = band.clone().filter(|i| placed[i - header - 1].contains(&c));
+                lines.count() > MAX_CELL_LINES
+            })
+        });
+        let further = || bands.iter().flat_map(|b| b.start + 1..b.end);
+        // Of a row's further lines most stand in some columns only. Rows of one line each, set in
+        // groups with a space between, fill every column on every line.
+        let partial = further()
+            .filter(|&i| {
+                let mut at = placed[i - header - 1].clone();
+                at.dedup();
+                at.len() < columns.len()
+            })
+            .count();
+        if bands.len() < MIN_BANDS
+            || flows
+            || full * 3 < bands.len() * 2
+            || partial == 0
+            || partial * 3 < further().count() * 2
+        {
+            continue;
+        }
+        let last = bands[bands.len() - 1].end;
+        let mut grid = vec![rows[header].clone()];
+        for band in &bands {
+            let mut row = rows[band.start].clone();
+            for line in &rows[band.start + 1..band.end] {
+                row.spans.extend(line.spans.iter().cloned());
+                row.sources.extend(line.sources.iter().copied());
+            }
+            grid.push(row);
+        }
+        grids.push((grid, columns.iter().map(|&(left, _)| left).collect()));
+        start = last;
+    }
+    grids
+}
+
+/// The column of each span of `row`, `columns` being what every column covers so far, widened by
+/// them; `None` when the row does not keep to these columns: a span reaches into two, stands left
+/// of the first by more than `outdent`, or the row is one line of text.
+fn columns_of(row: &TableRowData, columns: &mut [(f32, f32)], outdent: f32) -> Option<Vec<usize>> {
+    let first_left = columns[0].0;
+    let mut at = Vec::with_capacity(row.spans.len());
+    let mut before: Option<(usize, f32)> = None;
+    for span in &row.spans {
+        if !span.width_measured || span.is_rotated() {
+            return None;
+        }
+        let (left, right) = span.ink_extent();
+        let over = |&(l, r): &(f32, f32)| left < r && l < right;
+        let c = match columns.iter().position(over) {
+            Some(c) => c,
+            // Over none: the next word of the span before it, or text further right in the
+            // column it stands in.
+            None => match before {
+                Some((c, end)) if left - end <= span.font_size * CELL_GAP_EM => c,
+                _ => columns.iter().rposition(|&(l, _)| l <= left + outdent)?,
+            },
+        };
+        if columns.get(c + 1).is_some_and(|&(l, _)| right > l) {
+            return None;
+        }
+        let (l, r) = columns[c];
+        if c == 0 && left < l - outdent {
+            return None;
+        }
+        if c > 0 && left < columns[c - 1].1 {
+            return None;
+        }
+        columns[c] = (l.min(left), r.max(right));
+        before = Some((c, right));
+        at.push(c);
+    }
+    // One run of text under several columns, or set out to the left of the first, is a line of
+    // text whose words happen to start where they do.
+    let mut under = at.clone();
+    under.dedup();
+    let set_out = row.spans[0].x + 1.0 < first_left;
+    if under.len() > 1 && (under.len() > 2 || set_out) && separated_runs(row) == 1 {
+        return None;
+    }
+    Some(at)
+}
+
 /// Tables whose cells are centred, across and down: the rows, each with the lines of its name, and
 /// where the columns start.
 ///
@@ -2667,7 +2909,12 @@ pub(crate) fn without_heading_ends(rows: &[TableRowData]) -> std::ops::Range<usi
             .iter()
             .all(|s| s.font_size >= body * HEADING_SIZE_RATIO);
         let outdented = row.spans.iter().all(|s| s.x + s.font_size <= left);
-        separated_runs(row) == 1 && (larger || outdented)
+        // A little of both says so too.
+        let both = row
+            .spans
+            .iter()
+            .all(|s| s.font_size >= body + 0.7 && s.x + 1.0 < left);
+        separated_runs(row) == 1 && (larger || outdented || both)
     };
     let mut start = 0;
     let mut end = rows.len();
@@ -2716,7 +2963,29 @@ pub(crate) fn without_running_text_head(rows: &[TableRowData], min_rows: usize) 
     while rows.len() - head > min_rows && is_running_text_row(&rows[head]) {
         head += 1;
     }
+    // The last line of the paragraph is too short to show how its words are spaced, but it
+    // stands under the line before it, nearer to it than to the table.
+    while head > 0 && rows.len() - head > min_rows && ends_the_text_above(&rows[head - 1..]) {
+        head += 1;
+    }
     head
+}
+
+/// Whether the second of `rows` is the last line of the text the first is a line of: a line of one
+/// run that begins where the first does, ends short of it, and is set closer to it than to the row
+/// under it.
+fn ends_the_text_above(rows: &[TableRowData]) -> bool {
+    /// How much wider the space to the table is than the step from line to line.
+    const APART: f32 = 1.25;
+    let [text, last, table, ..] = rows else {
+        return false;
+    };
+    let (_, _, text_left, text_right) = region_bounds(std::slice::from_ref(text));
+    let (_, _, left, right) = region_bounds(std::slice::from_ref(last));
+    separated_runs(last) == 1
+        && (left - text_left).abs() <= SAME_EDGE
+        && right < text_right
+        && (last.y - table.y).abs() > (text.y - last.y).abs() * APART
 }
 
 /// The gap, in multiples of the font size, beyond which two spans are separate cells.
@@ -3531,6 +3800,121 @@ mod tests {
     fn texts_of<'a>(table: &'a DetectedTable) -> Vec<Vec<&'a str>> {
         let texts = |r: &'a TableRowData| r.spans.iter().map(|s| s.text.as_str()).collect();
         table.rows.iter().map(texts).collect()
+    }
+
+    /// A table without rules whose cells wrap, each centred in the height of its row, as a word
+    /// processor sets it: `(text, x, y down the page, width)`.
+    fn banded_table() -> Vec<TextSpan> {
+        [
+            ("Symptom", 67.4, 154.5, 48.0),
+            ("Cause", 170.9, 154.5, 32.0),
+            ("Remedy", 331.0, 154.5, 44.0),
+            ("The motor stands", 67.4, 200.6, 85.0),
+            ("Something keeps the belt", 170.9, 191.4, 136.0),
+            ("from turning.", 170.9, 209.7, 61.0),
+            ("Switch the machine off at the", 331.0, 182.3, 195.0),
+            ("wall and take out whatever is", 331.0, 200.6, 184.0),
+            ("in the way.", 331.0, 218.9, 45.0),
+            ("It does not get", 67.4, 246.7, 74.0),
+            ("warm", 67.4, 265.0, 22.0),
+            ("The probe reads more than", 170.9, 246.7, 136.0),
+            ("there is.", 170.9, 265.0, 72.0),
+            ("Hold it against the other one", 331.0, 246.7, 199.0),
+            ("and note both.", 331.0, 265.0, 61.0),
+        ]
+        .iter()
+        .map(|&(t, x, y, w)| measured(t, x, 800.0 - y, w))
+        .collect()
+    }
+
+    #[test]
+    fn rows_of_wrapped_cells_are_told_by_the_space_across_every_column() {
+        let mut spans = banded_table();
+        spans.push(measured("What to call it", 64.4, 505.0, 90.0));
+        let (tables, rest) = TableDetector::new().detect(spans);
+        assert_eq!(tables.len(), 1);
+        let table = TableDetector::new().to_table_model(&tables[0]);
+        let text: Vec<Vec<String>> = table
+            .rows
+            .iter()
+            .map(|r| r.cells.iter().map(|c| c.plain_text()).collect())
+            .collect();
+        assert_eq!(
+            text,
+            [
+                ["Symptom", "Cause", "Remedy"],
+                [
+                    "The motor stands",
+                    "Something keeps the belt from turning.",
+                    "Switch the machine off at the wall and take out whatever is in the way."
+                ],
+                [
+                    "It does not get warm",
+                    "The probe reads more than there is.",
+                    "Hold it against the other one and note both."
+                ],
+            ]
+        );
+        assert_eq!(
+            rest.len(),
+            1,
+            "the title under the table is not the table's"
+        );
+    }
+
+    #[test]
+    fn columns_of_the_pages_text_are_no_bands() {
+        // Names of a schedule over what each says, not of columns.
+        let mut spans = banded_table();
+        spans[1].text = "Cause: found".to_string();
+        assert!(banded_grids(&TableDetector::new().group_into_rows(&spans)).is_empty());
+
+        // A cell of many lines is a column of text beside the rows.
+        let mut spans = banded_table();
+        assert_eq!(
+            banded_grids(&TableDetector::new().group_into_rows(&spans)).len(),
+            1
+        );
+        spans.extend((0..9).map(|i| {
+            let y = 800.0 - 283.3 - 18.3 * i as f32;
+            measured("and so on it goes", 331.0, y, 190.0)
+        }));
+        assert!(banded_grids(&TableDetector::new().group_into_rows(&spans)).is_empty());
+    }
+
+    /// Rows of one line each in groups with a space between: the groups are not rows.
+    #[test]
+    fn groups_of_one_line_rows_are_no_bands() {
+        let row = |y: f32| {
+            vec![
+                measured("Name", 67.0, y, 40.0),
+                measured("Place", 170.0, y, 40.0),
+                measured("Post", 330.0, y, 40.0),
+            ]
+        };
+        let ys = [700.0, 670.0, 655.0, 640.0, 610.0, 595.0, 580.0];
+        let spans: Vec<TextSpan> = ys.iter().flat_map(|&y| row(y)).collect();
+        assert!(banded_grids(&group_into_rows(&spans, 0.4)).is_empty());
+        assert_eq!(
+            banded_grids(&group_into_rows(&banded_table(), 0.4)).len(),
+            1
+        );
+    }
+
+    /// A justified line of text whose words happen to start at the columns stands under a table.
+    #[test]
+    fn a_line_of_text_under_the_columns_is_no_row_of_cells() {
+        let mut columns = [(71.0, 94.0), (164.0, 198.0), (294.0, 361.0)];
+        let line = |x: f32| TableRowData {
+            y: 100.0,
+            spans: vec![
+                measured("a note that runs", x, 100.0, 92.0),
+                measured("on over all the columns", x + 96.0, 100.0, 126.0),
+                measured("of the table", x + 226.0, 100.0, 60.0),
+            ],
+            sources: vec![0, 1, 2],
+        };
+        assert!(columns_of(&line(68.2), &mut columns, 6.0).is_none());
     }
 
     /// `cells` of `(text, middle, width)` on the line at `y`.
@@ -4512,6 +4896,23 @@ mod tests {
             220.0,
         )]));
         assert_eq!(without_running_text_head(&rows, 3), 0);
+    }
+
+    #[test]
+    fn the_short_last_line_of_a_paragraph_goes_with_the_line_above_it() {
+        let mut rows = rows_under_a_paragraph_tail();
+        let head = without_running_text_head(&rows, 3);
+        let above = &rows[head - 1];
+        let (x, y) = (above.spans[0].x, above.y);
+        let step = y - rows[head].y;
+        let line = |y: f32| row_of(vec![measured("each.", x, y, 20.0)]);
+
+        rows.insert(head, line(y - step * 0.4));
+        assert_eq!(without_running_text_head(&rows, 3), head + 1);
+
+        // As near to the table as to the text it may be the table's.
+        rows[head] = line(y - step * 0.5);
+        assert_eq!(without_running_text_head(&rows, 3), head);
     }
 
     #[test]

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A table without rules whose cells wrap is read by its rows.** Where every cell is centred in the height of its row, no
+  two cells need start on one line, and each line became a row. Under a row of column names, lines that keep to those
+  columns are now joined into the row the space above and below them sets apart.
+- **The last line of the paragraph above a table is not its first row.** Where the paragraph was as wide as the table, its
+  short last line was read as a row, and could join two columns under it.
+
 ## 0.66.0 — 2026-12-27
 
 ### Added
