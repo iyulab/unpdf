@@ -21,6 +21,8 @@
 - **Paragraphs of one line each stay apart**: evenly spaced lines that all close a sentence and stop short of the column,
   the lines of a letter's head (`To: ...`, `Subject: ...`), a source line under a note, and a line set back to the left of
   a list item's text.
+- **A page number whose dashes stand apart from it is left out.** Where `-`, `1` and `-` are drawn half an em or more from
+  each other, `- 1 -` stayed in the text, often at the start of the next page's sentence.
 
 ## 0.66.0 — 2026-12-27
 

@@ -4430,6 +4430,7 @@ fn line_stretches(spans: &[TextSpan]) -> Vec<Vec<usize>> {
         let end = start + on_it.max(1);
         let mut line = order[start..end].to_vec();
         line.sort_by(|&a, &b| spans[a].x.total_cmp(&spans[b].x));
+        let on_line = stretches.len();
         let mut reach = f32::MIN;
         for i in line {
             let (x0, x1) = spans[i].ink_extent();
@@ -4443,10 +4444,45 @@ fn line_stretches(spans: &[TextSpan]) -> Vec<Vec<usize>> {
                 x1
             };
         }
+        join_dashed_numbers(spans, &mut stretches, on_line);
         start = end;
     }
 
     stretches
+}
+
+/// Join each number between two dashes, `- 12 -`, into one of the stretches of one line, those
+/// from `first` on: some producers draw the three wider apart than words stand.
+fn join_dashed_numbers(spans: &[TextSpan], stretches: &mut Vec<Vec<usize>>, first: usize) {
+    /// Dashes this far from the number, in ems, are not its own.
+    const APART_EM: f32 = 1.0;
+
+    let near = |pair: &[Vec<usize>]| {
+        let ends = pair[0].iter().map(|&i| spans[i].ink_extent().1);
+        let next = &spans[pair[1][0]];
+        next.ink_extent().0 - ends.fold(f32::MIN, f32::max) < next.font_size * APART_EM
+    };
+    let dashed = |pieces: &[Vec<usize>]| {
+        let text = stretch_text(spans, &pieces.concat());
+        ['-', '–', '—'].iter().any(|&dash| {
+            let number = text.strip_prefix(dash).and_then(|t| t.strip_suffix(dash));
+            number.is_some_and(|n| {
+                !n.trim().is_empty() && n.trim().chars().all(|c| c.is_ascii_digit())
+            })
+        })
+    };
+    for at in first..stretches.len() {
+        for end in [at + 2, at + 3] {
+            let Some(pieces) = stretches.get(at..end) else {
+                continue;
+            };
+            if pieces.windows(2).all(near) && dashed(pieces) {
+                let whole = pieces.concat();
+                stretches.splice(at..end, [whole]);
+                break;
+            }
+        }
+    }
 }
 
 /// The text of a stretch of line, a space where the pieces leave one.
@@ -8917,6 +8953,23 @@ mod tests {
             filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
             assert_eq!(joined(&spans[body..]), kept, "{line}");
         }
+    }
+
+    /// A number between dashes is one, with the three of them drawn half an em and more apart; a
+    /// row of a table that has a dash for no value is not.
+    #[test]
+    fn a_page_number_drawn_apart_from_its_dashes_is_removed() {
+        let left = |apart: f32| {
+            let mut spans = margin_page(vec![]);
+            let body = spans.len();
+            spans.push(number("-", 280.0, 45.0, 10.0));
+            spans.push(number("3", 283.3 + apart, 45.0, 10.0));
+            spans.push(number("-", 288.9 + 2.0 * apart, 45.0, 10.0));
+            filter_header_footer_spans(&mut spans, REPORT_PAGE, None);
+            joined(&spans[body.min(spans.len())..])
+        };
+        assert_eq!(left(5.1), "");
+        assert_eq!(left(60.0), "-3-");
     }
 
     /// What is left at the margins of a page of body text with `rows` -- a label at x 57 and a
