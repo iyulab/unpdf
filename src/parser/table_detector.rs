@@ -1534,8 +1534,8 @@ impl TableDetector {
     }
 
     /// Whether the region is a table of contents: the last column holds page
-    /// references — arabic numbers that never decrease, or roman numerals for front
-    /// matter — on most rows, and the entries before them are text.
+    /// references — arabic numbers that never decrease and do not mostly repeat, or roman
+    /// numerals for front matter — on most rows, and the entries before them are text.
     pub(crate) fn is_table_of_contents(cells: &[Vec<String>]) -> bool {
         let Some(last) = cells.first().map(|r| r.len().saturating_sub(1)) else {
             return false;
@@ -1565,7 +1565,11 @@ impl TableDetector {
             }
             referenced_rows += 1;
         }
+        // One quantity down the rows is a column of figures.
+        let rising = pages.windows(2).filter(|w| w[0] < w[1]).count();
         pages.len() >= 2
+            && rising > 0
+            && (rising + 1) * 2 >= pages.len()
             && referenced_rows >= 3
             && referenced_rows * 4 >= cells.len() * 3
             && pages.windows(2).all(|w| w[0] <= w[1])

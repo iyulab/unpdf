@@ -23,6 +23,8 @@
   a list item's text.
 - **A page number whose dashes stand apart from it is left out.** Where `-`, `1` and `-` are drawn half an em or more from
   each other, `- 1 -` stayed in the text, often at the start of the next page's sentence.
+- **A small table of names and figures reads across whatever its figures do.** On a page that holds little else, figures
+  that go up one by one (`640`, `641`, `642`) or are all alike came after all the names, as if they were a second column.
 
 ## 0.66.0 — 2026-12-27
 

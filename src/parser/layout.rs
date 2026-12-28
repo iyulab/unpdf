@@ -1404,6 +1404,7 @@ fn entry_end(line: &TextLine) -> Option<EntryEnd> {
     let title_right = title.ink_extent().1;
     (number.x - title_right >= line.font_size * NUMBER_ROOM_EM).then(|| EntryEnd {
         number: value,
+        title_left: line.x,
         title_right,
         right: number.ink_extent().1,
         y: line.y,
@@ -1419,6 +1420,7 @@ fn leader_entry_end(line: &TextLine) -> Option<EntryEnd> {
     let value = page_number(number).filter(|_| ends_a_contents_entry(&text))?;
     Some(EntryEnd {
         number: value,
+        title_left: line.x,
         // Where the title ends is not where the leader does.
         title_right: f32::MIN,
         right: line.ink_right(),
@@ -1431,6 +1433,7 @@ fn leader_entry_end(line: &TextLine) -> Option<EntryEnd> {
 #[derive(Clone, Copy)]
 struct EntryEnd {
     number: i32,
+    title_left: f32,
     title_right: f32,
     right: f32,
     y: f32,
@@ -1493,7 +1496,9 @@ fn ends_a_title(text: &str) -> bool {
 /// each other, their numbers going up.
 ///
 /// Numbers that count one by one, a gap for an empty line aside, are those of the lines, printed
-/// in the margin of a manuscript, when the lines beside them end at one edge as titles do not.
+/// in the margin of a manuscript, when the lines beside them are long and end at one edge as
+/// titles do not. Beside short names they are the figures of a table (`Part A  640` over
+/// `Part B  641`), which go with the names as page numbers do with titles.
 /// Numbers that are mostly the same are a column of figures.
 fn contents_entries(ends: &[Option<EntryEnd>]) -> Vec<bool> {
     /// The fewest lines counted one by one that are numbered lines.
@@ -1508,7 +1513,10 @@ fn contents_entries(ends: &[Option<EntryEnd>]) -> Vec<bool> {
             .iter()
             .map(|(_, e)| e.title_right)
             .fold(f32::MIN, f32::max);
-        let full = |(_, e): &&(usize, EntryEnd)| edge - e.title_right < e.size;
+        let full = |(_, e): &&(usize, EntryEnd)| {
+            edge - e.title_right < e.size
+                && e.title_right - e.title_left >= e.size * RUNNING_LINE_EM
+        };
         let counts_lines = run.len() >= NUMBERED_LINES
             && by_one * 4 >= steps().count() * 3
             && run.iter().filter(full).count() * 2 >= run.len();
@@ -1542,19 +1550,19 @@ fn contents_numbers(spans: &[TextSpan]) -> Vec<(usize, usize)> {
         .filter_map(|&i| {
             let number = &spans[i];
             let (value, size) = (page_number(&number.text)?, number.font_size);
-            let title = level
-                .iter()
-                .copied()
-                .filter(|&t| {
+            let before = || {
+                level.iter().copied().filter(|&t| {
                     spans[t].x < number.x && (spans[t].y - number.y).abs() < size * LEVEL_EM
                 })
-                .max_by(|&a, &b| spans[a].x.total_cmp(&spans[b].x))?;
+            };
+            let title = before().max_by(|&a, &b| spans[a].x.total_cmp(&spans[b].x))?;
             let title_right = spans[title].ink_extent().1;
             let room = number.x - title_right;
             let is_title = ends_a_title(&spans[title].text);
             (is_title && room >= size * NUMBER_ROOM_EM).then(|| {
                 let end = EntryEnd {
                     number: value,
+                    title_left: before().map(|t| spans[t].x).fold(f32::MAX, f32::min),
                     title_right,
                     right: number.ink_extent().1,
                     y: number.y,
@@ -1589,6 +1597,119 @@ fn contents_rows(spans: &[TextSpan]) -> impl Iterator<Item = super::xycut::Block
             height: number.font_size,
         }
     })
+}
+
+/// The rows a column of figures makes with the short texts level with it (`640  Part A` over
+/// `641  Part B`), so that the room between the two is not taken for one between columns: figures
+/// alone are never a column of text.
+///
+/// Two or more figures one under the other at one edge are such a column when the rows all begin
+/// at one place and hold more room than ink. Beside running text they are something else -- the
+/// numbers of its lines, a page number, a chart's scale in the next column.
+fn figure_rows(spans: &[TextSpan]) -> Vec<super::xycut::Block> {
+    /// How far apart two rows may be, in ems.
+    const REACH_EM: f32 = 4.0;
+    const EDGE_EM: f32 = 0.3;
+
+    struct Row {
+        figure: (f32, f32),
+        ends: (f32, f32),
+        y: f32,
+        size: f32,
+    }
+    let is_figure = |text: &str| {
+        let text = text.trim();
+        text.len() <= 15
+            && text.bytes().any(|b| b.is_ascii_digit())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b',' | b'.' | b'-' | b'%'))
+    };
+    let mut level: Vec<&TextSpan> = spans
+        .iter()
+        .filter(|s| !s.is_rotated() && !s.text.trim().is_empty())
+        .collect();
+    level.sort_by(|a, b| b.y.total_cmp(&a.y));
+    let mut rows: Vec<Row> = Vec::new();
+    for (i, figure) in level.iter().enumerate() {
+        if !is_figure(&figure.text) {
+            continue;
+        }
+        let (size, own) = (figure.font_size, (figure.x, figure.ink_extent().1));
+        let on_its_line = |s: &&&TextSpan| (s.y - figure.y).abs() < size * LEVEL_EM;
+        let above = level[..i].iter().rev().take_while(on_its_line);
+        let below = level[i + 1..].iter().take_while(on_its_line);
+        let (mut ends, mut ink) = (own, own.1 - own.0);
+        let (mut room, mut has_words) = (f32::MAX, false);
+        // An exponent or an index is smaller than what it is set to.
+        let mut full_size = true;
+        let mut beside: Vec<(f32, f32)> = Vec::new();
+        for other in above.chain(below) {
+            let (left, right) = (other.x, other.ink_extent().1);
+            ends = (ends.0.min(left), ends.1.max(right));
+            ink += right - left;
+            room = room.min((left - own.1).max(own.0 - right));
+            // One letter is a symbol, not a name.
+            has_words |= other.text.chars().filter(|c| c.is_alphabetic()).count() > 1;
+            full_size &= size >= other.font_size * 0.9;
+            beside.push((left, right));
+        }
+        beside.sort_by(|a, b| a.0.total_cmp(&b.0));
+        beside.dedup_by(|next, run| {
+            // Past what a line sets off its baseline: an index, a fraction.
+            let joined = next.0 - run.1 < size * 3.0;
+            if joined {
+                run.1 = run.1.max(next.1);
+            }
+            joined
+        });
+        let runs_on = |run: &(f32, f32)| run.1 - run.0 >= size * RUNNING_LINE_EM;
+        if has_words
+            && full_size
+            && !beside.iter().any(runs_on)
+            && room >= size * NUMBER_ROOM_EM
+            && ink * 2.0 <= ends.1 - ends.0
+        {
+            rows.push(Row {
+                figure: own,
+                ends,
+                y: figure.y,
+                size,
+            });
+        }
+    }
+    let follows = |above: &Row, below: &Row| {
+        let size = above.size.max(below.size);
+        let one = |a: f32, b: f32| (a - b).abs() <= size * EDGE_EM;
+        let down = above.y - below.y;
+        down > size / 2.0
+            && down <= size * REACH_EM
+            && one(above.ends.0, below.ends.0)
+            && (one(above.figure.0, below.figure.0) || one(above.figure.1, below.figure.1))
+    };
+    let mut in_column = vec![false; rows.len()];
+    for i in 0..rows.len() {
+        let reach = |r: &Row| rows[i].y - r.y <= rows[i].size.max(r.size) * REACH_EM;
+        for j in i + 1..rows.len() {
+            if !reach(&rows[j]) {
+                break;
+            }
+            if follows(&rows[i], &rows[j]) {
+                (in_column[i], in_column[j]) = (true, true);
+                break;
+            }
+        }
+    }
+    rows.iter()
+        .zip(in_column)
+        .filter(|(_, in_column)| *in_column)
+        .map(|(row, _)| super::xycut::Block {
+            x: row.ends.0,
+            y: row.y + row.size,
+            width: row.ends.1 - row.ends.0,
+            height: row.size,
+        })
+        .collect()
 }
 
 /// How a line of a page is set, for telling its neighbours apart.
@@ -3134,6 +3255,7 @@ impl<'a> LayoutAnalyzer<'a> {
         let mut blocks = xycut_blocks(&spans);
         blocks.extend_from_slice(table_rows);
         blocks.extend(contents_rows(&spans));
+        blocks.extend(figure_rows(&spans));
         let config = xycut_config(&spans);
         let mut segmentation = super::xycut::xycut_partition(&blocks, &config);
         for group in &mut segmentation.groups {

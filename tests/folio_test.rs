@@ -448,6 +448,89 @@ fn two_rows_of_a_table_at_the_foot_of_a_page_read_across() {
     assert!(text.contains("Part A 558"), "{md}");
 }
 
+/// The names and figures of a table that is all a page holds stay together whatever the figures
+/// do from row to row: going up one by one they are not the line numbers of a manuscript, and all
+/// alike they are not the page numbers of a contents list.
+#[test]
+fn a_page_of_names_and_figures_reads_across() {
+    for figures in [
+        ["640", "641", "642"],
+        ["1", "2", "3"],
+        ["5", "5", "5"],
+        ["640", "700", "845"],
+        ["1563", "1445", "640"],
+    ] {
+        let rows: String = ["Part A", "Part B", "Total"]
+            .iter()
+            .zip(figures)
+            .zip([760, 738, 716])
+            .map(|((name, figure), y)| at(69, y, 11, name) + &at(319, y, 11, figure))
+            .collect();
+        let md = markdown(&rows);
+        let words: Vec<&str> = md.split_whitespace().filter(|w| *w != "|").collect();
+        let text = words.join(" ");
+        for (name, figure) in ["Part A", "Part B", "Total"].iter().zip(figures) {
+            assert!(text.contains(&format!("{name} {figure}")), "{md}");
+        }
+    }
+}
+
+/// So do they where the figure comes first, or a unit stands between the two.
+#[test]
+fn figures_before_the_names_or_after_a_unit_read_across() {
+    let names = ["Part A", "Part B", "Total"];
+    for figures in [["640", "641", "642"], ["1563", "1445", "640"]] {
+        for unit in [None, Some("EA")] {
+            let rows: String = names
+                .iter()
+                .zip(figures)
+                .zip([760, 738, 716])
+                .map(|((name, figure), y)| match unit {
+                    None => at(69, y, 11, figure) + &at(319, y, 11, name),
+                    Some(unit) => {
+                        at(69, y, 11, name) + &at(250, y, 11, unit) + &at(420, y, 11, figure)
+                    }
+                })
+                .collect();
+            let md = markdown(&rows);
+            let words: Vec<&str> = md.split_whitespace().filter(|w| *w != "|").collect();
+            let text = words.join(" ");
+            for (name, figure) in names.iter().zip(figures) {
+                let row = match unit {
+                    None => format!("{figure} {name}"),
+                    Some(unit) => format!("{name} {unit} {figure}"),
+                };
+                assert!(text.contains(&row), "{md}");
+            }
+        }
+    }
+}
+
+/// The scale of a chart level with lines of the next column does not make rows with them: the
+/// column is read down.
+#[test]
+fn a_charts_scale_beside_a_column_of_text_is_not_a_table() {
+    let lines = [
+        "In the furnace the current between the rods is high",
+        "and it takes about as much power as a small town to",
+        "make one tonne of the product out of lime and coke.",
+        "Waste had not been used in a furnace of this kind",
+        "and many questions had to be answered before that.",
+        "The share was raised step by step up to twelve parts.",
+    ];
+    let mut content = String::new();
+    for (i, line) in (0u32..).zip(lines) {
+        let y = 700 - 14 * i;
+        content += &at(330, y, 9, line);
+        if i % 2 == 0 {
+            content += &at(72, y, 9, &(120 - 20 * i).to_string());
+        }
+    }
+    let md = markdown(&content);
+    let text = md.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(text.contains(&lines.join(" ")), "{md}");
+}
+
 /// A page number in the side margin level with a line of the text is left out of the sentence,
 /// though a chart in the next column has a tick, in smaller type, at the same height.
 #[test]
