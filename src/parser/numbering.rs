@@ -11,13 +11,34 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Folio {
     pub value: u64,
-    /// How far up the page it stands, as a share of the page's height.
-    pub place: f32,
+    pub place: Place,
+}
+
+/// What the page numbers of a document's pages have in common.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Place {
+    /// In a margin, this far up the page, as a share of its height.
+    Up(f32),
+    /// Alone on the page's last line, wherever that is: its middle this far across the page, as a
+    /// share of its width. A web page printed with the breaks it asks for ends each page with its
+    /// number right under the text.
+    LastLine(f32),
+}
+
+impl Place {
+    fn is_near(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Up(a), Self::Up(b)) | (Self::LastLine(a), Self::LastLine(b)) => {
+                (a - b).abs() <= LEVEL
+            }
+            _ => false,
+        }
+    }
 }
 
 /// How many pages before and after a page are asked: a book may number one side of its leaves.
 const REACH: u32 = 2;
-/// Two numbers this close, as a share of the page's height, stand at one height.
+/// Two numbers this close, as a share of the page, stand at one place.
 const LEVEL: f32 = 0.01;
 
 /// The [`Folio`]s of the pages read so far, shared by the pages of a document.
@@ -57,7 +78,7 @@ impl Folios {
         let counts = |of: u32, folios: &[Folio]| {
             folios.iter().any(|f| {
                 f.value.checked_add(page.into()) == folio.value.checked_add(of.into())
-                    && (f.place - folio.place).abs() <= LEVEL
+                    && f.place.is_near(folio.place)
             })
         };
         let near: Vec<u32> = (1..=REACH)
@@ -90,7 +111,23 @@ mod tests {
     use super::*;
 
     fn folio(value: u64, place: f32) -> Folio {
-        Folio { value, place }
+        Folio {
+            value,
+            place: Place::Up(place),
+        }
+    }
+
+    /// A number in the margin and one on a last line are not one another's, near as the two shares
+    /// may be.
+    #[test]
+    fn a_number_on_a_last_line_counts_on_to_others_on_theirs() {
+        let last = |value| Folio {
+            value,
+            place: Place::LastLine(0.5),
+        };
+        let ends = |p: u32| vec![last(u64::from(p) + 40)];
+        assert!(Folios::default().count_on(last(43), 3, 9, 2, ends));
+        assert!(!Folios::default().count_on(folio(43, 0.5), 3, 9, 1, ends));
     }
 
     #[test]

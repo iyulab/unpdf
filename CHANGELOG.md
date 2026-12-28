@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The page number under text that ends early is left out.** A web page printed with the breaks it asks for, as annual
+  reports filed online are, ends each page where its text ends, with the number right under it and far above the bottom
+  margin. A number that is all of a page's last line now goes, `F-12` as well as `12`, when the pages near it end with the
+  numbers before and after it at the same place across the page.
+
 ## 0.67.0 — 2026-12-28
 
 ### Added

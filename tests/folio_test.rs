@@ -559,3 +559,40 @@ fn a_page_number_in_line_with_a_charts_tick_is_left_out() {
         assert_eq!(page.omitted_page_numbers[0].text, number);
     }
 }
+
+/// A document printed from a web page ends each page where its text ends, with the number right
+/// under it, at whatever height that is.
+#[test]
+fn a_number_under_text_that_ends_early_is_left_out() {
+    for numbers in [["8", "9", "10"], ["F-8", "F-9", "F-10"]] {
+        let contents: Vec<String> = numbers
+            .iter()
+            .zip([420, 610, 300])
+            .map(|(number, y)| {
+                let x = if number.ends_with("10") { 300 } else { 303 };
+                format!("{BODY}{}", at(x, y, 9, number))
+            })
+            .collect();
+        let left_out: Vec<Vec<(String, String)>> = numbers
+            .iter()
+            .map(|n| vec![(n.to_string(), String::new())])
+            .collect();
+        assert_eq!(omitted(&contents), left_out);
+    }
+}
+
+/// A figure on a page's last line is a value unless the pages near it end with the numbers before
+/// and after it, at the same place.
+#[test]
+fn a_figure_on_the_last_line_is_kept() {
+    let page = |(number, x): (&str, u32)| format!("{BODY}{}", at(x, 420, 9, number));
+    for ends in [
+        [("8", 303), ("15", 303), ("10", 303)],
+        [("8", 303), ("9", 400), ("10", 500)],
+    ] {
+        let contents: Vec<String> = ends.into_iter().map(page).collect();
+        assert!(omitted(&contents).iter().all(Vec::is_empty), "{ends:?}");
+    }
+    let two = [("8", 303), ("9", 303)].map(page);
+    assert!(omitted(&two).iter().all(Vec::is_empty));
+}

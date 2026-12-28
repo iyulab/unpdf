@@ -15,7 +15,7 @@ use super::clip::{Bounds, ClipTracker};
 use super::heading_levels::{HeadingMark, HeadingSign};
 use super::korean_words::KoreanWords;
 use super::link::{LinkAnnotations, LinkArea, LinkSpanStyle, PageLinks, TextLink};
-use super::numbering::{Folio, Folios};
+use super::numbering::{Folio, Folios, Place};
 use super::page_turn::PageTurn;
 use super::text_ranges::{copy_ranges, push_range};
 use super::text_state::Shift;
@@ -2332,8 +2332,11 @@ impl<'a> LayoutAnalyzer<'a> {
                 page: page_num,
                 count_on: &count_on,
             };
-            let numbers =
-                filter_header_footer_spans(spans, page_box, (count > 1).then_some(&numbering));
+            let numbering = (count > 1).then_some(&numbering);
+            let mut numbers = filter_header_footer_spans(spans, page_box, numbering);
+            if let Some(numbering) = numbering {
+                numbers.extend(take_last_line_number(spans, page_box, numbering));
+            }
             let mut omitted = numbers
                 .iter()
                 .fold(0u32, |n, o| n.saturating_add(o.chars()));
@@ -4833,10 +4836,95 @@ fn folios_of(spans: &[TextSpan], page_box: super::backend::PageBox) -> Vec<Folio
             .and_then(|t| t.parse().ok());
         let only = || is_only_number(spans, &numbers, i);
         if let Some(value) = value.filter(|_| only()) {
-            folios.push(Folio { value, place });
+            folios.push(Folio {
+                value,
+                place: Place::Up(place),
+            });
         }
     }
+    folios.extend(last_line_number(spans, page_box).map(|(_, _, folio)| folio));
     folios
+}
+
+/// The number that is all of the page's last line, wherever on the page that is: its spans, its
+/// text, and what it says to the pages near it.
+///
+/// It may name the part it numbers, `F-12`.
+fn last_line_number(
+    spans: &[TextSpan],
+    page_box: super::backend::PageBox,
+) -> Option<(Vec<usize>, String, Folio)> {
+    let written = |s: &&TextSpan| !s.text.trim().is_empty() && s.y.is_finite();
+    let lowest = spans
+        .iter()
+        .filter(written)
+        .min_by(|a, b| a.y.total_cmp(&b.y))?;
+    let mut line: Vec<usize> = (0..spans.len())
+        .filter(|&i| {
+            let s = &spans[i];
+            let level = s.font_size.max(lowest.font_size) * LEVEL_EM;
+            written(&s) && s.y - lowest.y <= level
+        })
+        .collect();
+    // Not a line of text: its pieces are few, and the page has others.
+    if line.len() > 12
+        || line.len() == spans.len()
+        || line
+            .iter()
+            .any(|&i| spans[i].direction != TextSpan::LEFT_TO_RIGHT)
+    {
+        return None;
+    }
+    line.sort_by(|&a, &b| spans[a].x.total_cmp(&spans[b].x));
+    let text = stretch_text(spans, &line);
+    let digits = match text.split_once('-') {
+        Some((part, number))
+            if (1..=2).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_uppercase()) =>
+        {
+            number
+        }
+        _ if is_page_number_pattern(&text) => text
+            .split(|c: char| !c.is_ascii_digit())
+            .find(|t| !t.is_empty())?,
+        _ => &text,
+    };
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let value = digits.parse().ok()?;
+    let (x0, _) = spans[line[0]].ink_extent();
+    let (_, x1) = spans[*line.last()?].ink_extent();
+    let across = ((x0 + x1) / 2.0 - page_box.llx) / page_box.width();
+    let folio = Folio {
+        value,
+        place: Place::LastLine(across),
+    };
+    Some((line, text, folio))
+}
+
+/// Take out the number the page's last line is, when the pages near it end with the numbers before
+/// and after it at the same place across the page. How far down the page the line stands says
+/// nothing then: a page that ends early has its number where its text ends.
+fn take_last_line_number(
+    spans: &mut Vec<TextSpan>,
+    page_box: super::backend::PageBox,
+    numbering: &Numbering,
+) -> Option<Omitted> {
+    let (line, text, folio) = last_line_number(spans, page_box)?;
+    if !(numbering.count_on)(folio, 2) {
+        return None;
+    }
+    let omitted = Omitted {
+        number: OmittedPageNumber {
+            text,
+            line: String::new(),
+        },
+        pieces: line.iter().map(|&i| (spans[i].x, spans[i].y)).collect(),
+        in_cell: false,
+    };
+    let keep: Vec<bool> = (0..spans.len()).map(|i| !line.contains(&i)).collect();
+    retain_marked(spans, &keep);
+    Some(omitted)
 }
 
 /// Whether the line of `spans[i]`, at the foot of the page, is one more of the lines over it: set
@@ -4903,7 +4991,7 @@ fn keep_values(
                 let only = is_only_number(spans, &numbers, i);
                 let folio = text.parse().ok().filter(|_| only).map(|value| Folio {
                     value,
-                    place: place_on_page(&spans[i], page_box),
+                    place: Place::Up(place_on_page(&spans[i], page_box)),
                 });
                 !folio.is_some_and(|f: Folio| {
                     f.value == u64::from(numbering.page) || (numbering.count_on)(f, 1)
@@ -4943,7 +5031,11 @@ fn release_page_numbers(
         let Some(value) = text.parse().ok().filter(|_| outermost && only()) else {
             continue;
         };
-        if (numbering.count_on)(Folio { value, place }, 2) {
+        let folio = Folio {
+            value,
+            place: Place::Up(place),
+        };
+        if (numbering.count_on)(folio, 2) {
             for j in (0..spans.len()).filter(|&j| numbers[j] == numbers[i]) {
                 rows[j] = false;
             }
