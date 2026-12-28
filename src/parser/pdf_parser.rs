@@ -839,6 +839,14 @@ fn has_text_beside(grid: &super::lattice::LatticeGrid, spans: &[super::layout::T
     })
 }
 
+/// The text of the cells of a table's first row.
+fn first_row(table: &crate::model::Table) -> Vec<String> {
+    let first = table.rows.first();
+    first.map_or_else(Vec::new, |row| {
+        row.cells.iter().map(|c| c.plain_text()).collect()
+    })
+}
+
 /// Where an element of a page sits, in page space.
 #[derive(Debug, Clone, Copy)]
 struct Extent {
@@ -871,12 +879,18 @@ impl Extent {
         }
     }
 
-    fn taken_table(&self, ruled: bool) -> super::layout::TakenTable {
+    /// `first` holds the cells of its first row.
+    fn taken_table(&self, ruled: bool, first: &[String]) -> super::layout::TakenTable {
+        let filled = first.iter().map(|c| c.trim()).filter(|c| !c.is_empty());
+        let figures = filled
+            .clone()
+            .filter(|c| c.starts_with(|c: char| c.is_ascii_digit()));
         super::layout::TakenTable {
             top: self.top,
             left: self.left,
             right: self.right,
             ruled,
+            unlabelled: figures.count() * 2 > filled.count(),
         }
     }
 
@@ -1263,9 +1277,9 @@ fn extract_page_with_tables_fn(
         // above and below it, which are therefore not one paragraph.
         let mut taken: Vec<super::layout::TakenTable> = lattice_tables
             .iter()
-            .map(|(extent, _)| extent.taken_table(true))
+            .map(|(extent, table)| extent.taken_table(true, &first_row(table)))
             .collect();
-        taken.extend(ruled_lines.iter().map(|(at, _)| at.taken_table(false)));
+        taken.extend(ruled_lines.iter().map(|(at, _)| at.taken_table(false, &[])));
 
         tables.extend(ruled_lines.into_iter().map(|(at, line)| (at, vec![line])));
         for (extent, table) in lattice_tables {
@@ -1299,13 +1313,13 @@ fn extract_page_with_tables_fn(
                     })
                     .collect();
                 if !rows.is_empty() {
-                    taken.push(extent.taken_table(false));
+                    taken.push(extent.taken_table(false, &[]));
                     tables.push((extent, rows));
                 }
             } else {
                 let table = table_detector.to_table_model(detected);
                 if !table.is_empty() {
-                    taken.push(extent.taken_table(false));
+                    taken.push(extent.taken_table(false, &first_row(&table)));
                     tables.push((extent, table_elements(extent.top, table)));
                 }
             }

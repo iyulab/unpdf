@@ -842,6 +842,8 @@ pub struct TakenTable {
     pub right: f32,
     /// Drawn with rules, not told from how its text lines up.
     pub ruled: bool,
+    /// Its first row is one of figures: the line over it holds the labels of its columns.
+    pub unlabelled: bool,
 }
 
 /// Where a line of text stands: its baseline and the edges of its ink.
@@ -867,6 +869,19 @@ impl TakenTable {
     fn parts(&self, a: &LinePlace, b: &LinePlace) -> bool {
         let across = |l: &LinePlace| l.left < self.right && self.left < l.right;
         self.top > a.y.min(b.y) && self.top < a.y.max(b.y) && across(a) && across(b)
+    }
+
+    /// Whether the table stands right under `line`, as what it titles does: close, over the line
+    /// `next` below it, and with labels of its own.
+    fn stands_under(&self, line: &TextLine, next: Option<f32>) -> bool {
+        const REACH_EM: f32 = 3.5;
+        let gap = line.y - self.top;
+        !self.unlabelled
+            && gap > 0.0
+            && gap <= line.font_size * REACH_EM
+            && next.is_none_or(|y| y < self.top)
+            && line.x < self.right
+            && self.left < line.ink_right()
     }
 }
 
@@ -1179,9 +1194,12 @@ fn section_path(text: &str) -> Option<Vec<u32>> {
 }
 
 /// Whether `lower` is the title of the first part of the section `upper` is the title of: `2.1 …`
-/// right under `2. …`. Entries of a contents page, which end in their page numbers, are not.
+/// right under `2. …`, an article right under its chapter's title. Entries of a contents page, which end in their page numbers, are not.
 fn opens_its_first_part(upper: &str, lower: &str) -> bool {
     let is_entry = |text: &str| ends_in_a_page_number(text) || ends_a_contents_entry(text);
+    if names_a_chapter(upper) && names_an_article(lower) {
+        return !is_entry(upper);
+    }
     match (section_path(upper), section_path(lower)) {
         (Some(section), Some(part)) => {
             part.split_last() == Some((&1, section.as_slice()))
@@ -1281,20 +1299,52 @@ fn counts_pages(text: &str) -> bool {
 /// something else says so too. Less than that is one size written twice.
 const TITLE_STEP: f32 = 0.7;
 
+/// The shortest line of running text that fills its column, in multiples of the font size: the
+/// labels of an axis and the parts of an equation are as long as one another too.
+const RUNNING_LINE_EM: f32 = 18.0;
+
+/// Whether nothing wider than a word space parts the text of `line`: the labels of a table's
+/// columns stand further apart.
+fn is_one_run(line: &TextLine) -> bool {
+    const LABEL_GAP_EM: f32 = 0.5;
+    line.spans
+        .windows(2)
+        .all(|pair| pair[1].x - pair[0].ink_extent().1 <= pair[0].font_size * LABEL_GAP_EM)
+}
+
+/// The characters of `text` that are neither space nor ASCII punctuation.
+fn count_visible_chars(text: &str) -> usize {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+        .count()
+}
+
+/// What stands right under a line that may be a title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Under {
+    /// Text, or nothing on the page.
+    Text,
+    /// The first of its section's parts, or of a numbered list.
+    Numbers,
+    /// A table.
+    Table,
+}
+
 /// Whether `line`, set a little larger than the body in a face with no bold, titles the lines
 /// after it. A line that size is a heading by size alone only from
 /// [`FontStatistics::get_heading_level`]'s threshold up; below it, the line has to be set in one
 /// size throughout, stand alone in that size, be a few words that are no sentence, leave the
 /// rest of its line empty, and have plain body text start under its own first word. The title of a
-/// numbered section may instead have the first of its parts or of a list under it (`numbers_follow`),
-/// however short that is.
+/// numbered section may instead have the first of its parts or of a list, or a table, `under` it,
+/// however short that is, and that of its first part the section's own title over it
+/// (`opens_the_one_above`), set in the same size.
 fn is_plain_title(
     line: &TextLine,
     text: &str,
-    visible_chars: usize,
     (above, below): (Option<&LineSetting>, Option<&LineSetting>),
     text_above: Option<&LineSetting>,
-    numbers_follow: bool,
+    under: Under,
+    opens_the_one_above: bool,
     body_size: f32,
 ) -> bool {
     let text = text.trim_end();
@@ -1309,16 +1359,19 @@ fn is_plain_title(
         (l.size - body_size).abs() < 0.3 && !l.bold && (l.left - line.x).abs() <= size
     };
     size >= body_size + TITLE_STEP
-        && visible_chars <= 40
+        && count_visible_chars(text) <= 40
         && text.split_whitespace().count() <= 12
         && !text.ends_with(['.', '!', '?', ',', ';', ':', '。', '，', '、'])
         && !text.starts_with(char::is_lowercase)
         && !counts_pages(text)
         && text.chars().any(char::is_alphabetic)
         && one_size()
-        && above.is_none_or(|l| (l.size - size).abs() >= 0.5)
+        && (opens_the_one_above || above.is_none_or(|l| (l.size - size).abs() >= 0.5))
         && match (above, below) {
-            (_, Some(l)) if numbers_follow => (l.size - body_size).abs() < 0.3,
+            _ if under == Under::Table => true,
+            (_, Some(l)) if under == Under::Numbers => {
+                (l.size - body_size).abs() < 0.3 || (l.size - size).abs() < 0.3
+            }
             (_, Some(l)) => is_body(l) && l.right > line.ink_right() + size,
             // At the foot of a page what it stands over is on the next one: the body text it
             // follows, the headings between them aside, has to say where the body's lines start.
@@ -3249,6 +3302,24 @@ impl<'a> LayoutAnalyzer<'a> {
             .collect();
         let lists_contents = texts.iter().any(|t| names_a_contents_page(t));
         let body_size = font_stats.body_size;
+        // Whether a table stands right under each line, before any other line under it.
+        let over_table: Vec<bool> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let next = (i + 1..ys.len()).find(|&j| ys[j] < line.y);
+                tables
+                    .iter()
+                    .any(|t| t.stands_under(line, next.map(|j| ys[j])))
+            })
+            .collect();
+        // Whether two lines are the titles of one section and the next with a table between them.
+        let next_section_after_a_table = |upper: usize, lower: usize| {
+            is_the_next_section(&texts[upper], &texts[lower])
+                && tables
+                    .iter()
+                    .any(|t| t.parts(&places[upper], &places[lower]))
+        };
         // Whether each line, once reached, was made a heading: a bold line under a larger heading
         // is a heading's heading-chain, not a bold neighbour.
         let mut titled = vec![false; lines.len()];
@@ -3256,11 +3327,7 @@ impl<'a> LayoutAnalyzer<'a> {
         let mut plain_part = vec![false; lines.len()];
 
         for (i, line) in lines.iter_mut().enumerate() {
-            let visible_chars: usize = line
-                .text()
-                .chars()
-                .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
-                .count();
+            let visible_chars = count_visible_chars(&line.text());
             if visible_chars < 3 && !is_short_cjk_word(&line.text()) {
                 continue;
             }
@@ -3325,7 +3392,11 @@ impl<'a> LayoutAnalyzer<'a> {
                     // The line above is a bold title set larger (a chapter title over its first
                     // section title): the one is not a sibling of the other.
                     || (titled[i - 1] && sizes[i - 1] >= line.font_size + TITLE_STEP))
-                && lines_follow_as_body(&texts, &sizes, &has_bold, i, body_size)
+                && if over_table[i] {
+                    !opens_a_caption(trimmed) && is_one_run(line)
+                } else {
+                    lines_follow_as_body(&texts, &sizes, &has_bold, i, body_size)
+                }
             {
                 // A short line in the body face's bold, standing between plain lines and
                 // followed by plain body text, titles what follows ("Procedure:",
@@ -3333,26 +3404,50 @@ impl<'a> LayoutAnalyzer<'a> {
                 // (a list of names, a bold paragraph, a contents page's bold entries) or one
                 // ending a sentence does not.
                 (3, HeadingSign::RunIn)
+            } else if !lists_contents
+                && line.font_size >= body_size - 0.5
+                && names_a_chapter(trimmed)
+                && (line.is_all_bold()
+                    || texts
+                        .get(i + 1)
+                        .is_some_and(|below| ys[i + 1] < line.y && names_an_article(below)))
+            {
+                // The number says what it is; bold, or the first article right under it, that it
+                // is no mention of the chapter in a sentence.
+                (3, HeadingSign::RunIn)
             } else if !has_bold[i]
                 // On a contents page it is a part's name over the entries of its sections.
                 && !lists_contents
-                && !texts.get(i + 1).is_some_and(|t| ends_in_a_page_number(t))
+                && !texts.get(i + 1).is_some_and(|t| {
+                    // A line of running text may end in a number too.
+                    ends_in_a_page_number(t)
+                        && settings[i + 1].right - settings[i + 1].left < body_size * RUNNING_LINE_EM
+                })
                 && is_plain_title(
                 line,
                 trimmed,
-                visible_chars,
                 (
-                    i.checked_sub(1).and_then(|j| settings.get(j)),
+                    i.checked_sub(1)
+                        .filter(|&j| !(titled[j] && next_section_after_a_table(j, i)))
+                        .and_then(|j| settings.get(j)),
                     settings.get(i + 1),
                 ),
                 (0..i).rev().find(|&j| !titled[j]).map(|j| &settings[j]),
-                texts.get(i + 1).is_some_and(|below| {
+                if over_table[i] && section_path(trimmed).is_some() {
+                    Under::Table
+                } else if texts.get(i + 1).is_some_and(|below| {
                     ys[i + 1] < line.y
                         && section_path(trimmed).is_some()
                         && (opens_its_first_part(trimmed, below)
                             || detect_list_marker(below)
                                 .is_some_and(|m| m.ordered_number == Some(1)))
-                }),
+                }) {
+                    Under::Numbers
+                } else {
+                    Under::Text
+                },
+                // The title right above may be that of the section this one opens.
+                i > 0 && titled[i - 1] && opens_its_first_part(&texts[i - 1], trimmed),
                 body_size,
             ) || (!lists_contents
                 && is_clause_title(trimmed, line, body_size)
@@ -3418,6 +3513,7 @@ impl<'a> LayoutAnalyzer<'a> {
                         && !tables
                             .iter()
                             .any(|t| t.ruled && t.parts(&places[at], &places[j]))
+                        && !next_section_after_a_table(upper, lower)
                         && !is_bare_section_number(&texts[j])
                         && !wraps_into(
                             &texts[upper],
@@ -3449,7 +3545,9 @@ impl<'a> LayoutAnalyzer<'a> {
             line.heading_mark = Some(HeadingMark {
                 size: line.font_size,
                 sign,
-                number: section_number_depth(trimmed).unwrap_or(0) as u8,
+                number: section_number_depth(trimmed)
+                    .or_else(|| clause_depth(trimmed))
+                    .unwrap_or(0) as u8,
             });
             titled[i] = true;
         }
@@ -3515,9 +3613,6 @@ impl<'a> LayoutAnalyzer<'a> {
         lines: Vec<TextLine>,
         tables: &[TakenTable],
     ) -> Vec<TextBlock> {
-        /// The shortest line of running text that fills its column, in multiples of the font size:
-        /// the labels of an axis and the parts of an equation are as long as one another too.
-        const RUNNING_LINE_EM: f32 = 18.0;
         if lines.is_empty() {
             return vec![];
         }
@@ -3536,6 +3631,14 @@ impl<'a> LayoutAnalyzer<'a> {
         // the typesetter, not by its author.
         let rights: Vec<f32> = lines.iter().map(TextLine::ink_right).collect();
         let column_right = rights.iter().copied().fold(f32::MIN, f32::max);
+        // Where no two lines end there, the page is one of one-line paragraphs, and what shows the
+        // measure is a table set to it.
+        let at_it = |&(r, size): &(&f32, &f32)| column_right - r <= size * 0.5;
+        let measure_right = if rights.iter().zip(&sizes).filter(at_it).count() < 2 {
+            tables.iter().map(|t| t.right).fold(column_right, f32::max)
+        } else {
+            column_right
+        };
         let entry_ends: Vec<Option<EntryEnd>> = lines.iter().map(entry_end).collect();
         // The parts of a contents page often have no leader where their sections have one: each
         // stands alone between lines that are entries too.
@@ -3549,6 +3652,8 @@ impl<'a> LayoutAnalyzer<'a> {
             .zip(contents_entries(&mixed))
             .map(|(alone, among_leaders)| alone || among_leaders)
             .collect();
+
+        let alone = one_line_paragraphs(&lines);
 
         for (i, line) in lines.into_iter().enumerate() {
             if i == 0 {
@@ -3572,7 +3677,10 @@ impl<'a> LayoutAnalyzer<'a> {
                 && prev_line.ink_right() - prev_line.x >= prev_line.font_size * RUNNING_LINE_EM
                 && at_the_pitch_of_its_size(&spacings, &sizes, i);
             let should_break = parted
-                || ends_a_paragraph(prev_line, &line, column_right, full)
+                || (alone[i - 1] && alone[i])
+                || leaves_a_hanging_item(&current_block_lines, &line)
+                || is_the_next_label(prev_line, &line, measure_right)
+                || ends_a_paragraph(prev_line, &line, measure_right, full)
                 || entries[i - 1]
                 || (prev_line.is_heading && entry_end(prev_line).is_some())
                 || (!full
@@ -3891,6 +3999,47 @@ fn names_an_article(text: &str) -> bool {
     TITLE.is_match(text.trim())
 }
 
+/// Whether `text` is the number and title of a chapter or a section of a regulation and nothing
+/// else: `제1장 총칙`, `제2절 점검과 기록`.
+fn names_a_chapter(text: &str) -> bool {
+    static TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^제\s?\d{1,3}\s?[편장절관](?:의\s?\d+)?\s+[^.,;:]{1,30}$").unwrap()
+    });
+    let text = text.trim();
+    TITLE.is_match(text) && !ends_in_a_page_number(text)
+}
+
+/// How many numbers deep a title of a regulation stands: the title of a chapter 1, those of its
+/// sections and articles 2.
+fn clause_depth(text: &str) -> Option<usize> {
+    let text = text.trim();
+    if names_an_article(text) {
+        return Some(2);
+    }
+    names_a_chapter(text).then(|| {
+        let sub = text
+            .chars()
+            .find(|c| matches!(c, '편' | '장' | '절' | '관'))
+            .is_some_and(|c| matches!(c, '절' | '관'));
+        if sub {
+            2
+        } else {
+            1
+        }
+    })
+}
+
+/// Whether `text` opens as the caption of a table or a figure does: `표 1. …`, `Table 2: …`.
+fn opens_a_caption(text: &str) -> bool {
+    static CAPTION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"^\s*[<\[(〈《【]?\s*(?i:표|그림|table|tab\.|figure|fig\.|tableau|tabelle|tabla|tabella|exhibit)\s*[-A-Z]?\d",
+        )
+        .unwrap()
+    });
+    CAPTION.is_match(text)
+}
+
 /// Whether `line` can be the title of an article: the number and the parenthesized title are how
 /// Korean regulations head one, so they say it where the type does not, set in the body's size in
 /// a face with no bold. What stands around it has to agree: [`clause_text_follows`], or at the
@@ -3942,7 +4091,7 @@ fn clause_may_start_after(text: &str, above: &LineSetting, settings: &[LineSetti
 fn ends_a_paragraph(prev: &TextLine, next: &TextLine, column_right: f32, full: bool) -> bool {
     let text = prev.text();
     let end = text.trim_end();
-    let closed = end.ends_with(['.', '!', '?', '。', '！', '？']) && !ends_with_an_initial(end);
+    let closed = closes_a_sentence(end);
     let measured = |line: &TextLine| line.spans.iter().all(|s| s.width_measured);
     if !closed || is_monospaced_line(prev) {
         return false;
@@ -3959,6 +4108,99 @@ fn ends_a_paragraph(prev: &TextLine, next: &TextLine, column_right: f32, full: b
         return false;
     }
     has_room_for_the_next_word(prev, next, column_right)
+}
+
+/// Which of `lines` stand in a run of paragraphs of one line each: three or more under one another
+/// that all close a sentence, evenly spaced, and end at different places. The lines of one paragraph would all
+/// have to break where a sentence ends.
+fn one_line_paragraphs(lines: &[TextLine]) -> Vec<bool> {
+    const MIN_RUN: usize = 3;
+    let closes = |line: &TextLine| {
+        let text = line.text();
+        let end = text.trim_end();
+        closes_a_sentence(end)
+            && !end.ends_with("..")
+            && !line.is_heading
+            && !line.is_rotated()
+            && !is_monospaced_line(line)
+            && line.spans.iter().all(|s| s.width_measured)
+            && !text.trim_start().starts_with(char::is_lowercase)
+    };
+    let goes_on = |a: &TextLine, b: &TextLine| {
+        (a.x - b.x).abs() <= a.font_size * 0.5
+            && (a.font_size - b.font_size).abs() < 0.5
+            && a.y > b.y
+            && a.y - b.y <= a.font_size * 5.0
+    };
+    // A line that ends where others do is a full one, wherever the sentence ends.
+    let full = |line: &TextLine| {
+        let right = line.ink_right();
+        let there = lines
+            .iter()
+            .filter(|l| (l.ink_right() - right).abs() <= line.font_size * 0.3);
+        there.count() > 2
+    };
+    let closed: Vec<bool> = lines.iter().map(|l| closes(l) && !full(l)).collect();
+    let mut alone = vec![false; lines.len()];
+    let mut start = 0;
+    while start < lines.len() {
+        let mut end = start + 1;
+        while closed[start]
+            && end < lines.len()
+            && closed[end]
+            && goes_on(&lines[end - 1], &lines[end])
+            && ((lines[start].y - lines[start + 1].y) - (lines[end - 1].y - lines[end].y)).abs()
+                <= lines[start].font_size * 0.15
+        {
+            end += 1;
+        }
+        let ends = lines[start..end].iter().map(TextLine::ink_right);
+        let (low, high) = ends.fold((f32::MAX, f32::MIN), |(l, h), r| (l.min(r), h.max(r)));
+        if end - start >= MIN_RUN && high - low > lines[start].font_size {
+            alone[start..end].fill(true);
+        }
+        start = end;
+    }
+    alone
+}
+
+/// Whether `next` stands left of the item that `block` is, whose further lines hang from its
+/// text: they end where a line starts left of its marker.
+fn leaves_a_hanging_item(block: &[TextLine], next: &TextLine) -> bool {
+    let (Some(first), Some(last)) = (block.first(), block.last()) else {
+        return false;
+    };
+    let hang = first.font_size * 0.7;
+    block.len() > 1
+        && detect_list_marker(&first.text()).is_some()
+        && last.x > first.x + hang
+        && next.x <= first.x
+        && next.x + hang < last.x
+        && !next.text().trim_start().starts_with(char::is_lowercase)
+}
+
+/// Whether `prev` and `next` are entries of a form -- `수신: …`, `제목: …` -- each a line of its
+/// own: both open with a word and a colon, under one another, and the first had room to go on.
+fn is_the_next_label(prev: &TextLine, next: &TextLine, column_right: f32) -> bool {
+    /// How much of its line an entry leaves empty, in multiples of the font size.
+    const ROOM_EM: f32 = 5.0;
+    let labelled = |line: &TextLine| {
+        let text = line.text();
+        text.trim_start()
+            .split_once([':', '：'])
+            .is_some_and(|(label, rest)| {
+                (1..=10).contains(&label.chars().count())
+                    && label
+                        .trim_end()
+                        .chars()
+                        .all(|c| is_hangul_char(c) || c == ' ')
+                    && !rest.trim().is_empty()
+            })
+    };
+    (prev.x - next.x).abs() <= prev.font_size * 0.5
+        && column_right - prev.ink_right() > prev.font_size * ROOM_EM
+        && labelled(prev)
+        && labelled(next)
 }
 
 /// Whether the first word of `next` would have fitted on the line of `prev`, which could run on
@@ -4022,6 +4264,15 @@ fn ends_at_the_regions_edge(rights: &[f32], sizes: &[f32], i: usize) -> bool {
     let beyond = rights.iter().filter(|&&r| r > rights[i] + slack).count();
     // The line itself is one of them.
     at_it.count() >= 3 && beyond * 4 <= rights.len()
+}
+
+/// Whether `end` ends as a sentence does. A person's initial does not, nor does an abbreviation
+/// right after an opening parenthesis: `(n.` goes on with the number.
+fn closes_a_sentence(end: &str) -> bool {
+    let opened = end
+        .rsplit_once('(')
+        .is_some_and(|(_, word)| !word.contains([')', ' ']) && word.len() <= 5);
+    end.ends_with(['.', '!', '?', '。', '！', '？']) && !opened && !ends_with_an_initial(end)
 }
 
 /// Whether `text` ends with a person's initial -- `P. Malini, E.` -- whose period ends no sentence.
@@ -6895,6 +7146,59 @@ mod tests {
         assert_eq!(lines_set(12.0, &paragraphs), 1);
     }
 
+    #[test]
+    fn lines_that_all_close_a_sentence_are_paragraphs() {
+        let lines = [
+            ("Each of them reads the gauge.", 0.0, 443.0),
+            ("One who finds it high calls out.", 0.0, 430.0),
+            ("Nobody turns the valve alone.", 0.0, 452.0),
+            ("The sheet is kept three years.", 0.0, 400.0),
+        ];
+        assert_eq!(lines_set(16.0, &lines), 4);
+        // Two may be the lines of one paragraph, broken there by chance.
+        assert_eq!(lines_set(16.0, &lines[..2]), 1);
+        // Lines that end at one edge are full, wherever their sentences end.
+        let full = lines.map(|(text, left, _)| (text, left, 450.0));
+        assert_eq!(lines_set(16.0, &full), 1);
+        // `(n.` ends no sentence.
+        let mut note = lines;
+        note[1].0 = "The second is told at length (n.";
+        note[2].0 = "68), 332-345.";
+        assert_eq!(lines_set(16.0, &note[..3]), 1);
+    }
+
+    #[test]
+    fn entries_of_a_form_are_lines_of_their_own() {
+        let form = [
+            ("수신: 품질보증팀장", 0.0, 142.0),
+            ("제목: 하반기 점검 협조 요청", 0.0, 204.0),
+            ("본문은 다음 줄에서 시작하며 끝까지 이어진다", 0.0, 460.0),
+        ];
+        assert_eq!(lines_set(15.7, &form), 2);
+        // A line that ran to the edge goes on, whatever the next one opens with.
+        let full = form.map(|(text, left, _)| (text, left, 455.0));
+        assert_eq!(lines_set(15.7, &full), 1);
+    }
+
+    #[test]
+    fn an_item_ends_where_a_line_stands_left_of_its_marker() {
+        let item = [
+            (
+                "3. The foreman tries the button once a week and",
+                64.4,
+                509.0,
+            ),
+            ("writes down what he finds", 76.4, 400.0),
+            ("Enclosed: one sheet", 62.5, 187.0),
+        ];
+        assert_eq!(lines_set(15.0, &item), 2);
+        // Without hanging lines it may be the item's own second line.
+        assert_eq!(lines_set(15.0, &[item[0], item[2]]), 1);
+        // A line that starts in lower case goes on with the item, wherever it stands.
+        let on = ("as he goes", 62.5, 187.0);
+        assert_eq!(lines_set(15.0, &[item[0], item[1], on]), 1);
+    }
+
     /// Double-spaced text is set apart as far as short paragraphs are; its lines are full.
     #[test]
     fn double_spaced_text_is_one_paragraph() {
@@ -7769,6 +8073,7 @@ mod tests {
             left,
             right: left + 1000.0,
             ruled: true,
+            unlabelled: false,
         };
         let result = LayoutAnalyzer::detect_headings_around(&stats, lines(), &[table(0.0)]);
         assert!(result[0].is_heading && result[1].is_heading);
@@ -7795,11 +8100,100 @@ mod tests {
             left: 0.0,
             right: 1000.0,
             ruled: false,
+            unlabelled: false,
         };
         let result = LayoutAnalyzer::detect_headings_around(&stats, lines(), &[table]);
         assert!(result[1].is_heading);
         let result = LayoutAnalyzer::detect_headings(&stats, lines());
         assert!(!result[1].is_heading);
+    }
+
+    fn table_at(top: f32, unlabelled: bool) -> TakenTable {
+        TakenTable {
+            top,
+            left: 0.0,
+            right: 1000.0,
+            ruled: false,
+            unlabelled,
+        }
+    }
+
+    #[test]
+    fn a_bold_line_right_over_a_table_titles_it() {
+        let stats = body_12pt_stats(&[]);
+        let titled = |title: &str, table: TakenTable| {
+            let lines = vec![
+                line_at("Body text before the title.", 720.0, 12.0, "Helvetica"),
+                line_at(title, 700.0, 12.0, "Helvetica-Bold"),
+                line_at("Next steps", 400.0, 12.0, "Helvetica-Bold"),
+            ];
+            LayoutAnalyzer::detect_headings_around(&stats, lines, &[table])[1].is_heading
+        };
+        assert!(titled("What was decided", table_at(675.0, false)));
+        // Its caption, the labels of its columns, or a line far above it do not.
+        assert!(!titled("Table 2. Decisions", table_at(675.0, false)));
+        assert!(!titled("표 2 결정 사항", table_at(675.0, false)));
+        assert!(!titled("What was decided", table_at(675.0, true)));
+        assert!(!titled("What was decided", table_at(600.0, false)));
+    }
+
+    #[test]
+    fn sections_that_hold_only_tables_keep_their_titles() {
+        let lines = |size: f32| {
+            vec![
+                line_at("Body text before the title.", 720.0, 12.0, "Helvetica"),
+                line_at("1. 증상별 조치", 700.0, size, "Batang"),
+                line_at("2. 연락처", 400.0, size, "Batang"),
+            ]
+        };
+        let tables = [table_at(675.0, false), table_at(375.0, false)];
+        for size in [13.0, 15.0] {
+            let stats = body_12pt_stats(&[size]);
+            let result = LayoutAnalyzer::detect_headings_around(&stats, lines(size), &tables);
+            assert!(result[1].is_heading && result[2].is_heading, "{size}");
+        }
+    }
+
+    #[test]
+    fn a_chapter_right_over_its_first_article_is_a_title() {
+        let stats = body_12pt_stats(&[]);
+        let headings = |upper: &str, font: &str| {
+            let lines = vec![
+                line_at("Body text before the title.", 730.0, 12.0, "Helvetica"),
+                line_at(upper, 700.0, 12.0, font),
+                line_at("제1조(점검)", 675.0, 12.0, font),
+                line_at(
+                    "담당자는 주 1회 보호구의 상태를 기록하여",
+                    655.0,
+                    12.0,
+                    "Batang",
+                ),
+            ];
+            let result = LayoutAnalyzer::detect_headings(&stats, lines);
+            [result[1].is_heading, result[2].is_heading]
+        };
+        assert_eq!(headings("제1장 총칙", "Batang"), [true, true]);
+        assert_eq!(headings("제1장 총칙", "Batang-Bold"), [true, true]);
+        assert!(!headings("제1장 총칙은 다음과 같다.", "Batang")[0]);
+        assert!(!headings("제1장 총칙 3", "Batang")[0]);
+    }
+
+    /// A line of running text may end in a number; an entry of a contents page is short.
+    #[test]
+    fn a_title_stands_over_text_that_ends_in_a_number() {
+        let stats = body_12pt_stats(&[]);
+        let titled = |below: &str| {
+            let lines = vec![
+                line_at("Body text before the title.", 720.0, 12.0, "Helvetica"),
+                line_at("2.1 산세", 700.0, 13.0, "Batang"),
+                line_at(below, 680.0, 12.0, "Batang"),
+            ];
+            LayoutAnalyzer::detect_headings(&stats, lines)[1].is_heading
+        };
+        assert!(titled(
+            "안전관리자는 버튼의 작동을 기록하여 보관한다. 이 절차는 2026"
+        ));
+        assert!(!titled("2.2 농도 관리 7"));
     }
 
     /// A title wrapped over two lines is one heading, not two siblings: the second line opens

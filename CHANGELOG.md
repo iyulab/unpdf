@@ -9,6 +9,12 @@
   columns are now joined into the row the space above and below them sets apart.
 - **The last line of the paragraph above a table is not its first row.** Where the paragraph was as wide as the table, its
   short last line was read as a row, and could join two columns under it.
+- **More titles are headings**: a bold line right over a table, a numbered title over a table, also where each section
+  holds nothing else, `Chapter 1` right above its first article (`제1장` over `제1조`), and a title over text
+  whose line ends in a number. A caption (`Table 2 ...`, `Figure 3 ...`) or a table's row of column names is no heading.
+- **Paragraphs of one line each stay apart**: evenly spaced lines that all close a sentence and stop short of the column,
+  the lines of a letter's head (`To: ...`, `Subject: ...`), a source line under a note, and a line set back to the left of
+  a list item's text.
 
 ## 0.66.0 — 2026-12-27
 
