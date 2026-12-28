@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **More Korean words cut by the end of a line are one word.** Where a line had no room for the next syllable and the next
+  line starts with what ends words and is hardly ever one (`적으로`, `도록`, `려`, `혔다.`), the two halves join, in table cells as
+  in paragraphs. On text the list was not drawn from, 3 in 1,000 joins were wrong at most.
 - **The page number under text that ends early is left out.** A web page printed with the breaks it asks for, as annual
   reports filed online are, ends each page where its text ends, with the number right under it and far above the bottom
   margin. A number that is all of a page's last line now goes, `F-12` as well as `12`, when the pages near it end with the

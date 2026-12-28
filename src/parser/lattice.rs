@@ -661,9 +661,7 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
                     let (above, below) = (above.text(), below.text());
                     if marks_word_boundaries {
                         super::layout::cell_line_join(&above, &below, &words)
-                    } else if super::korean_words::starts_with_a_word_part(&above, &below)
-                        || words.go_on(&above, &below)
-                    {
+                    } else if words.one_word(&above, &below) {
                         ""
                     } else {
                         " "
@@ -1727,6 +1725,16 @@ mod tests {
         );
         assert_eq!(cells[0], "감독은 작업 안전담당자가 한다");
         assert_eq!(cells[1], "각 안전담당자는 표지를 건다");
+    }
+
+    #[test]
+    fn a_full_cell_line_joins_what_ends_a_word() {
+        let cells = top_cells(
+            &[("작업 전에 전원을 차", 90.0), ("단하도록 한다", 50.0)],
+            &[("덮개를 닫은 다음 확실", 90.0), ("히 잠근다", 34.0)],
+        );
+        assert_eq!(cells[0], "작업 전에 전원을 차 단하도록 한다");
+        assert_eq!(cells[1], "덮개를 닫은 다음 확실히 잠근다");
     }
 
     #[test]

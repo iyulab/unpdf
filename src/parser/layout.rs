@@ -649,8 +649,8 @@ impl TextBlock {
     ///   most of a syllable ends inside a word.
     ///
     /// Where neither does, the words can: the next line starts with a particle or an ending, or
-    /// a line too full for its next syllable ends in half a word the page writes whole
-    /// elsewhere (see [`super::korean_words`]).
+    /// a line too full for its next syllable ends in half a word: the page writes it whole
+    /// elsewhere, or the next line starts with what ends words (see [`super::korean_words`]).
     pub(crate) fn hangul_breaks_in_words(&self) -> Vec<bool> {
         let breaks = self.lines.len().saturating_sub(1);
         if self.marks_word_boundaries() {
@@ -663,10 +663,13 @@ impl TextBlock {
             .map(TextLine::ink_right)
             .fold(f32::MIN, f32::max);
         for (pair, in_word) in self.lines.windows(2).zip(&mut in_word) {
-            let (above, below) = (&pair[0], &pair[1]);
-            *in_word = *in_word
-                || (right - above.ink_right() < below.leading_unit_width()
-                    && self.page_words.go_on(&above.text(), &below.text()));
+            if *in_word || right - pair[0].ink_right() >= pair[1].leading_unit_width() {
+                continue;
+            }
+            let (above, below) = (pair[0].text(), pair[1].text());
+            // A line of one syllable is a label set down the page, not a line that ran full.
+            let wraps = above.trim().chars().nth(1).is_some();
+            *in_word = wraps && self.page_words.one_word(&above, &below);
         }
         in_word
     }
@@ -6310,14 +6313,13 @@ pub(crate) fn line_join(prev: &str, next: &str, hangul_in_word: bool) -> &'stati
 /// column of a form reads `관찰하기` over `느낌 표현하기` -- and a full line ending between two
 /// syllables is drawn the same either way: inside a word, or at the end of an item. A number and
 /// its counter or unit (`12` over `월`) are never two items, so that break joins; nor is a word
-/// and its particle, or the halves of a word the page writes whole elsewhere (`words`).
+/// and its particle, the halves of a word the page writes whole elsewhere (`words`), or a word and
+/// what ends words and starts none.
 pub(crate) fn cell_line_join(prev: &str, next: &str, words: &KoreanWords) -> &'static str {
     let joined = line_join(prev, next, true);
     let between_syllables = prev.trim_end().chars().last().is_some_and(is_hangul_char)
         && next.trim_start().chars().next().is_some_and(is_hangul_char);
-    let one_word =
-        super::korean_words::starts_with_a_word_part(prev, next) || words.go_on(prev, next);
-    if between_syllables && !one_word {
+    if between_syllables && !words.one_word(prev.trim_end(), next.trim_start()) {
         " "
     } else {
         joined

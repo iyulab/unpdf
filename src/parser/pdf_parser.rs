@@ -1785,14 +1785,14 @@ mod tests {
         let block = justified_block(
             &[
                 "먼저 회의 결과 물가상승률이 매우 기조적인 둔",
-                "화 흐름을 지속하고",
-                "있지만 여전히 높은 수준이었다.",
+                "화되는 흐름을 지속",
+                "하고 있지만 여전히 높은 수준이었다.",
             ],
             212.0,
         );
         assert_eq!(
             joined_block(&block),
-            "먼저 회의 결과 물가상승률이 매우 기조적인 둔 화 흐름을 지속하고 있지만 여전히 \
+            "먼저 회의 결과 물가상승률이 매우 기조적인 둔 화되는 흐름을 지속 하고 있지만 여전히 \
              높은 수준이었다."
         );
     }
@@ -1819,14 +1819,14 @@ mod tests {
         let block = TextBlock::new(
             vec![
                 line("먼저 회의 결과 물가상승률이 매우 기조적인 둔", 0),
-                line("화 흐름을 계속 지속하고 있지만 여전히 높은", 1),
+                line("화되는 흐름을 계속 지속하고 있지만 여전히 높은", 1),
                 line("수준이었다.", 2),
             ],
             BlockType::Paragraph,
         );
         assert_eq!(
             joined_block(&block),
-            "먼저 회의 결과 물가상승률이 매우 기조적인 둔 화 흐름을 계속 지속하고 있지만 \
+            "먼저 회의 결과 물가상승률이 매우 기조적인 둔 화되는 흐름을 계속 지속하고 있지만 \
              여전히 높은 수준이었다."
         );
     }
@@ -1864,9 +1864,26 @@ mod tests {
         );
     }
 
+    /// A line with no room for the next syllable, over what ends words and is none, ends inside
+    /// a word; over anything else the page has not said so.
+    #[test]
+    fn what_ends_words_joins_the_full_line_above_it() {
+        assert_eq!(joined(&["기조적인 둔", "화 흐름"]), "기조적인 둔화 흐름");
+        // A label set down the page, a syllable a line.
+        assert_eq!(joined(&["통", "화", "신", "용"]), "통 화 신 용");
+        // The line above had room for more.
+        assert_eq!(
+            joined(&["물가가 둔", "화 흐름을 지속하는 모습"]),
+            "물가가 둔 화 흐름을 지속하는 모습"
+        );
+    }
+
     #[test]
     fn korean_breaks_keep_their_space_when_nothing_shows_the_producer_marks_words() {
-        assert_eq!(joined(&["기조적인 둔", "화 흐름"]), "기조적인 둔 화 흐름");
+        assert_eq!(
+            joined(&["기조적인 둔", "화되는 흐름"]),
+            "기조적인 둔 화되는 흐름"
+        );
     }
 
     #[test]
