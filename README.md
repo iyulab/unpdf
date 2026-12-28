@@ -10,6 +10,8 @@
 
 A Rust library for extracting content from PDF documents to structured Markdown, plain text, and JSON — pure Rust, with no native PDF engine to install. How fast and how accurate, measured against other engines on public benchmarks: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
+Background article: [Text out of PDF, office and HWP documents, with the structure kept](https://research.iyulab.com/en/technology/document-parsers/) ([한국어](https://research.iyulab.com/technology/document-parsers/)).
+
 ## Features
 
 - **Comprehensive PDF support**: PDF 1.0-2.0, including compressed object streams
