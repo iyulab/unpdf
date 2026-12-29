@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.68.0 — 2026-12-30
+
 ### Added
 
 - **`continues_previous` on a page**: the page opens in the middle of the paragraph the page before ends with -- `"paragraph"` between two words,
