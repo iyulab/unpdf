@@ -1564,36 +1564,74 @@ fn contents_entries(ends: &[Option<EntryEnd>]) -> Vec<bool> {
     entries
 }
 
-/// The entries of the contents lists on a page, as the runs that hold the end of the title and the
-/// number.
-fn contents_numbers(spans: &[TextSpan]) -> Vec<(usize, usize)> {
-    let level: Vec<usize> = (0..spans.len())
-        .filter(|&i| !spans[i].is_rotated() && !spans[i].text.trim().is_empty())
-        .collect();
-    let mut found: Vec<((usize, usize), EntryEnd)> = level
+/// Text drawn without a break on one baseline, in one size, however many runs it is drawn in: some
+/// producers place every letter by itself, and one such run is neither a word nor a figure.
+struct Piece {
+    /// The runs it is drawn in, from left to right.
+    of: Vec<usize>,
+    text: String,
+    /// Where its ink begins and ends.
+    x: (f32, f32),
+    y: f32,
+    size: f32,
+}
+
+/// The pieces of level text on a page.
+fn pieces(spans: &[TextSpan]) -> Vec<Piece> {
+    let one_size = |&a: &usize, &b: &usize| {
+        let (a, b) = (spans[a].font_size, spans[b].font_size);
+        a.min(b) >= a.max(b) * 0.9
+    };
+    line_stretches(spans)
         .iter()
-        .filter_map(|&i| {
-            let number = &spans[i];
-            let (value, size) = (page_number(&number.text)?, number.font_size);
+        .filter(|stretch| !spans[stretch[0]].is_rotated())
+        // An exponent is not the last digit of what it is set to.
+        .flat_map(|stretch| stretch.chunk_by(one_size))
+        .map(|of| Piece {
+            text: stretch_text(spans, of),
+            x: of
+                .iter()
+                .map(|&i| (spans[i].x, spans[i].ink_extent().1))
+                .fold((f32::MAX, f32::MIN), |e, x| (e.0.min(x.0), e.1.max(x.1))),
+            y: spans[of[0]].y,
+            size: spans[of[0]].font_size,
+            of: of.to_vec(),
+        })
+        .collect()
+}
+
+/// The entries of the contents lists on a page: the end of the title and the number.
+fn contents_numbers(pieces: &[Piece]) -> Vec<(&Piece, &Piece)> {
+    let mut found: Vec<((&Piece, &Piece), EntryEnd)> = pieces
+        .iter()
+        .filter_map(|number| {
+            let (value, size) = (page_number(&number.text)?, number.size);
             let before = || {
-                level.iter().copied().filter(|&t| {
-                    spans[t].x < number.x && (spans[t].y - number.y).abs() < size * LEVEL_EM
-                })
+                pieces
+                    .iter()
+                    .filter(|t| t.x.0 < number.x.0 && (t.y - number.y).abs() < size * LEVEL_EM)
             };
-            let title = before().max_by(|&a, &b| spans[a].x.total_cmp(&spans[b].x))?;
-            let title_right = spans[title].ink_extent().1;
-            let room = number.x - title_right;
-            let is_title = ends_a_title(&spans[title].text);
-            (is_title && room >= size * NUMBER_ROOM_EM).then(|| {
+            let title = before().max_by(|a, b| a.x.0.total_cmp(&b.x.0))?;
+            let room = number.x.0 - title.x.1;
+            // The number of the note after it, level with the last line of one in the column before.
+            let numbers_what_follows = pieces.iter().any(|t| {
+                (t.y - number.y).abs() < size * LEVEL_EM
+                    && t.x.0 > number.x.0
+                    && t.x.0 - number.x.1 < size * NUMBER_ROOM_EM
+            });
+            if numbers_what_follows {
+                return None;
+            }
+            (ends_a_title(&title.text) && room >= size * NUMBER_ROOM_EM).then(|| {
                 let end = EntryEnd {
                     number: value,
-                    title_left: before().map(|t| spans[t].x).fold(f32::MAX, f32::min),
-                    title_right,
-                    right: number.ink_extent().1,
+                    title_left: before().map(|t| t.x.0).fold(f32::MAX, f32::min),
+                    title_right: title.x.1,
+                    right: number.x.1,
                     y: number.y,
                     size,
                 };
-                ((title, i), end)
+                ((title, number), end)
             })
         })
         .collect();
@@ -1612,16 +1650,15 @@ fn contents_numbers(spans: &[TextSpan]) -> Vec<(usize, usize)> {
 
 /// The entries of the contents lists on a page as rows from title to number, so that the room
 /// between the two is not taken for one between columns.
-fn contents_rows(spans: &[TextSpan]) -> impl Iterator<Item = super::xycut::Block> + '_ {
-    contents_numbers(spans).into_iter().map(|(title, number)| {
-        let (title, number) = (&spans[title], &spans[number]);
-        super::xycut::Block {
-            x: title.x,
-            y: number.y + number.font_size,
-            width: number.ink_extent().1 - title.x,
-            height: number.font_size,
-        }
-    })
+fn contents_rows(pieces: &[Piece]) -> impl Iterator<Item = super::xycut::Block> + '_ {
+    contents_numbers(pieces)
+        .into_iter()
+        .map(|(title, number)| super::xycut::Block {
+            x: title.x.0,
+            y: number.y + number.size,
+            width: number.x.1 - title.x.0,
+            height: number.size,
+        })
 }
 
 /// The rows a column of figures makes with the short texts level with it (`640  Part A` over
@@ -1629,9 +1666,9 @@ fn contents_rows(spans: &[TextSpan]) -> impl Iterator<Item = super::xycut::Block
 /// alone are never a column of text.
 ///
 /// Two or more figures one under the other at one edge are such a column when the rows all begin
-/// at one place and hold more room than ink. Beside running text they are something else -- the
+/// at one place and together hold more room than ink: one long name does not fill a table. Beside running text they are something else -- the
 /// numbers of its lines, a page number, a chart's scale in the next column.
-fn figure_rows(spans: &[TextSpan]) -> Vec<super::xycut::Block> {
+fn figure_rows(pieces: &[Piece]) -> Vec<super::xycut::Block> {
     /// How far apart two rows may be, in ems.
     const REACH_EM: f32 = 4.0;
     const EDGE_EM: f32 = 0.3;
@@ -1639,29 +1676,26 @@ fn figure_rows(spans: &[TextSpan]) -> Vec<super::xycut::Block> {
     struct Row {
         figure: (f32, f32),
         ends: (f32, f32),
+        ink: f32,
         y: f32,
         size: f32,
     }
     let is_figure = |text: &str| {
-        let text = text.trim();
         text.len() <= 15
             && text.bytes().any(|b| b.is_ascii_digit())
             && text
                 .bytes()
                 .all(|b| b.is_ascii_digit() || matches!(b, b',' | b'.' | b'-' | b'%'))
     };
-    let mut level: Vec<&TextSpan> = spans
-        .iter()
-        .filter(|s| !s.is_rotated() && !s.text.trim().is_empty())
-        .collect();
+    let mut level: Vec<&Piece> = pieces.iter().collect();
     level.sort_by(|a, b| b.y.total_cmp(&a.y));
     let mut rows: Vec<Row> = Vec::new();
     for (i, figure) in level.iter().enumerate() {
         if !is_figure(&figure.text) {
             continue;
         }
-        let (size, own) = (figure.font_size, (figure.x, figure.ink_extent().1));
-        let on_its_line = |s: &&&TextSpan| (s.y - figure.y).abs() < size * LEVEL_EM;
+        let (size, own) = (figure.size, figure.x);
+        let on_its_line = |s: &&&Piece| (s.y - figure.y).abs() < size * LEVEL_EM;
         let above = level[..i].iter().rev().take_while(on_its_line);
         let below = level[i + 1..].iter().take_while(on_its_line);
         let (mut ends, mut ink) = (own, own.1 - own.0);
@@ -1670,13 +1704,13 @@ fn figure_rows(spans: &[TextSpan]) -> Vec<super::xycut::Block> {
         let mut full_size = true;
         let mut beside: Vec<(f32, f32)> = Vec::new();
         for other in above.chain(below) {
-            let (left, right) = (other.x, other.ink_extent().1);
+            let (left, right) = other.x;
             ends = (ends.0.min(left), ends.1.max(right));
             ink += right - left;
             room = room.min((left - own.1).max(own.0 - right));
             // One letter is a symbol, not a name.
             has_words |= other.text.chars().filter(|c| c.is_alphabetic()).count() > 1;
-            full_size &= size >= other.font_size * 0.9;
+            full_size &= size >= other.size * 0.9;
             beside.push((left, right));
         }
         beside.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1689,15 +1723,11 @@ fn figure_rows(spans: &[TextSpan]) -> Vec<super::xycut::Block> {
             joined
         });
         let runs_on = |run: &(f32, f32)| run.1 - run.0 >= size * RUNNING_LINE_EM;
-        if has_words
-            && full_size
-            && !beside.iter().any(runs_on)
-            && room >= size * NUMBER_ROOM_EM
-            && ink * 2.0 <= ends.1 - ends.0
-        {
+        if has_words && full_size && !beside.iter().any(runs_on) && room >= size * NUMBER_ROOM_EM {
             rows.push(Row {
                 figure: own,
                 ends,
+                ink,
                 y: figure.y,
                 size,
             });
@@ -1712,7 +1742,8 @@ fn figure_rows(spans: &[TextSpan]) -> Vec<super::xycut::Block> {
             && one(above.ends.0, below.ends.0)
             && (one(above.figure.0, below.figure.0) || one(above.figure.1, below.figure.1))
     };
-    let mut in_column = vec![false; rows.len()];
+    // The columns the rows make, each named by its first.
+    let mut column: Vec<usize> = (0..rows.len()).collect();
     for i in 0..rows.len() {
         let reach = |r: &Row| rows[i].y - r.y <= rows[i].size.max(r.size) * REACH_EM;
         for j in i + 1..rows.len() {
@@ -1720,14 +1751,20 @@ fn figure_rows(spans: &[TextSpan]) -> Vec<super::xycut::Block> {
                 break;
             }
             if follows(&rows[i], &rows[j]) {
-                (in_column[i], in_column[j]) = (true, true);
+                column[j] = column[i];
                 break;
             }
         }
     }
+    let is_table = |of: usize| {
+        let own = || rows.iter().zip(&column).filter(|(_, &c)| c == of);
+        let (rows, ink) = own().fold((0, 0.0), |(n, ink), (r, _)| (n + 1, ink + r.ink));
+        let wide = own().map(|(r, _)| r.ends.1 - r.ends.0).fold(0.0, f32::max);
+        rows > 1 && ink * 2.0 <= wide * rows as f32
+    };
     rows.iter()
-        .zip(in_column)
-        .filter(|(_, in_column)| *in_column)
+        .zip(&column)
+        .filter(|(_, &of)| is_table(of))
         .map(|(row, _)| super::xycut::Block {
             x: row.ends.0,
             y: row.y + row.size,
@@ -3282,8 +3319,9 @@ impl<'a> LayoutAnalyzer<'a> {
         // Convert spans to XY-cut blocks
         let mut blocks = xycut_blocks(&spans);
         blocks.extend_from_slice(table_rows);
-        blocks.extend(contents_rows(&spans));
-        blocks.extend(figure_rows(&spans));
+        let pieces = pieces(&spans);
+        blocks.extend(contents_rows(&pieces));
+        blocks.extend(figure_rows(&pieces));
         let config = xycut_config(&spans);
         let mut segmentation = super::xycut::xycut_partition(&blocks, &config);
         for group in &mut segmentation.groups {
@@ -5449,7 +5487,11 @@ fn side_margin_numbers(
                 && (t.is_bold || t.font_size > body * 1.1)
         })
     };
-    let entries: Vec<usize> = contents_numbers(spans).into_iter().map(|e| e.1).collect();
+    let pieces = pieces(spans);
+    let entries: Vec<usize> = contents_numbers(&pieces)
+        .into_iter()
+        .flat_map(|(_, number)| number.of.iter().copied())
+        .collect();
     let sides: Vec<i8> = spans
         .iter()
         .zip(&is_number)

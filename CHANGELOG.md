@@ -23,9 +23,14 @@
   reports filed online are, ends each page where its text ends, with the number right under it and far above the bottom
   margin. A number that is all of a page's last line now goes, `F-12` as well as `12`, when the pages near it end with the
   numbers before and after it at the same place across the page.
+- **A table or a contents list drawn letter by letter reads across.** Browsers print text so at sizes that are no whole number
+  of pixels, 11 points for one. No letter is a name or a figure by itself, so the names came out as one column and the figures as
+  another. A long name in one row no longer splits the table either.
 - **A title a little larger than its text is not its first words.** Half a point of size, with no space between the two, was too
   little to tell them apart, and the title and the first line became one paragraph while the rest of the sentence went to the next. A
   first line that is indented no longer hides the title over it.
+- **The numbers of notes in a second column are not the page numbers of the notes beside them.** `32` went to the end of the
+  line of the first column level with it.
 
 ## 0.67.0 — 2026-12-28
 
