@@ -29,6 +29,9 @@
 - **A title a little larger than its text is not its first words.** Half a point of size, with no space between the two, was too
   little to tell them apart, and the title and the first line became one paragraph while the rest of the sentence went to the next. A
   first line that is indented no longer hides the title over it.
+- **An indented first line opens a paragraph.** Where the line above it had room for more and the line below is back at the edge,
+  it is the start of a paragraph and no line of the one above, also where nothing but the indent says so. Under a numbered title
+  (`1) Subjects`) it was read as the title's own second line, and the sentence broke off where the indent ended.
 - **The numbers of notes in a second column are not the page numbers of the notes beside them.** `32` went to the end of the
   line of the first column level with it.
 

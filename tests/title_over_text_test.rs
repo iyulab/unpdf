@@ -8,7 +8,12 @@ use common::{assemble, stream_object};
 /// The Markdown of a page where `line`, set in 10.5 points, stands over a paragraph of 10 points
 /// whose first line is `first`, `indent` points in.
 fn page_with(line: &str, first: &str, indent: u32) -> String {
+    page_with_title_of("10.5", line, first, indent)
+}
+
+fn page_with_title_of(size: &str, line: &str, first: &str, indent: u32) -> String {
     let at = |x: u32, y: u32, size: &str, text: &str| {
+        let text = text.replace(')', "\\)");
         format!("BT /F1 {size} Tf {x} {y} Td ({text}) Tj ET\n")
     };
     let rest = [
@@ -21,7 +26,7 @@ fn page_with(line: &str, first: &str, indent: u32) -> String {
             + &at(72, y - 26, "10", rest[1])
     };
     let content =
-        paragraph(752, OPENING, 0) + &at(72, 701, "10.5", line) + &paragraph(688, first, indent);
+        paragraph(752, OPENING, 0) + &at(72, 701, size, line) + &paragraph(688, first, indent);
     let widths = ["500"; 95].join(" ");
     let pdf = assemble(vec![
         b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
@@ -58,4 +63,22 @@ fn a_line_the_next_goes_on_from_is_no_title() {
         md.contains("The office is closed on the days on which"),
         "{md}"
     );
+}
+
+/// A numbered title over a paragraph is not a list item whose lines hang from its text: only the
+/// first line is set in.
+#[test]
+fn an_indented_first_line_under_a_numbered_title_opens_a_paragraph() {
+    for title in ["1) Subjects", "Subjects of the study"] {
+        let md = page_with_title_of("10", title, OPENING, 10);
+        assert!(
+            md.contains(
+                "The gate is locked at six and opened again at eight in the morning, but for the \
+                 days on which the office is closed and no one"
+            ),
+            "{md}"
+        );
+        let words = title.trim_start_matches("1) ");
+        assert!(md.contains(&format!("{words}\n\nThe gate")), "{md}");
+    }
 }

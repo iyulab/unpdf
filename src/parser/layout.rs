@@ -3842,6 +3842,9 @@ impl<'a> LayoutAnalyzer<'a> {
             .collect();
 
         let alone = one_line_paragraphs(&lines);
+        let indented: Vec<bool> = (0..lines.len())
+            .map(|i| opens_an_indented_paragraph(&lines, i, column_right))
+            .collect();
 
         for (i, line) in lines.into_iter().enumerate() {
             if i == 0 {
@@ -3866,6 +3869,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 && at_the_pitch_of_its_size(&spacings, &sizes, i);
             let should_break = parted
                 || (alone[i - 1] && alone[i])
+                || indented[i]
                 || leaves_a_hanging_item(&current_block_lines, &line)
                 || is_the_next_label(prev_line, &line, measure_right)
                 || ends_a_paragraph(prev_line, &line, measure_right, full)
@@ -4353,6 +4357,45 @@ fn one_line_paragraphs(lines: &[TextLine]) -> Vec<bool> {
     alone
 }
 
+/// Whether line `i` is the indented first line of a paragraph: the line after it is back under the
+/// one before it, which had room for more. Under a numbered title (`1) Subjects`) the lines of an
+/// item would go on where it is, and in a list whose entries hang, as references do, about as many
+/// lines are set in as are not.
+fn opens_an_indented_paragraph(lines: &[TextLine], i: usize, column_right: f32) -> bool {
+    /// The indent of a first line, in ems.
+    const INDENT_EM: std::ops::RangeInclusive<f32> = 0.5..=3.0;
+    let around = i.checked_sub(1).and_then(|before| lines.get(before..));
+    let Some([prev, first, second, ..]) = around else {
+        return false;
+    };
+    let size = first.font_size;
+    let hangs = || {
+        let at = |x: f32| {
+            lines
+                .iter()
+                .filter(|l| (l.x - x).abs() < size * 0.3)
+                .count()
+        };
+        at(first.x) * 2 > at(prev.x) + 1
+    };
+    let level = |line: &TextLine| !line.is_rotated() && !line.is_heading;
+    INDENT_EM.contains(&((first.x - prev.x) / size))
+        && (second.x - prev.x).abs() < size * 0.3
+        && (second.font_size - size).abs() < 0.5
+        && first.y - second.y <= size * 2.0
+        // The numerator of a fraction is closer to the line it stands in.
+        && prev.y - first.y >= size
+        && first.y - second.y >= size
+        && ends_a_title(&prev.text())
+        && first.ink_right() - first.x >= size * RUNNING_LINE_EM
+        && level(first)
+        && level(second)
+        && detect_list_marker(&second.text()).is_none()
+        && !first.text().trim_start().starts_with(char::is_lowercase)
+        && has_room_for_the_next_word(prev, first, column_right)
+        && !hangs()
+}
+
 /// Whether `next` stands left of the item that `block` is, whose further lines hang from its
 /// text: they end where a line starts left of its marker.
 fn leaves_a_hanging_item(block: &[TextLine], next: &TextLine) -> bool {
@@ -4398,9 +4441,14 @@ fn has_room_for_the_next_word(prev: &TextLine, next: &TextLine, column_right: f3
     /// Room beyond the next word, in multiples of the font size: its word space, and slack for
     /// a width estimated from the characters.
     const ROOM_TO_SPARE_EM: f32 = 1.0;
+    /// The longest word of Korean, in ems: some files hold no spaces, and a line is no word.
+    const KOREAN_WORD_EM: f32 = 8.0;
     let next_text = next.text();
     let word = next_text.split_whitespace().next().unwrap_or_default();
-    let word_width = estimate_text_width(word, next.font_size);
+    let mut word_width = estimate_text_width(word, next.font_size);
+    if word.contains(is_hangul_char) {
+        word_width = word_width.min(next.font_size * KOREAN_WORD_EM);
+    }
     column_right - prev.ink_right() > word_width + next.font_size * ROOM_TO_SPARE_EM
 }
 
