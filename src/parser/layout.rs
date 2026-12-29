@@ -1333,6 +1333,28 @@ enum Under {
     Table,
 }
 
+/// How the text under line `i` is set: as the line below it is, but that where a paragraph's first
+/// line is indented, its text starts where the second does.
+fn set_below(settings: &[LineSetting], i: usize, body_size: f32) -> Option<LineSetting> {
+    /// The deepest indent of a first line, in ems.
+    const INDENT_EM: f32 = 3.0;
+    let first = settings.get(i + 1)?;
+    let is_body = |l: &LineSetting| (l.size - body_size).abs() < 0.3;
+    let left = settings
+        .get(i + 2)
+        .filter(|second| {
+            let indent = first.left - second.left;
+            is_body(first)
+                && is_body(second)
+                && (0.0..=first.size * INDENT_EM).contains(&indent)
+                // The top of the next column is no second line.
+                && second.left < first.right
+                && second.right > first.left
+        })
+        .map_or(first.left, |second| second.left);
+    Some(LineSetting { left, ..*first })
+}
+
 /// Whether `line`, set a little larger than the body in a face with no bold, titles the lines
 /// after it. A line that size is a heading by size alone only from
 /// [`FontStatistics::get_heading_level`]'s threshold up; below it, the line has to be set in one
@@ -3558,7 +3580,7 @@ impl<'a> LayoutAnalyzer<'a> {
                     i.checked_sub(1)
                         .filter(|&j| !(titled[j] && next_section_after_a_table(j, i)))
                         .and_then(|j| settings.get(j)),
-                    settings.get(i + 1),
+                    set_below(&settings, i, body_size).as_ref(),
                 ),
                 (0..i).rev().find(|&j| !titled[j]).map(|j| &settings[j]),
                 if over_table[i] && section_path(trimmed).is_some() {
@@ -3811,6 +3833,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 || ends_a_paragraph(prev_line, &line, measure_right, full)
                 || entries[i - 1]
                 || (prev_line.is_heading && entry_end(prev_line).is_some())
+                || is_a_larger_line_over_text(&current_block_lines, &line, column_right)
                 || (!full
                     && !prev_line.is_heading
                     && !line.is_heading
@@ -4366,6 +4389,28 @@ fn is_set_off_with_room_left(prev: &TextLine, next: &TextLine, column_right: f32
             next,
             column_right.max(prev.x + size * SHORT_MEASURE_EM),
         )
+}
+
+/// Whether `block`, a line or two in one size, is set a little larger than `next`, the text under
+/// it, and ends with room for the first word of it: a title too close to the body's size to be told by it, or a
+/// label. A line merely mixing sizes says nothing, nor does one that fills its column or that the
+/// next goes on from in the middle of a sentence: recognised text is of a size to each line.
+fn is_a_larger_line_over_text(block: &[TextLine], next: &TextLine, column_right: f32) -> bool {
+    /// The least step between two sizes that are not one size written twice.
+    const STEP: f32 = 0.4;
+    let set_in = |line: &TextLine, size: f32| {
+        let mut inked = line.spans.iter().filter(|s| !s.text.trim().is_empty());
+        inked.all(|s| s.width_measured && (s.font_size - size).abs() < STEP / 2.0)
+    };
+    let [.., prev] = block else { return false };
+    let size = prev.font_size;
+    block.len() <= 2
+        && size - next.font_size >= STEP
+        && block.iter().all(|line| set_in(line, size))
+        && set_in(next, next.font_size)
+        && next.ink_right() - next.x >= next.font_size * RUNNING_LINE_EM
+        && !next.text().trim_start().starts_with(char::is_lowercase)
+        && has_room_for_the_next_word(prev, next, column_right)
 }
 
 /// Whether line `i` ends where lines around it end -- `rights` are the right ends of a region's

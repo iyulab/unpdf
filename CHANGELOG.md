@@ -23,6 +23,9 @@
   reports filed online are, ends each page where its text ends, with the number right under it and far above the bottom
   margin. A number that is all of a page's last line now goes, `F-12` as well as `12`, when the pages near it end with the
   numbers before and after it at the same place across the page.
+- **A title a little larger than its text is not its first words.** Half a point of size, with no space between the two, was too
+  little to tell them apart, and the title and the first line became one paragraph while the rest of the sentence went to the next. A
+  first line that is indented no longer hides the title over it.
 
 ## 0.67.0 — 2026-12-28
 
