@@ -329,6 +329,14 @@ class TestParseOptions:
             unpdf.to_markdown(pdf, options={"omit_running_head": True})
         assert raised.value.kind == unpdf.ErrorKind.INVALID_ARGUMENT
 
+    def test_keep_unconfirmed_page_numbers_is_a_known_option(self):
+        pdf = _jpeg_pdf(10, 10)
+        kept = unpdf.to_markdown(pdf, options={"keep_unconfirmed_page_numbers": True})
+        assert kept == unpdf.to_markdown(pdf)
+        with pytest.raises(unpdf.UnpdfError) as raised:
+            unpdf.to_markdown(pdf, options={"keep_page_numbers": True})
+        assert raised.value.kind == unpdf.ErrorKind.INVALID_ARGUMENT
+
     def test_a_page_the_document_does_not_have_raises_page_out_of_range(self):
         # Parsed quietly, the selection would read as a document with no text.
         with pytest.raises(unpdf.UnpdfError) as raised:

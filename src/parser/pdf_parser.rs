@@ -313,6 +313,7 @@ pub(crate) fn parse_single_page(
         let mut analyzer = super::layout::LayoutAnalyzer::new(backend)
             .with_ocr_suppression(options.suppress_low_confidence_ocr)
             .with_running_head_omission(options.omit_running_heads)
+            .with_unconfirmed_page_numbers(options.keep_unconfirmed_page_numbers)
             .with_folios(folios.clone());
 
         let mut kept = Vec::new();

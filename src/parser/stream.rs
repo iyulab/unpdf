@@ -56,6 +56,9 @@ pub struct PageStreamOptions {
     pub suppress_low_confidence_ocr: bool,
     /// Whether to omit a page's running heads and feet. See `ParseOptions::omit_running_heads`.
     pub omit_running_heads: bool,
+    /// Whether to keep the numbers no other page confirms as page numbers. See
+    /// `ParseOptions::keep_unconfirmed_page_numbers`.
+    pub keep_unconfirmed_page_numbers: bool,
     /// Whether to keep each page's positioned text runs. See `ParseOptions::keep_text_spans`.
     pub keep_text_spans: bool,
     /// How many pages may be parsing, or parsed and waiting for an earlier page, at once in a
@@ -77,6 +80,7 @@ impl Default for PageStreamOptions {
             parallel: true,
             suppress_low_confidence_ocr: true,
             omit_running_heads: false,
+            keep_unconfirmed_page_numbers: false,
             keep_text_spans: false,
             #[cfg(not(target_arch = "wasm32"))]
             window_size: rayon::current_num_threads().saturating_mul(2).max(2),
@@ -99,6 +103,7 @@ impl From<&ParseOptions> for PageStreamOptions {
             parallel: o.parallel,
             suppress_low_confidence_ocr: o.suppress_low_confidence_ocr,
             omit_running_heads: o.omit_running_heads,
+            keep_unconfirmed_page_numbers: o.keep_unconfirmed_page_numbers,
             keep_text_spans: o.keep_text_spans,
             ..Self::default()
         }
@@ -428,6 +433,7 @@ where
         parallel: opts.parallel,
         suppress_low_confidence_ocr: opts.suppress_low_confidence_ocr,
         omit_running_heads: opts.omit_running_heads,
+        keep_unconfirmed_page_numbers: opts.keep_unconfirmed_page_numbers,
         keep_text_spans: opts.keep_text_spans,
         // Settled when the document was opened: the backend reads the layers or leaves them out.
         include_hidden_layers: false,

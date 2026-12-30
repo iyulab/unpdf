@@ -232,6 +232,15 @@ public class ParseOptions
     public bool? OmitRunningHeads { get; set; }
 
     /// <summary>
+    /// Whether to keep a number at the top or foot of a page, with text on its line, that no other
+    /// page of the document confirms as a page number. In a document of one page nothing tells
+    /// <c>Total 1250</c> from <c>Annual Report 17</c>; for an invoice a page number too many costs
+    /// less than a missing total. A number alone on its line is a page number either way.
+    /// Default: <c>false</c>.
+    /// </summary>
+    public bool? KeepUnconfirmedPageNumbers { get; set; }
+
+    /// <summary>
     /// Read the layers (optional content) the document leaves off as if they were on. By default
     /// they are left out, as a viewer does not show them when it opens the file, and
     /// <see cref="PageStats.HiddenLayerTextChars"/> counts their text.
@@ -271,6 +280,7 @@ public class ParseOptions
         var set = Strict.HasValue || ExtractText.HasValue || ExtractResources.HasValue
             || MinImageDimension.HasValue || Parallel.HasValue || Password is not null
             || SuppressLowConfidenceOcr.HasValue || OmitRunningHeads.HasValue
+            || KeepUnconfirmedPageNumbers.HasValue
             || IncludeHiddenLayers.HasValue || Pages is not null || AiBaseUrl is not null
             || AiApiKey is not null || AiModel is not null || AiImageScope.HasValue;
         if (!set) return null;
@@ -285,6 +295,7 @@ public class ParseOptions
             Password = Password,
             SuppressLowConfidenceOcr = SuppressLowConfidenceOcr,
             OmitRunningHeads = OmitRunningHeads,
+            KeepUnconfirmedPageNumbers = KeepUnconfirmedPageNumbers,
             IncludeHiddenLayers = IncludeHiddenLayers,
             Pages = Pages is null ? null : new PageListPayload { Pages = Pages.ToArray() },
             AiBaseUrl = AiBaseUrl,

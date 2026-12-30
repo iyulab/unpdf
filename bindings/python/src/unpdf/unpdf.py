@@ -140,7 +140,10 @@ def _native_error(lib: ctypes.CDLL) -> "UnpdfError":
 #: :func:`get_resource_data` read from), ``min_image_dimension`` (int, default 64 —
 #: images below this on either axis are dropped as decorative; 0 keeps every image),
 #: ``parallel`` (bool), ``password`` (str), ``suppress_low_confidence_ocr`` (bool),
-#: ``omit_running_heads`` (bool), ``include_hidden_layers`` (bool).
+#: ``omit_running_heads`` (bool), ``keep_unconfirmed_page_numbers`` (bool, off by default —
+#: keep a number beside text at the top or foot of the page that no other page of the
+#: document confirms as a page number, such as the total of a one-page invoice),
+#: ``include_hidden_layers`` (bool).
 #: A key outside this list raises :class:`UnpdfError` with
 #: ``kind == ErrorKind.INVALID_ARGUMENT`` — a misspelled option fails rather than
 #: quietly keeping the default.

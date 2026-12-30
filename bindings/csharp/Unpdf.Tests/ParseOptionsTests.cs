@@ -28,6 +28,16 @@ public class ParseOptionsTests
     }
 
     [Fact]
+    public void ParseBytes_KeepUnconfirmedPageNumbers_ReachesTheNativeOptionsJson()
+    {
+        using var doc = UnpdfDocument.ParseBytes(
+            PdfFixtures.JpegPdf(100, 100),
+            new ParseOptions { KeepUnconfirmedPageNumbers = true });
+
+        Assert.Equal(1, doc.PageCount);
+    }
+
+    [Fact]
     public void ParseBytes_HiddenLayers_AreLeftOutUnlessAskedFor()
     {
         var pdf = PdfFixtures.LayeredPdf();

@@ -596,3 +596,44 @@ fn a_figure_on_the_last_line_is_kept() {
     let two = [("8", 303), ("9", 303)].map(page);
     assert!(omitted(&two).iter().all(Vec::is_empty));
 }
+
+/// The only page of a document does not tell a total from a page number. Set as a line of the body
+/// it is a value; else it is kept where the caller asks for what no other page confirms.
+#[test]
+fn a_total_on_the_only_page_is_kept_where_it_is_set_as_the_body_is_or_asked_for() {
+    let body: String = (0..30)
+        .map(|n| {
+            at(
+                72,
+                720 - n * 20,
+                11,
+                "Return the goods apart from the rest, and keep the slip of paper.",
+            )
+        })
+        .collect();
+    let read = |foot: &str, keep: bool| {
+        let pdf = page_pdf("", LETTER, format!("{body}{foot}").as_bytes());
+        let options = unpdf::ParseOptions::new().with_unconfirmed_page_numbers(keep);
+        let doc = unpdf::parse_bytes_with_options(&pdf, options).expect("parses");
+        let page = &doc.pages[0];
+        assert_eq!(
+            page.plain_text().contains("1740"),
+            page.omitted_page_numbers.is_empty()
+        );
+        page.plain_text().contains("1740")
+    };
+    let row = |y, size| at(72, y, size, "Total") + &at(300, y, size, "1740");
+    // A paragraph's distance under the last line, not a line's.
+    assert!(read(&row(115, 11), false));
+    // Small, or far down: a running foot by the look of it.
+    for foot in [row(115, 8), row(30, 11)] {
+        assert!(!read(&foot, false));
+        assert!(read(&foot, true));
+    }
+    // Further out than the lines of the body reach, as in the side margin.
+    let outside = at(72, 115, 11, "Total") + &at(560, 115, 11, "1740");
+    assert!(!read(&outside, false));
+    assert!(read(&outside, true));
+    // A number that stands alone says nothing else than a page number would.
+    assert!(!read(&at(300, 30, 11, "1740"), true));
+}

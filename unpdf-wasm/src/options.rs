@@ -60,6 +60,15 @@ impl ParseOptions {
         self
     }
 
+    /// Keep a number at the top or foot of a page, with text on its line, that no other page of
+    /// the document confirms as a page number: the total of a one-page invoice, set as a running
+    /// foot and its page number are. Off by default.
+    #[wasm_bindgen(js_name = withUnconfirmedPageNumbers)]
+    pub fn with_unconfirmed_page_numbers(mut self, keep: bool) -> Self {
+        self.inner = self.inner.with_unconfirmed_page_numbers(keep);
+        self
+    }
+
     /// Read the layers (optional content) the document leaves off as if they were on. Off by
     /// default: a viewer does not show them when it opens the file.
     #[wasm_bindgen(js_name = withHiddenLayers)]
@@ -262,6 +271,13 @@ mod tests {
         assert!(!ParseOptions::new().inner.omit_running_heads);
         let opts = ParseOptions::new().with_omit_running_heads(true);
         assert!(opts.inner.omit_running_heads);
+    }
+
+    #[test]
+    fn test_parse_options_with_unconfirmed_page_numbers() {
+        assert!(!ParseOptions::new().inner.keep_unconfirmed_page_numbers);
+        let opts = ParseOptions::new().with_unconfirmed_page_numbers(true);
+        assert!(opts.inner.keep_unconfirmed_page_numbers);
     }
 
     #[test]

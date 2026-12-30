@@ -526,6 +526,7 @@ pub unsafe extern "C" fn unpdf_parse_bytes(data: *const u8, len: usize) -> *mut 
 ///   "password": string,
 ///   "suppress_low_confidence_ocr": bool,
 ///   "omit_running_heads": bool,
+///   "keep_unconfirmed_page_numbers": bool,
 ///   "include_hidden_layers": bool,
 ///   "ai_base_url": string,
 ///   "ai_api_key": string,
@@ -554,6 +555,7 @@ struct FfiParseOptions {
     password: Option<String>,
     suppress_low_confidence_ocr: Option<bool>,
     omit_running_heads: Option<bool>,
+    keep_unconfirmed_page_numbers: Option<bool>,
     include_hidden_layers: Option<bool>,
     ai_base_url: Option<String>,
     ai_api_key: Option<String>,
@@ -632,6 +634,9 @@ impl TryFrom<FfiParseOptions> for ParseOptions {
         }
         if let Some(v) = ffi.omit_running_heads {
             options.omit_running_heads = v;
+        }
+        if let Some(v) = ffi.keep_unconfirmed_page_numbers {
+            options.keep_unconfirmed_page_numbers = v;
         }
         if let Some(v) = ffi.include_hidden_layers {
             options.include_hidden_layers = v;

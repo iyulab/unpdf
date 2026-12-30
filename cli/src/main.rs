@@ -148,6 +148,11 @@ pub struct ConvertArgs {
     #[arg(long)]
     pub omit_running_heads: bool,
 
+    /// Keep a number beside text at the top or foot of the page when no other page of the
+    /// document confirms it as a page number (the total of a one-page invoice)
+    #[arg(long)]
+    pub keep_unconfirmed_page_numbers: bool,
+
     /// Include the layers the document leaves off, which a viewer does not show
     #[arg(long)]
     pub include_hidden_layers: bool,
@@ -569,6 +574,7 @@ fn main() {
                     no_images: false,
                     keep_ocr_text: false,
                     omit_running_heads: false,
+                    keep_unconfirmed_page_numbers: false,
                     include_hidden_layers: false,
                     image_dir: None,
                     min_image_size: 64,
@@ -686,6 +692,7 @@ fn cmd_convert(args: &ConvertArgs) -> Result<bool, Box<dyn std::error::Error>> {
         .lenient()
         .with_ocr_suppression(!args.keep_ocr_text)
         .with_omit_running_heads(args.omit_running_heads)
+        .with_unconfirmed_page_numbers(args.keep_unconfirmed_page_numbers)
         .with_hidden_layers(args.include_hidden_layers);
     if image_dir.is_some() {
         parse_options = parse_options.with_resources(true);
@@ -720,6 +727,7 @@ fn cmd_convert(args: &ConvertArgs) -> Result<bool, Box<dyn std::error::Error>> {
         min_image_dimension: args.min_image_size,
         suppress_low_confidence_ocr: !args.keep_ocr_text,
         omit_running_heads: args.omit_running_heads,
+        keep_unconfirmed_page_numbers: args.keep_unconfirmed_page_numbers,
         ..PageStreamOptions::default()
     };
     if let Some(w) = args.window {

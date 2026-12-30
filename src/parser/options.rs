@@ -56,6 +56,17 @@ pub struct ParseOptions {
     /// `PageFacts::omitted_page_number_chars`, with the page numbers that are always dropped.
     pub omit_running_heads: bool,
 
+    /// Whether to keep a number at the top or foot of a page, with text on its line, that no other
+    /// page of the document confirms as a page number.
+    ///
+    /// `false` by default. `Total  1250` at the foot of a page is set as `Annual Report  17` is, and
+    /// only the document's other pages tell the value from the page number. In a document of one
+    /// page there are none: such a number is kept where it is set as a line of the body, and else
+    /// taken for a page number, and left out (`Page::omitted_page_numbers` says which). For an
+    /// invoice or a receipt a page number too many costs less than a missing total: `true` keeps
+    /// them all. A number alone on its line is a page number either way.
+    pub keep_unconfirmed_page_numbers: bool,
+
     /// Whether to read the layers (optional content) the document leaves off as if they were on.
     ///
     /// `false` by default: their text, images and ruling lines are left out, as a viewer does not
@@ -97,6 +108,13 @@ impl ParseOptions {
     /// Omit or keep a page's running heads and feet (default: keep).
     pub fn with_omit_running_heads(mut self, enabled: bool) -> Self {
         self.omit_running_heads = enabled;
+        self
+    }
+
+    /// Keep or drop the numbers no other page confirms as page numbers (default: drop; see
+    /// [`Self::keep_unconfirmed_page_numbers`]).
+    pub fn with_unconfirmed_page_numbers(mut self, keep: bool) -> Self {
+        self.keep_unconfirmed_page_numbers = keep;
         self
     }
 
@@ -201,6 +219,7 @@ impl Default for ParseOptions {
             password: None,
             suppress_low_confidence_ocr: true,
             omit_running_heads: false,
+            keep_unconfirmed_page_numbers: false,
             include_hidden_layers: false,
             keep_text_spans: false,
             #[cfg(feature = "ai")]

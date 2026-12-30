@@ -900,6 +900,7 @@ pub struct LayoutAnalyzer<'a> {
     /// Whether to drop an invisible OCR text layer that decodes to nothing meaningful.
     suppress_low_confidence_ocr: bool,
     omit_running_heads: bool,
+    keep_unconfirmed_page_numbers: bool,
     /// Set when a page's text layer was dropped by that gate.
     ocr_text_suppressed: Cell<bool>,
     /// 마지막으로 분석한 페이지의 텍스트 쇼잉 오퍼레이터(Tj/TJ/'/") 수.
@@ -2083,6 +2084,7 @@ impl<'a> LayoutAnalyzer<'a> {
             font_stats: FontStatistics::default(),
             suppress_low_confidence_ocr: true,
             omit_running_heads: false,
+            keep_unconfirmed_page_numbers: false,
             ocr_text_suppressed: Cell::new(false),
             text_op_count: Cell::new(0),
             image_op_count: Cell::new(0),
@@ -2109,6 +2111,14 @@ impl<'a> LayoutAnalyzer<'a> {
     /// Omit or keep the running heads and feet of a page (default: keep).
     pub fn with_running_head_omission(mut self, enabled: bool) -> Self {
         self.omit_running_heads = enabled;
+        self
+    }
+
+    /// Keep or drop the numbers with text on their line that no other page confirms as page
+    /// numbers (default: drop; see
+    /// [`ParseOptions::keep_unconfirmed_page_numbers`](super::ParseOptions::keep_unconfirmed_page_numbers)).
+    pub fn with_unconfirmed_page_numbers(mut self, keep: bool) -> Self {
+        self.keep_unconfirmed_page_numbers = keep;
         self
     }
 
@@ -2406,7 +2416,16 @@ impl<'a> LayoutAnalyzer<'a> {
                 page: page_num,
                 count_on: &count_on,
             };
-            let numbering = (count > 1).then_some(&numbering);
+            // What a document of one page is held to when its numbers are to be confirmed: pages
+            // that confirm none.
+            let unconfirmed = Numbering {
+                page: u32::MAX,
+                count_on: &|_, _| false,
+            };
+            let numbering = match count {
+                0 | 1 => self.keep_unconfirmed_page_numbers.then_some(&unconfirmed),
+                _ => Some(&numbering),
+            };
             let mut numbers = filter_header_footer_spans(spans, page_box, numbering);
             if let Some(numbering) = numbering {
                 numbers.extend(take_last_line_number(spans, page_box, numbering));
@@ -5162,6 +5181,42 @@ fn is_next_line(spans: &[TextSpan], i: usize, page_box: super::backend::PageBox)
             .all(|s| (s.font_size - em).abs() <= em * EVEN_EM)
 }
 
+/// Whether the number `spans[i]` and the text `beside` it are a line of the body: set in the size
+/// and the font most of the page's text is, close over or under a line of that text, the number no
+/// further out than its lines reach. A running foot is mostly set apart, in a size or a face of its
+/// own, and a number in the side margin stands out of the text.
+fn is_body_line(spans: &[TextSpan], i: usize, beside: &[usize]) -> bool {
+    /// The furthest, in ems, the next line of the body is.
+    const NEAR_EM: f32 = 2.5;
+
+    let em = spans[i].font_size;
+    let Some(font) = beside.first().map(|&j| &spans[j].font_name) else {
+        return false;
+    };
+    let same = |s: &TextSpan| (s.font_size - em).abs() <= em * 0.03 && s.font_name == *font;
+    if !beside.iter().all(|&j| same(&spans[j])) {
+        return false;
+    }
+    let mut nearest = f32::MAX;
+    let (mut alike, mut all) = (0, 0);
+    let (mut left, mut right) = (f32::MAX, f32::MIN);
+    for s in spans {
+        let letters = s.text.chars().filter(|c| !c.is_whitespace()).count();
+        all += letters;
+        if letters > 0 && same(s) {
+            alike += letters;
+            if (s.y - spans[i].y).abs() > em * LEVEL_EM {
+                let (l, r) = s.ink_extent();
+                left = left.min(l);
+                right = right.max(r);
+                nearest = nearest.min((s.y - spans[i].y).abs());
+            }
+        }
+    }
+    let (l, r) = spans[i].ink_extent();
+    alike * 2 > all && nearest <= em * NEAR_EM && l >= left - em && r <= right + em
+}
+
 /// Take out of `leaves` the numbers with text on their line that no other page confirms as page
 /// numbers, and count them among the figures of tables' `rows`.
 ///
@@ -5191,7 +5246,7 @@ fn keep_values(
             continue;
         }
         let value = match numbering {
-            None => is_next_line(spans, i, page_box),
+            None => is_next_line(spans, i, page_box) || is_body_line(spans, i, &beside),
             Some(numbering) => {
                 let only = is_only_number(spans, &numbers, i);
                 let folio = text.parse().ok().filter(|_| only).map(|value| Folio {
