@@ -1111,9 +1111,15 @@ fn boundaries_between(records: &[&Vec<Run>], lines: &[Vec<Run>]) -> Vec<f32> {
         }
     }
     let places = (records.len() * columns.len()) as f32;
-    if columns.iter().any(|&(_, _, count)| count < 2)
-        || (runs.len() as f32) < places * UNRULED_ROW_MIN_FILL
-    {
+    let sparse = columns.iter().any(|&(_, _, count)| count < 2)
+        || (runs.len() as f32) < places * UNRULED_ROW_MIN_FILL;
+    // Each record of a triangle -- a figure for every period up to now -- fills the columns from
+    // the first on, and leaves none out.
+    let from_the_first = |line: &&Vec<Run>| {
+        let filled = |c: &(f32, f32, usize)| line.iter().any(|r| r.left <= c.1 && r.right >= c.0);
+        columns.iter().take(line.len()).all(filled)
+    };
+    if sparse && !records.iter().all(from_the_first) {
         return Vec::new();
     }
 
@@ -1187,22 +1193,27 @@ fn holds_records(grid: &LatticeGrid, lines: &[super::table_detector::TableRowDat
     if grid.column_count() < UNRULED_ROW_MIN_COLUMNS || lines.len() < UNRULED_ROW_MIN_LINES {
         return false;
     }
-    let lines_in = |c: usize| {
-        lines
-            .iter()
-            .filter(|line| {
-                line.spans
-                    .iter()
-                    .any(|s| bin_index(&grid.col_bounds, s.x) == Some(c))
-            })
-            .count()
+    let has_text = |line: &super::table_detector::TableRowData, c: usize| {
+        let mut spans = line.spans.iter();
+        spans.any(|s| bin_index(&grid.col_bounds, s.x) == Some(c))
     };
     let filled: Vec<usize> = (0..grid.column_count())
-        .map(lines_in)
+        .map(|c| lines.iter().filter(|line| has_text(line, c)).count())
         .filter(|&n| n > 0)
         .collect();
+    // The lines of a triangle -- a figure for every period up to now -- stop short one after
+    // another, and leave no column out before they do.
+    let stops_short = |line: &super::table_detector::TableRowData| {
+        let first_empty = (0..grid.column_count()).find(|&c| !has_text(line, c));
+        first_empty.is_none_or(|end| (end..grid.column_count()).all(|c| !has_text(line, c)))
+    };
+    let held_to_fill = if lines.iter().all(stops_short) {
+        filled.len().min(UNRULED_ROW_MIN_COLUMNS)
+    } else {
+        filled.len()
+    };
     if filled.len() < UNRULED_ROW_MIN_COLUMNS
-        || !filled
+        || !filled[..held_to_fill]
             .iter()
             .all(|&n| n as f32 >= lines.len() as f32 * UNRULED_ROW_MIN_FILL)
     {
@@ -2627,6 +2638,53 @@ mod tests {
             spans.push(span(right, 160.0, y));
         }
         assert_eq!(with_unruled_rows(grid, &spans), *grid);
+    }
+
+    #[test]
+    fn a_triangle_of_figures_has_a_column_for_each_period() {
+        let figures = ["1,379", "1,601", "1,634", "1,665", "1,698"];
+        let run = |n: usize| (figures[n], 160.0 + 35.0 * n as f32);
+        let lines: Vec<Vec<(&str, f32)>> = (1..=5)
+            .rev()
+            .map(|filled| (0..filled).map(run).collect())
+            .collect();
+        let lines: Vec<&[(&str, f32)]> = lines.iter().map(Vec::as_slice).collect();
+        assert_eq!(divided(&lines).len(), 3 + 4);
+        // Not when the places left empty are anywhere.
+        let scattered: [&[(&str, f32)]; 4] = [
+            &[run(0), run(4)],
+            &[run(1), run(3)],
+            &[run(0), run(2)],
+            &[run(2), run(4)],
+        ];
+        assert_eq!(divided(&scattered).len(), 3);
+    }
+
+    #[test]
+    fn the_lines_of_a_triangle_are_rows() {
+        let grid = LatticeGrid {
+            top_y: 700.0,
+            bottom_y: 500.0,
+            left_x: 50.0,
+            right_x: 350.0,
+            row_bounds: vec![700.0, 680.0, 500.0],
+            col_bounds: (0..=6).map(|n| 50.0 + 50.0 * n as f32).collect(),
+            rules: Vec::new(),
+        };
+        let place = |line: usize, c: usize| {
+            span("1,379", 55.0 + 50.0 * c as f32, 660.0 - 14.0 * line as f32)
+        };
+        let triangle: Vec<TextSpan> = (0..6)
+            .flat_map(|line| (0..6 - line).map(move |c| place(line, c)))
+            .collect();
+        assert_eq!(with_unruled_rows(&grid, &triangle).row_count(), 1 + 6);
+        // Columns left out here and there are cells of several lines.
+        let gaps: Vec<TextSpan> = (0..6)
+            .flat_map(|line| (0..6).map(move |c| (line, c)))
+            .filter(|(line, c)| (line + c) % 2 == 0)
+            .map(|(line, c)| place(line, c))
+            .collect();
+        assert_eq!(with_unruled_rows(&grid, &gaps), grid);
     }
 
     /// The body of `header_and_body_lines` holding `pairs`, one to a line.
