@@ -1214,11 +1214,16 @@ fn extract_page_with_tables_fn(
     // own (see `body_text_sizes`).
     let page_text: Vec<(f32, usize)> = text_sizes(&spans);
     // What a page without a table is read from: its runs as the page draws them.
+    let letters_apart = super::layout::take_in_letter_room(&mut spans);
     let mut as_drawn = spans.clone();
 
     // Both table detectors reason about where text starts and ends, so they must see
     // runs, not the fragments a producer happened to draw them in.
     let spans = super::layout::coalesce_runs(spans);
+    if letters_apart {
+        // Its glyphs one by one stand as far apart as columns do.
+        as_drawn.clone_from(&spans);
+    }
     let words = std::sync::Arc::new(super::korean_words::KoreanWords::of(&spans));
 
     // Tables ruled across but not down: the rules bound them, the text's columns divide them.

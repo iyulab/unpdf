@@ -7052,6 +7052,7 @@ impl TextLine {
 /// a fragment is a boundary in the middle of a word. Applying it twice is harmless;
 /// joined runs are no longer fragments.
 pub(crate) fn coalesce_runs(mut spans: Vec<TextSpan>) -> Vec<TextSpan> {
+    take_in_letter_room(&mut spans);
     space_out_wide_tracking(&mut spans);
     spans.sort_by(|a, b| {
         let y_cmp = b.y.partial_cmp(&a.y).unwrap_or(std::cmp::Ordering::Equal);
@@ -7062,6 +7063,131 @@ pub(crate) fn coalesce_runs(mut spans: Vec<TextSpan>) -> Vec<TextSpan> {
         }
     });
     merge_fragmented_spans(spans)
+}
+
+/// Take the room set after each letter of letter-spaced text into the letters' advance.
+///
+/// A producer that places letter-spaced text a glyph at a time leaves one room after every glyph,
+/// which `Tc` would have made part of its advance. Left out of it, the room parts the letters of a
+/// word as a word gap does. It is told from one by being the same all along a line, with the
+/// line's word gaps written besides: as spaces, or as gaps wider by a space. Only the rooms between
+/// two letters show it: the signs of a formula stand evenly apart too. A line too short to
+/// show that is held to the rooms the page's other lines have shown. Says whether there was any.
+pub(crate) fn take_in_letter_room(spans: &mut [TextSpan]) -> bool {
+    /// The room that needs no help: glyphs this near are joined as they are (see [`abuts`]).
+    const LEAST_EM: f32 = 0.05;
+    /// No letter spacing opens text wider than this.
+    const MOST_EM: f32 = 1.0;
+    /// How far, in ems, two rooms may differ and be one: placements are rounded.
+    const EVEN_EM: f32 = 0.02;
+    /// How much wider than the letters' room, in ems, a gap between words is at the least.
+    const WORD_EM: f32 = 0.15;
+    /// The fewest letters with a room after them that show what the room of a line is.
+    const MIN_ROOMS: usize = 6;
+
+    let is_glyph = |s: &TextSpan| s.width_measured && s.text.trim().chars().count() == 1;
+    let mut order: Vec<usize> = (0..spans.len())
+        .filter(|&i| !spans[i].is_rotated() && is_glyph(&spans[i]))
+        .filter(|&i| spans[i].x.is_finite() && spans[i].y.is_finite())
+        .collect();
+    if order.len() < 2 {
+        return false;
+    }
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&spans[a], &spans[b]);
+        b.y.total_cmp(&a.y).then(a.x.total_cmp(&b.x))
+    });
+
+    // The gaps between glyphs drawn side by side, in ems, line by line.
+    let mut lines: Vec<Vec<(usize, usize, f32)>> = vec![Vec::new()];
+    for pair in order.windows(2) {
+        let (a, b) = (&spans[pair[0]], &spans[pair[1]]);
+        let em = a.font_size;
+        let gap = (b.x - a.x - a.width) / em;
+        if em > 0.0 && a.y == b.y && (b.font_size - em).abs() < 0.1 && gap <= 2.0 * MOST_EM {
+            lines
+                .last_mut()
+                .expect("never empty")
+                .push((pair[0], pair[1], gap));
+        } else {
+            lines.push(Vec::new());
+        }
+    }
+
+    let ends_word = |i: usize| spans[i].text.ends_with(char::is_whitespace);
+    let is_letter = |i: usize| spans[i].text.trim().chars().all(char::is_alphanumeric);
+    // Whether text of another make stands among the glyphs of a line: the scripts of a formula,
+    // which leave its letters as far apart as they are wide.
+    let is_broken_up = |line: &[(usize, usize, f32)]| {
+        let (Some(first), Some(last)) = (line.first(), line.last()) else {
+            return false;
+        };
+        let (from, to) = (&spans[first.0], &spans[last.1]);
+        let among = |s: &&TextSpan| {
+            s.x > from.x
+                && s.x < to.x
+                && (s.y - from.y).abs() < from.font_size * 0.6
+                && !(s.y == from.y && is_glyph(s) && (s.font_size - from.font_size).abs() < 0.1)
+        };
+        spans.iter().filter(among).count() * 10 > line.len()
+    };
+    // The one room of a line that shows its own.
+    let shown = |line: &[(usize, usize, f32)]| -> Option<f32> {
+        let mut rooms: Vec<f32> = line
+            .iter()
+            .filter(|&&(i, next, _)| !ends_word(i) && is_letter(i) && is_letter(next))
+            .map(|&(.., gap)| gap)
+            .collect();
+        if rooms.len() < MIN_ROOMS {
+            return None;
+        }
+        rooms.sort_by(f32::total_cmp);
+        let room = rooms[rooms.len() / 4];
+        if !(LEAST_EM..=MOST_EM).contains(&room) {
+            return None;
+        }
+        let even = |gap: f32| (gap - room).abs() <= EVEN_EM;
+        let letters = rooms.iter().filter(|&&gap| even(gap)).count();
+        let words = line
+            .iter()
+            .filter(|&&(i, _, gap)| ends_word(i) || gap >= room + WORD_EM)
+            .count();
+        let of_one_kind = rooms
+            .iter()
+            .filter(|&&gap| even(gap) || gap >= room + WORD_EM)
+            .count();
+        (letters * 2 >= rooms.len()
+            && of_one_kind * 10 >= rooms.len() * 9
+            && words > 0
+            && !is_broken_up(line))
+        .then_some(room)
+    };
+    let of_line: Vec<Option<f32>> = lines.iter().map(|line| shown(line)).collect();
+    let on_page: Vec<f32> = of_line.iter().flatten().copied().collect();
+    if on_page.is_empty() {
+        return false;
+    }
+    for (line, room) in lines.iter().zip(of_line) {
+        let as_elsewhere = || {
+            let least = line.iter().map(|&(.., gap)| gap).reduce(f32::min)?;
+            let same = |room: &f32| (least - room).abs() <= EVEN_EM;
+            on_page.iter().copied().find(same)
+        };
+        let Some(room) = room.or_else(as_elsewhere) else {
+            continue;
+        };
+        for &(i, _, gap) in line {
+            if gap < room - EVEN_EM {
+                continue;
+            }
+            // Where the ink ends is where it did.
+            let span = &mut spans[i];
+            let (left, right) = span.ink_extent();
+            span.ink_width = Some(right - left);
+            span.width += gap.min(room) * span.font_size;
+        }
+    }
+    true
 }
 
 /// How far, in ems, a run may stand from another and still be evidence of its line's letter
@@ -9495,6 +9621,84 @@ mod tests {
                 assert_eq!(joined(&spans[body..]), line.replace(' ', ""), "at {y}");
             }
         }
+    }
+
+    /// `line` drawn a glyph at a time from `x`, `room` ems after each, its spaces glyphs too and
+    /// `stretch` ems wider.
+    fn letter_spaced(line: &str, y: f32, room: f32, stretch: f32) -> Vec<TextSpan> {
+        const SIZE: f32 = 10.0;
+        let (mut at, mut spans) = (72.0, Vec::<TextSpan>::new());
+        for c in line.chars() {
+            if c == ' ' {
+                let space = Some(SIZE * 0.28);
+                attach_word_space(&mut spans, (at, y), SIZE, space, TextSpan::LEFT_TO_RIGHT);
+                at += SIZE * (0.28 + room + stretch);
+                continue;
+            }
+            let mut span = TextSpan::new(c.to_string(), at, y, SIZE, "F".into());
+            span.width = SIZE * if "il".contains(c) { 0.22 } else { 0.55 };
+            span.width_measured = true;
+            at += span.width + SIZE * room;
+            spans.push(span);
+        }
+        spans
+    }
+
+    fn line_texts(spans: Vec<TextSpan>) -> Vec<String> {
+        let mut lines: Vec<(f32, String)> = Vec::new();
+        for span in coalesce_runs(spans) {
+            match lines.last_mut() {
+                Some((y, text)) if *y == span.y => {
+                    text.push_str(if text.ends_with(' ') { "" } else { "|" });
+                    text.push_str(&span.text);
+                }
+                _ => lines.push((span.y, span.text)),
+            }
+        }
+        lines.into_iter().map(|(_, text)| text).collect()
+    }
+
+    #[test]
+    fn letters_set_apart_evenly_are_words_still() {
+        for room in [0.1, 0.15, 0.2, 0.3] {
+            for stretch in [0.0, 0.35] {
+                let mut spans =
+                    letter_spaced("leave the building by the stair", 700.0, room, stretch);
+                // Too short to show its own room, and held to the page's.
+                spans.extend(letter_spaced("at once", 680.0, room, stretch));
+                assert_eq!(
+                    line_texts(spans),
+                    ["leave the building by the stair", "at once"],
+                    "{room} {stretch}"
+                );
+            }
+        }
+    }
+
+    /// What stands evenly apart without a word gap between, or with signs between, is no text set
+    /// with room after its letters.
+    #[test]
+    fn single_letters_and_formulas_stay_apart() {
+        let drawn = |spans: Vec<TextSpan>| coalesce_runs(spans).len();
+        assert_eq!(drawn(letter_spaced("abcdefgh", 700.0, 0.3, 0.0)), 8);
+        assert_eq!(
+            drawn(letter_spaced("a=b+c-d=e+f-g=h", 700.0, 0.28, 0.0)),
+            15
+        );
+        // Scripts between the letters.
+        let mut product = letter_spaced("abcd efgh ijkm", 700.0, 0.3, 0.0);
+        let scripts: Vec<TextSpan> = product
+            .iter()
+            .map(|s| TextSpan {
+                font_size: 7.0,
+                width: 2.5,
+                x: s.x + s.width,
+                y: 698.0,
+                ..s.clone()
+            })
+            .collect();
+        product.extend(scripts);
+        assert_eq!(drawn(product), 24);
     }
 
     /// A page number drawn a digit at a time is one, on its own or set apart from the title of
