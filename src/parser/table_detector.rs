@@ -423,6 +423,7 @@ impl TableDetector {
 
         for table in &mut detected_tables {
             take_in_head_and_sums(table, &rows, &mut used_span_indices);
+            self.divide_figures(table);
         }
 
         // Return unused spans
@@ -1277,6 +1278,36 @@ impl TableDetector {
         table.column_widths = Some(widths);
 
         table
+    }
+
+    /// Divide each column of `table` that holds several columns of figures into them.
+    ///
+    /// Figures set flush right begin at no common place, so the columns found by where their text
+    /// begins may hold two of them or more. The stretches of the line they fill, row after row, have
+    /// them ([`columns_of_figures`](super::lattice::columns_of_figures)).
+    fn divide_figures(&self, table: &mut DetectedTable) {
+        let mut starts = Vec::new();
+        for c in 0..table.columns.len() {
+            let lines: Vec<Vec<Run>> = table
+                .rows
+                .iter()
+                .map(|row| {
+                    let mut line = row.clone();
+                    line.spans.retain(|s| {
+                        !s.text.trim().is_empty()
+                            && self.find_column_for_span(s.x, &table.columns, table.right_x) == c
+                    });
+                    super::lattice::with_units(inked_runs_of(&line))
+                })
+                .filter(|line| !line.is_empty())
+                .collect();
+            for boundary in super::lattice::columns_of_figures(&lines) {
+                let past = lines.iter().flatten().map(|run| run.left);
+                starts.extend(past.filter(|&x| x > boundary).min_by(f32::total_cmp));
+            }
+        }
+        table.columns.extend(starts);
+        table.columns.sort_by(f32::total_cmp);
     }
 
     /// Find which column a span belongs to based on its X position.
@@ -2937,6 +2968,7 @@ fn separated_runs(row: &TableRowData) -> usize {
 }
 
 /// A run of text in a row: where it starts and ends, and what it says.
+#[derive(PartialEq)]
 pub(super) struct Run {
     pub(super) left: f32,
     pub(super) right: f32,
@@ -2945,11 +2977,21 @@ pub(super) struct Run {
 
 /// The runs of text [`separated_runs`] counts, from left to right.
 pub(super) fn runs_of(row: &TableRowData) -> Vec<Run> {
+    runs_ending(row, |span| span.x + span.width)
+}
+
+/// The runs of a row of a table: a space drawn after a figure is no part of it, and does not bring
+/// it nearer to the next.
+pub(super) fn inked_runs_of(row: &TableRowData) -> Vec<Run> {
+    runs_ending(row, |span| span.ink_extent().1)
+}
+
+fn runs_ending(row: &TableRowData, end_of: impl Fn(&TextSpan) -> f32) -> Vec<Run> {
     let mut spans: Vec<&TextSpan> = row.spans.iter().collect();
     spans.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
     let mut runs: Vec<Run> = Vec::new();
     for span in spans {
-        let end = span.x + span.width;
+        let end = end_of(span);
         match runs.last_mut() {
             Some(run) if span.x - run.right <= span.font_size * CELL_GAP_EM => {
                 run.right = run.right.max(end);
@@ -3573,6 +3615,42 @@ mod tests {
 
     /// The sums and the terms under a table fill few of its columns: counted among its rows they
     /// made the whole region no grid, and its amounts were read as a column of text of their own.
+    /// Figures flush right begin at no common place; what one column found by its beginnings holds
+    /// of them, line after line over the same stretches, is as many columns.
+    #[test]
+    fn figures_flush_right_in_one_column_are_columns() {
+        let mut spans = Vec::new();
+        for (n, (a, b)) in [
+            ("7", "1,218"),
+            ("115", "381"),
+            ("9,741", "10,467"),
+            ("28", "4"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = 700.0 - 14.0 * n as f32;
+            spans.push(set_at("Name", 60.0, y));
+            spans.push(ending_at(a, 200.0, y));
+            spans.push(ending_at(b, 250.0, y));
+        }
+        let detector = TableDetector::new();
+        let mut table = DetectedTable {
+            top_y: 710.0,
+            bottom_y: 650.0,
+            left_x: 60.0,
+            right_x: 250.0,
+            columns: vec![60.0, 170.0],
+            rows: group_into_rows(&spans, 0.3),
+            confidence: 1.0,
+        };
+        detector.divide_figures(&mut table);
+        assert_eq!(table.columns.len(), 3, "{:?}", table.columns);
+        let model = detector.to_table_model(&table);
+        assert_eq!(model.rows[2].cells[1].plain_text(), "9,741");
+        assert_eq!(model.rows[3].cells[2].plain_text(), "4");
+    }
+
     #[test]
     fn a_table_without_rules_keeps_its_sums_and_leaves_the_list_under_it() {
         for items in 3..=5 {

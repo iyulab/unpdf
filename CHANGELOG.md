@@ -28,6 +28,8 @@
   having their middle at one place, which the words of a line do not.
 - **Figures side by side under one ruled heading are columns of their own.** Where the rules part the groups of a table and not the
   columns in them -- `Min`, `Typ` and `Max` under each part's name -- the figures of a line were one cell, `2.7 3 3.4`.
+- **Figures set flush right have their columns in a table without rules too**, and in a ruled one a few lines of another make
+  over them -- years, group names -- do not hide them.
 - **A list whose second column is centred or set flush right is a table.** Columns were found by where their text begins, and the
   text of such a column begins at no common place: a list of companies and where each is registered came out as one paragraph.
 - **The names of columns set over several lines are one row.** In a table without rules each line of its header was a row:

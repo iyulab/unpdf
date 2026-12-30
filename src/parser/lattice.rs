@@ -13,7 +13,7 @@
 
 use super::column_text::ColumnText;
 use super::layout::{TextLine, TextSpan};
-use super::table_detector::{group_into_rows, is_figure, runs_of, Run};
+use super::table_detector::{group_into_rows, inked_runs_of, is_figure, Run};
 use super::vector_graphics::GraphicsLine;
 use crate::model::{Table, TableCell, TableRow};
 
@@ -1028,7 +1028,7 @@ pub(crate) fn with_unruled_columns(grid: &LatticeGrid, spans: &[TextSpan]) -> La
             .collect();
         let lines: Vec<Vec<Run>> = group_into_rows(&column, CELL_LINE_TOLERANCE)
             .iter()
-            .map(|line| with_units(runs_of(line)))
+            .map(|line| with_units(inked_runs_of(line)))
             .collect();
         col_bounds.extend(columns_of_figures(&lines));
         col_bounds.push(grid.col_bounds[c + 1]);
@@ -1041,7 +1041,7 @@ pub(crate) fn with_unruled_columns(grid: &LatticeGrid, spans: &[TextSpan]) -> La
 
 /// `runs` with a currency sign, a per cent sign or a closing bracket set at the edge of its column
 /// joined to the figure it belongs to.
-fn with_units(runs: Vec<Run>) -> Vec<Run> {
+pub(super) fn with_units(runs: Vec<Run>) -> Vec<Run> {
     let mut joined: Vec<Run> = Vec::new();
     for run in runs {
         let follows = matches!(run.text.as_str(), "%" | ")" | ")%" | "%)");
@@ -1065,13 +1065,35 @@ fn with_units(runs: Vec<Run>) -> Vec<Run> {
 /// [`UNRULED_ROW_MIN_LINES`] lines or more and half of the column's, and to fill the columns they
 /// make ([`UNRULED_ROW_MIN_FILL`]). A label over a column may be wider than its figures: the
 /// boundary keeps clear of it where it can, since a cell's text is placed by where it starts.
-fn columns_of_figures(lines: &[Vec<Run>]) -> Vec<f32> {
+pub(super) fn columns_of_figures(lines: &[Vec<Run>]) -> Vec<f32> {
     let is_value = |run: &Run| is_figure(&run.text) || matches!(&*run.text, "-" | "–" | "—");
     let is_record = |line: &&Vec<Run>| {
         let values = line.iter().filter(|run| is_value(run)).count();
         values >= 2 && values * 2 >= line.len()
     };
     let records: Vec<&Vec<Run>> = lines.iter().filter(is_record).collect();
+    let boundaries = boundaries_between(&records, lines);
+    if !boundaries.is_empty() {
+        return boundaries;
+    }
+    // A few lines of another make -- the years over the figures -- have columns of their own.
+    let alike = |n: usize| records.iter().filter(|line| line.len() == n).count();
+    let Some(most) = records
+        .iter()
+        .map(|line| line.len())
+        .max_by_key(|&n| alike(n))
+    else {
+        return boundaries;
+    };
+    let (alike, other): (Vec<&Vec<Run>>, _) = records.iter().partition(|l| l.len() == most);
+    if other.is_empty() {
+        return boundaries;
+    }
+    boundaries_between(&alike, lines)
+}
+
+/// The boundaries between the columns `records`, some of the `lines` of a ruled column, make.
+fn boundaries_between(records: &[&Vec<Run>], lines: &[Vec<Run>]) -> Vec<f32> {
     if records.len() < UNRULED_ROW_MIN_LINES || records.len() * 2 < lines.len() {
         return Vec::new();
     }
@@ -1097,7 +1119,11 @@ fn columns_of_figures(lines: &[Vec<Run>]) -> Vec<f32> {
 
     // The columns with the labels that stand over one of them alone.
     let mut with_labels: Vec<(f32, f32)> = columns.iter().map(|c| (c.0, c.1)).collect();
-    for run in lines.iter().filter(|line| !is_record(line)).flatten() {
+    for run in lines
+        .iter()
+        .filter(|line| !records.contains(line))
+        .flatten()
+    {
         let mut over = columns
             .iter()
             .enumerate()
@@ -2452,6 +2478,21 @@ mod tests {
         assert_eq!(found.len(), 5, "{found:?}");
         assert!(found[2] > 180.0 && found[2] < 222.0, "{found:?}");
         assert!(found[3] > 245.0 && found[3] < 280.0, "{found:?}");
+    }
+
+    /// The columns are those of most of the lines: a few of another make over them are not asked.
+    #[test]
+    fn a_few_lines_of_more_figures_do_not_hide_the_columns_of_the_rest() {
+        let years: &[(&str, f32)] = &[
+            ("2021", 155.0),
+            ("2022", 205.0),
+            ("2023", 255.0),
+            ("2024", 305.0),
+        ];
+        let rates: &[(&str, f32)] = &[("1.2607", 230.0), ("1.1458", 280.0)];
+        let found = divided(&[years, years, rates, rates, rates, rates, rates]);
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found[2] >= 260.0 && found[2] <= 280.0, "{found:?}");
     }
 
     /// A figure and its unit, its grade or the words after its number are one cell, and so are
