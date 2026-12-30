@@ -13,7 +13,7 @@
 
 use super::column_text::ColumnText;
 use super::layout::{TextLine, TextSpan};
-use super::table_detector::group_into_rows;
+use super::table_detector::{group_into_rows, is_figure, runs_of, Run};
 use super::vector_graphics::GraphicsLine;
 use crate::model::{Table, TableCell, TableRow};
 
@@ -1002,6 +1002,126 @@ fn stands_apart(line: &[TextSpan]) -> bool {
     pieces
         .windows(2)
         .any(|w| !goes_on(std::slice::from_ref(w[0]), std::slice::from_ref(w[1])))
+}
+
+/// `grid` with each column that holds several columns of figures divided into them.
+///
+/// Rules often part the groups of a table and not the columns of a group: `Min | Typ | Max`
+/// under one name, the plans under `Female` and those under `Male`. Read as one cell, the figures
+/// of a line run together. The text has the columns: line after line sets its figures over the
+/// same stretches of the line, with the same stretches left empty between them
+/// ([`columns_of_figures`]).
+pub(crate) fn with_unruled_columns(grid: &LatticeGrid, spans: &[TextSpan]) -> LatticeGrid {
+    let inside: Vec<TextSpan> = spans
+        .iter()
+        .filter(|s| !s.text.trim().is_empty())
+        .filter(|s| s.y <= grid.top_y && s.y >= grid.bottom_y)
+        .cloned()
+        .collect();
+    // A box round preformatted lines is a listing, and the figures in them its own. The numbers
+    // of its lines may be in the face of the text.
+    let preformatted = inside.iter().filter(|s| s.is_monospace).count();
+    if grid.column_count() < 2 && preformatted * 2 > inside.len() {
+        return grid.clone();
+    }
+    let mut col_bounds = vec![grid.left_x];
+    for c in 0..grid.column_count() {
+        let column: Vec<TextSpan> = inside
+            .iter()
+            .filter(|s| bin_index(&grid.col_bounds, s.x) == Some(c))
+            .cloned()
+            .collect();
+        let lines: Vec<Vec<Run>> = group_into_rows(&column, CELL_LINE_TOLERANCE)
+            .iter()
+            .map(|line| with_units(runs_of(line)))
+            .collect();
+        col_bounds.extend(columns_of_figures(&lines));
+        col_bounds.push(grid.col_bounds[c + 1]);
+    }
+    LatticeGrid {
+        col_bounds,
+        ..grid.clone()
+    }
+}
+
+/// `runs` with a currency sign, a per cent sign or a closing bracket set at the edge of its column
+/// joined to the figure it belongs to.
+fn with_units(runs: Vec<Run>) -> Vec<Run> {
+    let mut joined: Vec<Run> = Vec::new();
+    for run in runs {
+        let follows = matches!(run.text.as_str(), "%" | ")" | ")%" | "%)");
+        match joined.last_mut() {
+            Some(last) if follows || matches!(last.text.as_str(), "$" | "€" | "£" | "¥" | "($") =>
+            {
+                last.right = last.right.max(run.right);
+                last.text.push_str(&run.text);
+            }
+            _ => joined.push(run),
+        }
+    }
+    joined
+}
+
+/// Where the text of one ruled column, line by line, parts into columns of figures of its own:
+/// the boundaries between them, none when it is one column.
+///
+/// The records are the lines of two figures or more, and half of their runs are figures at least:
+/// one figure with a word beside it -- `3 places`, `24 d`, `1. Term` -- is one cell. They have to be
+/// [`UNRULED_ROW_MIN_LINES`] lines or more and half of the column's, and to fill the columns they
+/// make ([`UNRULED_ROW_MIN_FILL`]). A label over a column may be wider than its figures: the
+/// boundary keeps clear of it where it can, since a cell's text is placed by where it starts.
+fn columns_of_figures(lines: &[Vec<Run>]) -> Vec<f32> {
+    let is_value = |run: &Run| is_figure(&run.text) || matches!(&*run.text, "-" | "–" | "—");
+    let is_record = |line: &&Vec<Run>| {
+        let values = line.iter().filter(|run| is_value(run)).count();
+        values >= 2 && values * 2 >= line.len()
+    };
+    let records: Vec<&Vec<Run>> = lines.iter().filter(is_record).collect();
+    if records.len() < UNRULED_ROW_MIN_LINES || records.len() * 2 < lines.len() {
+        return Vec::new();
+    }
+    let mut runs: Vec<&Run> = records.iter().flat_map(|line| line.iter()).collect();
+    runs.sort_by(|a, b| a.left.total_cmp(&b.left));
+    // What the runs over one another cover, and how many they are.
+    let mut columns: Vec<(f32, f32, usize)> = Vec::new();
+    for run in &runs {
+        match columns.last_mut() {
+            Some((_, right, count)) if run.left <= *right => {
+                *right = right.max(run.right);
+                *count += 1;
+            }
+            _ => columns.push((run.left, run.right, 1)),
+        }
+    }
+    let places = (records.len() * columns.len()) as f32;
+    if columns.iter().any(|&(_, _, count)| count < 2)
+        || (runs.len() as f32) < places * UNRULED_ROW_MIN_FILL
+    {
+        return Vec::new();
+    }
+
+    // The columns with the labels that stand over one of them alone.
+    let mut with_labels: Vec<(f32, f32)> = columns.iter().map(|c| (c.0, c.1)).collect();
+    for run in lines.iter().filter(|line| !is_record(line)).flatten() {
+        let mut over = columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| run.left < c.1 && run.right > c.0);
+        if let (Some((n, _)), None) = (over.next(), over.next()) {
+            with_labels[n].0 = with_labels[n].0.min(run.left);
+            with_labels[n].1 = with_labels[n].1.max(run.right);
+        }
+    }
+    (1..columns.len())
+        .map(|n| {
+            let (left, right) = (with_labels[n - 1].1, with_labels[n].0);
+            if left < right {
+                (left + right) / 2.0
+            } else {
+                (columns[n - 1].1 + columns[n].0) / 2.0
+            }
+        })
+        .collect()
 }
 
 /// `grid` with each body row that holds several records divided into the rows its text sets.
@@ -2296,6 +2416,65 @@ mod tests {
     /// An article's columns of running text inside a frame fill every column on every line,
     /// one line spacing for all of them -- but each column's lines are prose, not entries: the
     /// body stays one row, each column read down as one cell.
+    /// The boundaries [`with_unruled_columns`] finds in the second of two ruled columns whose
+    /// lines hold `lines`, each a text and where it starts, five points a character.
+    fn divided(lines: &[&[(&str, f32)]]) -> Vec<f32> {
+        let grid = LatticeGrid {
+            top_y: 700.0,
+            bottom_y: 500.0,
+            left_x: 50.0,
+            right_x: 400.0,
+            row_bounds: vec![700.0, 500.0],
+            col_bounds: vec![50.0, 150.0, 400.0],
+            rules: Vec::new(),
+        };
+        let spans: Vec<TextSpan> = lines
+            .iter()
+            .enumerate()
+            .flat_map(|(n, line)| {
+                let y = 680.0 - 14.0 * n as f32;
+                let name = std::iter::once(("Name", 55.0));
+                name.chain(line.iter().copied()).map(move |(text, x)| {
+                    let mut s = span(text, x, y);
+                    s.width = 5.0 * text.chars().count() as f32;
+                    s
+                })
+            })
+            .collect();
+        with_unruled_columns(&grid, &spans).col_bounds
+    }
+
+    /// `Min | Typ | Max` under one name, with rules round the three of them only.
+    #[test]
+    fn figures_side_by_side_in_a_ruled_column_are_columns() {
+        let found = divided(&[
+            &[("LTC2228", 210.0)],
+            &[("MIN", 162.0), ("TYP", 222.0), ("MAX", 282.0)],
+            &[("2.7", 160.0), ("3", 225.0), ("3.4", 280.0)],
+            &[("0.5", 160.0), ("3", 225.0), ("3.6", 280.0)],
+            &[("$", 150.0), ("68.3", 160.0), ("80", 225.0), ("%", 240.0)],
+        ]);
+        assert_eq!(found.len(), 5, "{found:?}");
+        assert!(found[2] > 180.0 && found[2] < 222.0, "{found:?}");
+        assert!(found[3] > 245.0 && found[3] < 280.0, "{found:?}");
+    }
+
+    /// A figure and its unit, its grade or the words after its number are one cell, and so are
+    /// words side by side.
+    #[test]
+    fn one_figure_a_line_in_a_ruled_column_is_one_cell() {
+        let whole = vec![50.0, 150.0, 400.0];
+        for unit in ["places", "d", "Term"] {
+            let line: &[(&str, f32)] = &[("3", 160.0), (unit, 180.0)];
+            assert_eq!(divided(&[line; 5]), whole, "{unit}");
+        }
+        let words: &[(&str, f32)] = &[("Owner", 160.0), ("Extended", 220.0)];
+        assert_eq!(divided(&[words; 5]), whole);
+        // Two lines are too few to tell.
+        let figures: &[(&str, f32)] = &[("2.7", 160.0), ("3.4", 220.0)];
+        assert_eq!(divided(&[figures; 2]), whole);
+    }
+
     #[test]
     fn columns_of_prose_in_a_frame_are_not_divided_into_records() {
         let grid = &infer_grids(&header_and_body_lines(), &LatticeConfig::default())[0];

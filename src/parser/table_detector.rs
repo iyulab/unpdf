@@ -2785,14 +2785,14 @@ fn separated_runs(row: &TableRowData) -> usize {
 }
 
 /// A run of text in a row: where it starts and ends, and what it says.
-struct Run {
-    left: f32,
-    right: f32,
-    text: String,
+pub(super) struct Run {
+    pub(super) left: f32,
+    pub(super) right: f32,
+    pub(super) text: String,
 }
 
 /// The runs of text [`separated_runs`] counts, from left to right.
-fn runs_of(row: &TableRowData) -> Vec<Run> {
+pub(super) fn runs_of(row: &TableRowData) -> Vec<Run> {
     let mut spans: Vec<&TextSpan> = row.spans.iter().collect();
     spans.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
     let mut runs: Vec<Run> = Vec::new();
@@ -2816,7 +2816,7 @@ fn runs_of(row: &TableRowData) -> Vec<Run> {
 
 /// Whether a cell holds a figure and nothing else: digits with their separators, sign, currency
 /// or per cent sign.
-fn is_figure(text: &str) -> bool {
+pub(super) fn is_figure(text: &str) -> bool {
     text.chars().any(|c| c.is_ascii_digit())
         && text.chars().all(|c| {
             c.is_ascii_digit() || c.is_whitespace() || ",.'-−()+%$€£¥₩￦원円元".contains(c)

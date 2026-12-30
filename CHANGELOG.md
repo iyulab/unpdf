@@ -20,6 +20,8 @@
 - **A table without rules may have any number of columns.** Nine columns or more were written as lines of text, however well
   the rows filled them. A wide table is now told by its rows filling the columns and by the cells of a column beginning, ending or
   having their middle at one place, which the words of a line do not.
+- **Figures side by side under one ruled heading are columns of their own.** Where the rules part the groups of a table and not the
+  columns in them -- `Min`, `Typ` and `Max` under each part's name -- the figures of a line were one cell, `2.7 3 3.4`.
 
 ## 0.68.0 — 2026-12-30
 

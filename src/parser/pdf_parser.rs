@@ -1243,6 +1243,7 @@ fn extract_page_with_tables_fn(
     let mut table_rows: Vec<super::xycut::Block> = Vec::new();
     for grid in &lattice_grids {
         let grid = &super::lattice::with_header_above(grid, &spans);
+        let grid = &super::lattice::with_unruled_columns(grid, &spans);
         let grid = &super::lattice::with_unruled_rows(grid, &spans);
         if let Some((table, consumed)) = super::lattice::build_table(grid, &spans) {
             // Rules that hold hardly any cell of text are a frame round text, not a table: the
