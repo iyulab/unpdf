@@ -1240,7 +1240,67 @@ fn holds_records(grid: &LatticeGrid, lines: &[super::table_detector::TableRowDat
             })
         })
         .collect();
-    !super::ruled_rows::reads_as_prose(&column_lines.iter().collect::<Vec<_>>())
+    !wraps_in_every_column(grid, lines)
+        && !super::ruled_rows::reads_as_prose(&column_lines.iter().collect::<Vec<_>>())
+}
+
+/// Whether the `lines` of one row of `grid` are its cells' text broken to the cells' widths: in
+/// every column, the word that opens a line had no room left at the end of the line before.
+///
+/// An entry of a record ends where it ends, mostly with room to spare. A column of figures alone
+/// is entries however full its cells are.
+fn wraps_in_every_column(
+    grid: &LatticeGrid,
+    lines: &[super::table_detector::TableRowData],
+) -> bool {
+    /// How far short of the room left, in ems, a word may come and still not have fitted: the
+    /// width of a word is reckoned from its line's.
+    const ROOM_EM: f32 = 0.25;
+
+    let mut broken = false;
+    for c in 0..grid.column_count() {
+        // Each line of the column: its ink, its size, and the width of the word that opens it.
+        let mut column: Vec<(f32, f32, f32, f32)> = Vec::new();
+        let mut figures = true;
+        for line in lines {
+            let inside: Vec<&TextSpan> = line
+                .spans
+                .iter()
+                .filter(|s| bin_index(&grid.col_bounds, s.x) == Some(c))
+                .collect();
+            let Some(first) = inside.iter().min_by(|a, b| a.x.total_cmp(&b.x)) else {
+                continue;
+            };
+            let (left, first_right) = first.ink_extent();
+            let right = inside.iter().map(|s| s.ink_extent().1).fold(left, f32::max);
+            let text = first.text.trim();
+            let word = text.split_whitespace().next().unwrap_or(text);
+            let share = word.chars().count() as f32 / text.chars().count().max(1) as f32;
+            figures &= inside.iter().all(|s| is_figure(s.text.trim()));
+            column.push((left, right, first.font_size, (first_right - left) * share));
+        }
+        if column.is_empty() {
+            continue;
+        }
+        if figures {
+            return false;
+        }
+        let (from, to) = (grid.col_bounds[c], grid.col_bounds[c + 1]);
+        let padding = column
+            .iter()
+            .map(|&(left, right, ..)| (left - from).min(to - right))
+            .fold(f32::MAX, f32::min)
+            .max(0.0);
+        let measure = to - from - 2.0 * padding;
+        for pair in column.windows(2) {
+            let (left, right, em, _) = pair[0];
+            if pair[1].3 + em * ROOM_EM < measure - (right - left) {
+                return false;
+            }
+            broken = true;
+        }
+    }
+    broken
 }
 
 /// Whether the `lines` of one row of `grid` each give a figure for what they name: `1 - 10` over
@@ -2581,6 +2641,35 @@ mod tests {
         }
         let divided = with_unruled_rows(grid, &spans);
         assert_eq!(divided.row_count(), grid.row_count());
+    }
+
+    /// Cells that all wrap, over as many lines each, are one row: no line had room left for the
+    /// word that opens the next. Entries that leave room, and figures, are rows of their own.
+    #[test]
+    fn a_body_row_whose_cells_all_wrap_stays_one_row() {
+        let grid = &infer_grids(&header_and_body_lines(), &LatticeConfig::default())[0];
+        let body = |cell: &dyn Fn(usize, usize) -> (&'static str, f32)| {
+            let mut spans = Vec::new();
+            for c in 0..3 {
+                for line in 0..3 {
+                    let (text, width) = cell(c, line);
+                    let (x, y) = (55.0 + c as f32 * 100.0, 270.0 - line as f32 * 12.0);
+                    let mut s = span(text, x, y);
+                    s.width = width;
+                    spans.push(s);
+                }
+            }
+            with_unruled_rows(grid, &spans).row_count()
+        };
+        let wrapped = |_, line| [("Change the", 80.0), ("lamp and", 75.0), ("note it", 40.0)][line];
+        assert_eq!(body(&wrapped), grid.row_count());
+        let entries = |_, line| [("Lamp", 30.0), ("Pump", 32.0), ("Valve", 31.0)][line];
+        assert_eq!(body(&entries), grid.row_count() + 2);
+        let figures = |c, line| match c {
+            2 => [("1,250", 88.0), ("1,318", 88.0), ("1,932", 88.0)][line],
+            _ => wrapped(c, line),
+        };
+        assert_eq!(body(&figures), grid.row_count() + 2);
     }
 
     /// A body row whose one cell wraps over several lines beside cells of one line is one row.
