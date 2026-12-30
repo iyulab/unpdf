@@ -205,6 +205,9 @@ pub(super) fn is_monospaced_line(line: &TextLine) -> bool {
     spans.next().is_some_and(|s| s.is_monospace) && spans.all(|s| s.is_monospace)
 }
 
+/// Preformatted lines this close, in ems, are lines of one listing.
+const LISTING_PITCH_EM: f32 = 1.5;
+
 /// The share of a page's text that fixed-pitch runs must carry for the page to be typewritten.
 const TYPEWRITTEN_SHARE: f32 = 0.9;
 
@@ -3511,6 +3514,21 @@ impl<'a> LayoutAnalyzer<'a> {
                     .iter()
                     .any(|t| t.parts(&places[upper], &places[lower]))
         };
+        // Whether each line is one of a run of preformatted lines: a keyword in bold on a line of
+        // its own ("end", "return") titles nothing.
+        let code: Vec<bool> = lines.iter().map(is_monospaced_line).collect();
+        let in_a_listing: Vec<bool> = (0..lines.len())
+            .map(|i| {
+                let next_to = |j: usize| {
+                    let apart = (ys[i] - ys[j]).abs();
+                    code[j]
+                        && (sizes[i] - sizes[j]).abs() < 0.5
+                        && apart > 0.0
+                        && apart <= sizes[i] * LISTING_PITCH_EM
+                };
+                code[i] && (i > 0 && next_to(i - 1) || i + 1 < ys.len() && next_to(i + 1))
+            })
+            .collect();
         // Whether each line, once reached, was made a heading: a bold line under a larger heading
         // is a heading's heading-chain, not a bold neighbour.
         let mut titled = vec![false; lines.len()];
@@ -3528,7 +3546,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 continue;
             }
             // What is filled in or stamped on a page titles nothing on it, however large.
-            if only_annotations(&line.spans) {
+            if only_annotations(&line.spans) || in_a_listing[i] {
                 continue;
             }
 
@@ -8745,6 +8763,22 @@ mod tests {
             assert!(result[1].is_heading, "{title:?}");
             assert_eq!(result[1].heading_level, 3, "{title:?}");
         }
+    }
+
+    /// A keyword in bold on a line of its own among lines of code is code.
+    #[test]
+    fn a_bold_line_of_a_listing_titles_nothing() {
+        let stats = body_12pt_stats(&[20.0]);
+        let mut lines = vec![
+            line_at("  call it", 100.0, 12.0, "Courier"),
+            line_at("end", 86.0, 12.0, "Courier-Bold"),
+            line_at("Body text after it.", 60.0, 12.0, "Helvetica"),
+        ];
+        for line in &mut lines[..2] {
+            line.spans[0].is_monospace = true;
+        }
+        let result = LayoutAnalyzer::detect_headings(&stats, lines);
+        assert!(!result[1].is_heading);
     }
 
     /// What a bold run-in title is not: a sentence, a line among bold lines (names, a bold

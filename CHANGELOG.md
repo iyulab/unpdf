@@ -7,6 +7,12 @@
 - **A word broken at the end of a line is joined whichever hyphen the font has.** Fonts name their hyphen `-`, U+2010 or
   U+2011, and only the first was known: `applica‑ tion` came out in two pieces. The others now also mark list items, page numbers
   and negative figures as `-` does.
+- **A listing with numbered lines is a block of code, without the numbers.** The numbers and the lines came out as two columns
+  of a table, or ran together in a paragraph (`1 make 2 make install`), and the title under a listing could end up in the
+  table with it. A listing whose lines are numbered in the text's face is now taken whole, its empty lines, indentation and
+  columns as printed. A line too long for the page goes on in the next, as on the page.
+- **Code in a box is no table of one column**, each line of it on a band of shade of its own or not.
+- **A keyword in bold on a line of its own among lines of code is no heading.**
 
 ## 0.68.0 — 2026-12-30
 

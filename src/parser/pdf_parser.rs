@@ -598,18 +598,18 @@ fn is_code_block(block: &super::layout::TextBlock) -> bool {
     !block.lines.is_empty() && block.lines.iter().all(super::layout::is_monospaced_line)
 }
 
+/// Note of the links in `spans` that their text goes where no link can: into code.
+fn mark_links_incomplete<'a>(spans: impl IntoIterator<Item = &'a super::layout::TextSpan>) {
+    for link in spans.into_iter().flat_map(|span| &span.links) {
+        link.value.target.mark_incomplete();
+    }
+}
+
 /// `block`'s lines as a [`Block::Code`]: each line's text, indented by the spaces its offset
 /// from the block's left edge amounts to at the line's own character width, with blank lines
 /// where a gap of more than a line pitch (at most two) stood between two lines.
 fn code_block(block: &super::layout::TextBlock) -> Block {
-    for link in block
-        .lines
-        .iter()
-        .flat_map(|line| &line.spans)
-        .flat_map(|span| &span.links)
-    {
-        link.value.target.mark_incomplete();
-    }
+    mark_links_incomplete(block.lines.iter().flat_map(|line| &line.spans));
     let lines = &block.lines;
     let left = lines
         .iter()
@@ -765,6 +765,22 @@ fn is_mostly_empty(table: &crate::model::Table) -> bool {
     !linked && !header_named && (filled as f32) < MIN_FILLED_CELLS * cells.len() as f32
 }
 
+/// Whether the rules of `table` hold a program listing and not a table: the text in it, `held`, is
+/// all in a fixed-pitch face and all in one of its columns.
+fn is_boxed_listing<'a>(
+    table: &crate::model::Table,
+    mut held: impl Iterator<Item = &'a super::layout::TextSpan>,
+) -> bool {
+    let mut filled = table.rows.iter().flat_map(|row| {
+        let cells = row.cells.iter().enumerate();
+        cells.filter(|(_, cell)| !cell.is_empty()).map(|(at, _)| at)
+    });
+    let column = filled.next();
+    column.is_some()
+        && filled.all(|at| Some(at) == column)
+        && held.all(|span| span.is_monospace || span.text.trim().is_empty())
+}
+
 /// `table` as the page's element: the table, or -- when it is mostly empty -- its rows as
 /// lines of text, each with its cells' text and nothing left out, as the rows of a table too
 /// uncertain to keep are written.
@@ -873,6 +889,15 @@ struct Extent {
 }
 
 impl Extent {
+    fn of_listing(listing: &super::listing::Listing) -> Self {
+        Extent {
+            top: listing.top,
+            bottom: listing.bottom,
+            left: listing.left,
+            right: listing.right,
+        }
+    }
+
     fn of_block(block: &super::layout::TextBlock) -> Self {
         let top = block
             .lines
@@ -1171,8 +1196,12 @@ fn extract_page_with_tables_fn(
     // in margins don't end up as spurious table rows or body paragraphs.
     let drawn: Vec<_> = rulings.grids.iter().chain(&rulings.strips).collect();
     let numbers_in_cells = analyzer.filter_spans_around_grids(&mut spans, page_num, &drawn);
+    // Listings, before their numbers and lines read as columns.
+    let in_cells = spans.split_off(spans.len() - numbers_in_cells);
+    let listings = super::listing::take_listings(&mut spans, &rulings.grids);
+    spans.extend(in_cells);
 
-    if spans.is_empty() {
+    if spans.is_empty() && listings.is_empty() {
         return Ok(Default::default());
     }
 
@@ -1224,6 +1253,11 @@ fn extract_page_with_tables_fn(
                     "Ruled grid at y={} holds hardly any cell of text -- left to the page's text",
                     grid.top_y
                 );
+                continue;
+            }
+            // One column of preformatted lines is a listing in a box, each line of it perhaps on a
+            // band of its own shade.
+            if is_boxed_listing(&table, consumed.iter().map(|&i| &spans[i])) {
                 continue;
             }
             let extent = Extent {
@@ -1279,17 +1313,23 @@ fn extract_page_with_tables_fn(
         .iter()
         .map(|(extent, _)| extent)
         .chain(ruled_lines.iter().map(|(extent, _)| extent))
+        .copied()
+        .chain(listings.iter().map(Extent::of_listing))
         .filter(|at| !spans.iter().any(|s| s.y < at.top && s.y > at.bottom))
         .map(|at| (at.top + at.bottom) / 2.0)
         .collect();
-    let (detected_tables, remaining_spans) = table_detector.detect_around(spans.clone(), &cuts);
+    let (detected_tables, remaining_spans) = table_detector.detect_around(spans, &cuts);
 
     let mut blocks: Vec<MarkedBlock> = Vec::new();
     // The page's text, and which piece of it each block is.
     let mut text_blocks: Vec<super::layout::TextBlock> = Vec::new();
     let mut sources: Vec<Option<usize>> = Vec::new();
 
-    if !lattice_tables.is_empty() || !ruled_lines.is_empty() || !detected_tables.is_empty() {
+    if !lattice_tables.is_empty()
+        || !ruled_lines.is_empty()
+        || !detected_tables.is_empty()
+        || !listings.is_empty()
+    {
         log::debug!(
             "Detected {} lattice + {} stream tables on page {}",
             lattice_tables.len(),
@@ -1311,6 +1351,22 @@ fn extract_page_with_tables_fn(
         tables.extend(ruled_lines.into_iter().map(|(at, line)| (at, vec![line])));
         for (extent, table) in lattice_tables {
             tables.push((extent, table_elements(extent.top, table)));
+        }
+        // A listing stands in the text as a table does.
+        for listing in listings {
+            let extent = Extent::of_listing(&listing);
+            taken.push(extent.taken_table(true, &[]));
+            mark_links_incomplete(&listing.spans);
+            let code = Element {
+                heading: None,
+                y: extent.top,
+                single_line: false,
+                block: Block::Code {
+                    content: listing.content,
+                },
+                source: None,
+            };
+            tables.push((extent, vec![code]));
         }
 
         const TABLE_CONFIDENCE_THRESHOLD: f32 = 0.4;

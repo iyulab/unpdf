@@ -299,3 +299,62 @@ fn fixed_pitch_among_proportional_text_still_sets_a_run_apart() {
         "{md}"
     );
 }
+
+/// Lines 1 to 4 of a listing down from 700, numbered in Helvetica, each on a band of shade; the
+/// second is empty and what lines up in the others would make two columns.
+fn numbered_listing(numbers: bool) -> String {
+    let lines = [
+        ("1", "let a:   int  = 1;"),
+        ("2", ""),
+        ("3", "let bc:  long = 2;"),
+        ("4", "let def: byte = 3;"),
+    ];
+    let mut content = String::new();
+    for (i, (number, line)) in lines.iter().enumerate() {
+        let y = 700 - 12 * i;
+        content += &format!("0.95 g 90 {} 300 12 re f 0 g\n", y - 3);
+        if numbers {
+            content += &format!("BT /F1 10 Tf 76 {y} Td ({number}) Tj ET\n");
+        }
+        // Each word shown by itself, as a typesetter colours them.
+        for (at, word) in line.split(' ').enumerate().filter(|(_, w)| !w.is_empty()) {
+            let before: usize = line.split(' ').take(at).map(|w| w.len() + 1).sum();
+            let x = 92 + 6 * before;
+            content += &format!("BT /F2 10 Tf {x} {y} Td ({word}) Tj ET\n");
+        }
+    }
+    content
+}
+
+/// The numbers of a listing's lines are the page's, not the program's; what they count is one
+/// block of code, empty lines and columns as they are, and no table. The title under it is no
+/// part of it.
+#[test]
+fn a_listing_with_numbered_lines_is_code_without_the_numbers() {
+    let mut content = b"BT /F1 11 Tf 72 730 Td (Declare them like this:) Tj ET\n".to_vec();
+    content.extend(numbered_listing(true).bytes());
+    content.extend(b"BT /F1 20 Tf 72 620 Td (Another part) Tj ET\n");
+    content.extend(b"BT /F1 11 Tf 72 590 Td (Text of the other part.) Tj ET\n");
+    let md = markdown(&page(&content, COURIER));
+    let code = "```\nlet a:   int  = 1;\n\nlet bc:  long = 2;\nlet def: byte = 3;\n```";
+    assert!(md.contains(code), "{md}");
+    assert!(!md.contains('|'), "{md}");
+    assert!(md.contains("# Another part"), "{md}");
+}
+
+/// Lines of code in a box, or each on a band of its own shade, are no table of one column.
+#[test]
+fn code_on_bands_of_shade_is_no_table() {
+    let md = markdown(&page(
+        b"BT /F1 11 Tf 72 730 Td (Run these:) Tj ET\n\
+          0.95 g 90 697 300 12 re f 90 685 300 12 re f 90 673 300 12 re f 0 g\n\
+          0 G 90 673 300 36 re S 90 685 m 390 685 l S 90 697 m 390 697 l S\n\
+          BT /F2 10 Tf 92 700 Td (make) Tj ET BT /F2 10 Tf 92 688 Td (make check) Tj ET\n\
+          BT /F2 10 Tf 92 676 Td (make install) Tj ET\n",
+        COURIER,
+    ));
+    assert!(
+        md.contains("```\nmake\nmake check\nmake install\n```"),
+        "{md}"
+    );
+}
