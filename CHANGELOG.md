@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **`keep_unconfirmed_page_numbers`**: keep a number at the top or foot of a page, with text on its line, that no other page of
+  the document confirms as a page number. `Total  1250` on the last line of a one-page invoice is set as `Annual Report  17` is, and
+  only other pages tell them apart. Off by default; in Rust `ParseOptions::with_unconfirmed_page_numbers`, in .NET
+  `KeepUnconfirmedPageNumbers`, in WebAssembly `withUnconfirmedPageNumbers`, on the command line `--keep-unconfirmed-page-numbers`.
+- **`PdfBackend::visit_page_images`** hands a page's images on one at a time.
+
 ### Changed
 
 - **A listing with numbered lines that a page break runs through is one block of code** in Markdown and text of the whole
@@ -10,6 +18,17 @@
 
 ### Fixed
 
+- **Images take far less memory with `extract_resources`.** Every PNG kept as much memory as its image has pixels, and the images
+  of several pages were held decoded side by side. A 3 MB document with 14 plots of 6,000 pixels by 2,000 took 1.2 GB at its
+  peak, and takes 0.12 GB. An image is now written out row by row, and the pages wait for one another where their images
+  would come to more than 64 MB of samples.
+- **Letter-spaced text is words.** Text with `letter-spacing` of a tenth of an em or more, as browsers print it, places each letter by
+  itself with the same room after it, and the room was read as spaces: `Whe n th e f i r e`. Wider yet, the words of two
+  lines were taken for columns and read down.
+- **A ruled row whose cells all wrap over three lines or more is one row.** With text in every column on every line it was taken
+  for rows without rules between them, and a cell's sentence was spread over several.
+- **The last line of a one-page document keeps its number** where it is set as the lines over it are: in the font and size of the
+  body, close under it. A total was taken for a page number unless its line stood exactly as far down as the one before.
 - **A word broken at the end of a line is joined whichever hyphen the font has.** Fonts name their hyphen `-`, U+2010 or
   U+2011, and only the first was known: `applica‑ tion` came out in two pieces. The others now also mark list items, page numbers
   and negative figures as `-` does.
