@@ -2863,7 +2863,7 @@ impl<'a> LayoutAnalyzer<'a> {
                         let space = width
                             + word_room
                             + text_state.params.char_spacing / text_state.params.size * 1000.0;
-                        let all = word_room >= TC_CELL_GAP;
+                        let all = word_room >= TW_CELL_GAP;
                         glyph_strings = spaces_as_gaps(items, space, all, one_byte_glyphs);
                         split_at_cell_gaps(&glyph_strings)
                     } else if splittable {
@@ -6081,13 +6081,33 @@ const TJ_CELL_GAP: f32 = COLUMN_GAP_EM * 1000.0;
 
 /// The same between two figures, which no justified line stretches so far: the columns of a table
 /// of figures may stand this close.
-const TJ_FIGURE_GAP: f32 = 500.0;
+const TJ_FIGURE_GAP: f32 = 450.0;
 
-/// Whether the adjustment at `at` stands between two strings of figures.
+/// Whether the adjustment at `at` stands between two figures. A figure may be set in several
+/// strings, its glyphs kerned: they are one up to an adjustment as wide as a word space.
 fn parts_figures(items: &[PdfValue], at: usize) -> bool {
-    let is_figure =
-        |item: Option<&PdfValue>| matches!(item, Some(PdfValue::Str(bytes)) if is_figures(bytes));
-    is_figure(at.checked_sub(1).and_then(|i| items.get(i))) && is_figure(items.get(at + 1))
+    const WORD_SPACE: f32 = 200.0;
+    let within = |item: &&PdfValue| match item {
+        PdfValue::Str(_) => true,
+        other => get_number_from_value(other).is_some_and(|n| n.abs() < WORD_SPACE),
+    };
+    let codes = |item: &PdfValue| match item {
+        PdfValue::Str(bytes) => bytes.clone(),
+        _ => Vec::new(),
+    };
+    let mut before: Vec<Vec<u8>> = items[..at]
+        .iter()
+        .rev()
+        .take_while(within)
+        .map(codes)
+        .collect();
+    before.reverse();
+    let after: Vec<Vec<u8>> = items[at + 1..]
+        .iter()
+        .take_while(within)
+        .map(codes)
+        .collect();
+    is_figures(&before.concat()) && is_figures(&after.concat())
 }
 
 /// Whether the codes of a string are those of a figure of two digits or more.
@@ -6115,12 +6135,8 @@ fn split_at_cell_gaps(items: &[PdfValue]) -> Vec<&[PdfValue]> {
                 let more = items[i + 1..]
                     .iter()
                     .any(|later| matches!(later, PdfValue::Str(_)));
-                let least = if parts_figures(items, i) {
-                    TJ_FIGURE_GAP
-                } else {
-                    TJ_CELL_GAP
-                };
-                if drawn && more && gap >= least {
+                let apart = gap >= TJ_CELL_GAP || (gap >= TJ_FIGURE_GAP && parts_figures(items, i));
+                if drawn && more && apart {
                     parts.push(&items[start..i]);
                     start = i;
                     drawn = false;
@@ -6186,9 +6202,13 @@ fn spaces_as_gaps(
 }
 
 /// Character spacing at least this wide (thousandths of the font size after every glyph) is
-/// room between cells, not letters: three ems is far beyond any tracking, and a row's cells
+/// room between cells, not letters: tracking goes to two ems at most, and a row's cells
 /// spread across a table by it stand that far apart.
-const TC_CELL_GAP: f32 = 3000.0;
+const TC_CELL_GAP: f32 = 2100.0;
+
+/// Word spacing at least this wide is room between cells: the spaces of a justified line are
+/// stretched to two ems and more.
+const TW_CELL_GAP: f32 = 3000.0;
 
 /// `items` with each string of several single-byte glyphs (`one_byte_glyphs` says so of its
 /// bytes) cut into one string per glyph; anything else is kept as it is.

@@ -116,6 +116,7 @@ fn small_capitals_after_a_larger_initial_stay_one_word() {
 #[test]
 fn character_spacing_of_several_ems_separates_what_it_spreads() {
     assert_eq!(text_of("4 Tc (ab) Tj").trim(), "a b");
+    assert_eq!(text_of("2.25 Tc (ab) Tj").trim(), "a b");
     assert_eq!(text_of("4 Tc [(a)(b)] TJ").trim(), "a b");
     // The glyphs of one string and the strings of one array are each placed where the
     // spacing leaves them: three pieces in all, in order.
@@ -187,6 +188,14 @@ fn a_narrow_gap_between_figures_separates_cells() {
         "[(Anatomy)-3000(37.0)-600(58.5)-600(60.7)] TJ",
         "[(History)-3000(39.7)-600(58.3)-600(77.9)] TJ",
         "[(Virolog)-3000(23.6)-600(41.7)-600(52.8)] TJ",
+    ]);
+    assert!(md.contains("| 39.7 | 58.3 | 77.9 |"), "{md}");
+    // Each glyph set by itself, with its kerning.
+    let md = table_of(&[
+        "[(Algebra)-3000(2)7(9)-25(.0)-600(3)7(4)7(.0)-600(3)7(2.0)] TJ",
+        "[(Anatomy)-3000(3)7(7)-25(.0)-600(5)7(8)7(.5)-600(6)7(0.7)] TJ",
+        "[(History)-3000(3)7(9)-25(.7)-600(5)7(8)7(.3)-600(7)7(7.9)] TJ",
+        "[(Virolog)-3000(2)7(3)-25(.6)-600(4)7(1)7(.7)-600(5)7(2.8)] TJ",
     ]);
     assert!(md.contains("| 39.7 | 58.3 | 77.9 |"), "{md}");
     let words = table_of(&["[(one)-600(two)-600(three)] TJ"]);
