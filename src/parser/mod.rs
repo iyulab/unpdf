@@ -62,6 +62,7 @@ pub(crate) mod sanitize;
 mod standard_fonts;
 pub mod stream;
 mod table_detector;
+mod table_header;
 #[cfg(test)]
 pub(crate) mod test_pdf;
 mod text_ranges;

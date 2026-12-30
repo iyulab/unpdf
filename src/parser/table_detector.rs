@@ -1180,9 +1180,6 @@ impl TableDetector {
     pub fn to_table_model(&self, detected: &DetectedTable) -> Table {
         let mut table = Table::new();
 
-        // First row is treated as header
-        table.header_rows = if detected.rows.len() > 1 { 1 } else { 0 };
-
         // Store column widths for reference
         let columns = &detected.columns;
 
@@ -1220,6 +1217,7 @@ impl TableDetector {
             })
             .collect();
 
+        let mut contents: Vec<Vec<Vec<TextSpan>>> = Vec::with_capacity(detected.rows.len());
         for (row_idx, row_data) in detected.rows.iter().enumerate() {
             // Create a cell content vector for each column
             let mut cell_contents: Vec<Vec<TextSpan>> = vec![Vec::new(); columns.len()];
@@ -1236,26 +1234,33 @@ impl TableDetector {
                 }
             }
 
-            // Build cells from collected content
-            let cells: Vec<TableCell> = cell_contents
-                .into_iter()
-                .map(|contents| {
-                    // The cell's runs stand in visual order, as a line's do: right-to-left text
-                    // is reordered to logical order the way `TextLine::text` reorders it.
-                    let text = super::inline::joined_spans(&contents, " ", true);
-                    TableCell::with_content(vec![super::inline::paragraph(
-                        super::inline::trim_leaders(text),
-                    )])
-                })
-                .collect();
+            contents.push(cell_contents);
+        }
 
-            let table_row = if row_idx == 0 && table.header_rows > 0 {
-                TableRow::header(cells)
-            } else {
-                TableRow::new(cells)
-            };
-
-            table.add_row(table_row);
+        // Build cells from collected content. The runs of a line stand in visual order:
+        // right-to-left text is reordered to logical order the way `TextLine::text` reorders it.
+        let row_of = |lines: &[Vec<Vec<TextSpan>>]| {
+            let cells = (0..columns.len()).map(|c| {
+                let lines: Vec<&[TextSpan]> = lines
+                    .iter()
+                    .map(|line| line[c].as_slice())
+                    .filter(|spans| !spans.is_empty())
+                    .collect();
+                TableCell::with_content(vec![super::inline::paragraph(
+                    super::inline::trim_leaders(super::inline::joined_span_lines(&lines)),
+                )])
+            });
+            TableRow::new(cells.collect())
+        };
+        for row in contents.chunks(1) {
+            table.add_row(row_of(row));
+        }
+        super::table_header::mark(&mut table);
+        let header = usize::from(table.header_rows);
+        if header > 1 && are_lines_of_one_row(&detected.rows, header, &contents) {
+            table.rows.splice(..header, [row_of(&contents[..header])]);
+            table.header_rows = 1;
+            table.rows[0].is_header = true;
         }
 
         // Calculate column widths
@@ -2812,6 +2817,58 @@ pub(super) fn runs_of(row: &TableRowData) -> Vec<Run> {
         }
     }
     runs
+}
+
+/// Whether the first `header` rows of a table are the lines of one: names of columns too long for
+/// one line, which stand a line's pitch apart, each over its own column. The name of a group of
+/// columns stands over several, and is a row of its own.
+fn are_lines_of_one_row(
+    rows: &[TableRowData],
+    header: usize,
+    contents: &[Vec<Vec<TextSpan>>],
+) -> bool {
+    // The furthest the lines of a name stand apart, in ems.
+    const PITCH_EM: f32 = 1.6;
+
+    let close = rows[..header].windows(2).all(|pair| {
+        let size = pair[0]
+            .spans
+            .iter()
+            .map(|s| s.font_size)
+            .fold(0.0, f32::max);
+        pair[0].y - pair[1].y <= size * PITCH_EM
+    });
+    if !close {
+        return false;
+    }
+    // Where the entries of each column lie.
+    let columns = contents.first().map_or(0, Vec::len);
+    let extents: Vec<(f32, f32)> = (0..columns)
+        .map(|c| {
+            contents[header..]
+                .iter()
+                .flat_map(|row| &row[c])
+                .filter(|s| !s.text.trim().is_empty())
+                .map(TextSpan::ink_extent)
+                .fold((f32::MAX, f32::MIN), |(l, r), (left, right)| {
+                    (l.min(left), r.max(right))
+                })
+        })
+        .collect();
+    let lines: Vec<Vec<Run>> = rows[..header].iter().map(runs_of).collect();
+    let under = |run: &Run, extents: &mut dyn Iterator<Item = (f32, f32)>| {
+        extents
+            .filter(|&(left, right)| run.left < right && run.right > left)
+            .count()
+    };
+    lines.iter().enumerate().all(|(i, line)| {
+        line.iter().all(|run| {
+            under(run, &mut extents.iter().copied()) <= 1
+                && lines[i + 1..]
+                    .iter()
+                    .all(|below| under(run, &mut below.iter().map(|b| (b.left, b.right))) <= 1)
+        })
+    })
 }
 
 /// Whether a cell holds a figure and nothing else: digits with their separators, sign, currency

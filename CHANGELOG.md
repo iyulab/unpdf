@@ -22,6 +22,11 @@
   having their middle at one place, which the words of a line do not.
 - **Figures side by side under one ruled heading are columns of their own.** Where the rules part the groups of a table and not the
   columns in them -- `Min`, `Typ` and `Max` under each part's name -- the figures of a line were one cell, `2.7 3 3.4`.
+- **The names of columns set over several lines are one row.** In a table without rules each line of its header was a row:
+  `Price` over `Paid Per` over `Share`. The lines are now joined, unless one of them names a group of columns.
+- **`header_rows` says how many rows head a table.** It was 1 whatever the table. It now counts a title over the whole table, the
+  names of groups of columns and the names under them, in JSON and in HTML tables (`<thead>`). A Markdown table has one heading row, as before;
+  one with `header_rows` above 1 had a second delimiter row among its cells.
 
 ## 0.68.0 — 2026-12-30
 

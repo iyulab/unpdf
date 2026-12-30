@@ -302,6 +302,19 @@ pub(crate) fn joined_spans<'a>(
     super::bidi::reorder_tagged(output)
 }
 
+/// The lines of one cell, each given by its spans, as one text.
+pub(crate) fn joined_span_lines<'a>(lines: &[&'a [TextSpan]]) -> Text<'a> {
+    let mut output = Text::new();
+    for (i, spans) in lines.iter().enumerate() {
+        if i > 0 {
+            insert(&mut output, " ", TextStyle::default());
+        }
+        let line = joined_spans(spans, " ", true);
+        output.copy(&line.text, &line.ranges, 0..line.text.len());
+    }
+    output
+}
+
 pub(crate) fn joined_lines<'a>(
     lines: &'a [TextLine],
     separator: &str,

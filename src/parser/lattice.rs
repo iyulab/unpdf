@@ -635,7 +635,6 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
 
     let words = super::korean_words::KoreanWords::of(spans);
     let mut table = Table::new();
-    table.header_rows = if rows > 1 { 1 } else { 0 };
     for r in 0..rows {
         let row_cells: Vec<TableCell> = cells
             .iter()
@@ -676,13 +675,9 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
                 cell
             })
             .collect();
-        let table_row = if r == 0 && table.header_rows > 0 {
-            TableRow::header(row_cells)
-        } else {
-            TableRow::new(row_cells)
-        };
-        table.add_row(table_row);
+        table.add_row(TableRow::new(row_cells));
     }
+    super::table_header::mark(&mut table);
     table.column_widths = Some(
         (0..cols)
             .map(|i| grid.col_bounds[i + 1] - grid.col_bounds[i])

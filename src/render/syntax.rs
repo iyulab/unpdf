@@ -571,8 +571,8 @@ fn render_table_markdown(table: &Table, options: &RenderOptions) -> String {
         }
         output.push('\n');
 
-        // Add separator after header row
-        if i == 0 || (table.header_rows > 0 && i == table.header_rows as usize - 1) {
+        // One row heads a table in Markdown, whichever number the table has.
+        if i == 0 {
             output.push('|');
             for slot in slots {
                 let align_marker = match slot.map_or(Alignment::Left, |cell| cell.alignment) {
@@ -1065,6 +1065,21 @@ mod tests {
 
     /// A merged cell takes one position of its row and leaves the ones it covers empty: every
     /// row is as wide as the table, and the values after a merge stay under their headings.
+    #[test]
+    fn a_header_of_two_rows_has_one_delimiter_row_in_markdown() {
+        let mut table = table_of(vec![
+            vec![TableCell::text("Min."), TableCell::text("Max.")],
+            vec![TableCell::text("(mm)"), TableCell::text("(mm)")],
+            vec![TableCell::text("0.7"), TableCell::text("0.8")],
+        ]);
+        table.header_rows = 2;
+        let md = render_table_markdown(&table, &RenderOptions::default());
+        assert_eq!(
+            md,
+            "| Min. | Max. |\n| --- | --- |\n| (mm) | (mm) |\n| 0.7 | 0.8 |\n\n"
+        );
+    }
+
     #[test]
     fn test_render_table_markdown_keeps_merged_rows_full_width() {
         let mut table = Table::new();
