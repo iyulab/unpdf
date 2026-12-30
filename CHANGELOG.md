@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.69.0 — 2026-12-30
+
 ### Added
 
 - **`keep_unconfirmed_page_numbers`**: keep a number at the top or foot of a page, with text on its line, that no other page of
