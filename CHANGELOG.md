@@ -17,6 +17,9 @@
   over 11: they had the level of those in the text's own size, or stayed bold paragraphs where a list, code or the title of
   their first part was right under them. They are now one level above, and never level 1.
 - **A bold question over plain text is a heading**, as in a list of frequent ones.
+- **A table without rules may have any number of columns.** Nine columns or more were written as lines of text, however well
+  the rows filled them. A wide table is now told by its rows filling the columns and by the cells of a column beginning, ending or
+  having their middle at one place, which the words of a line do not.
 
 ## 0.68.0 — 2026-12-30
 

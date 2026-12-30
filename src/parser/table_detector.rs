@@ -100,7 +100,8 @@ pub struct TableDetectorConfig {
     pub min_rows: usize,
     /// Minimum number of columns to consider as table
     pub min_columns: usize,
-    /// Maximum number of columns (above this, likely word-level splitting)
+    /// The most columns taken without a further look: above this they may be the words of lines,
+    /// and the rows have to fill them as those of a grid do
     pub max_columns: usize,
     /// Y tolerance for grouping spans into rows (fraction of font size)
     pub y_tolerance_factor: f32,
@@ -381,7 +382,7 @@ impl TableDetector {
                 let (top_y, bottom_y, left_x, right_x) = region_bounds(&table_rows);
 
                 // Compute confidence before marking spans as used
-                let confidence = Self::table_confidence(&table_rows, table_columns.len());
+                let confidence = Self::table_confidence(&table_rows, &table_columns);
                 log::debug!(
                     "TableDetector: region [{start_row}..{end_row}] confidence={:.2}",
                     confidence
@@ -464,7 +465,7 @@ impl TableDetector {
         used: &mut std::collections::HashSet<usize>,
     ) {
         let cells = Self::column_texts(rows, &columns);
-        if columns.len() > self.config.max_columns
+        if (columns.len() > self.config.max_columns && !Self::fills_its_columns(rows, &columns))
             || self.is_list_pattern(rows, &columns)
             || !Self::reads_as_grid(&cells)
             || Self::columns_read_as_prose(&cells)
@@ -511,7 +512,7 @@ impl TableDetector {
             bottom_y,
             left_x,
             right_x,
-            confidence: Self::table_confidence(rows, columns.len()),
+            confidence: Self::table_confidence(rows, &columns),
             columns,
             rows: rows.to_vec(),
         });
@@ -563,7 +564,7 @@ impl TableDetector {
             bottom_y,
             left_x,
             right_x,
-            confidence: Self::table_confidence(rows, columns.len()),
+            confidence: Self::table_confidence(rows, &columns),
             columns,
             rows: rows.to_vec(),
         });
@@ -603,8 +604,9 @@ impl TableDetector {
         local: bool,
         right_x: f32,
     ) -> Option<&'static str> {
-        // Reject tables with too many columns (likely word-level splitting)
-        if columns.len() > self.config.max_columns {
+        // Many columns may be the words of a few lines, one to a column. The rows of a wide
+        // table fill them, line after line.
+        if columns.len() > self.config.max_columns && !Self::fills_its_columns(rows, columns) {
             return Some("too many columns");
         }
 
@@ -697,8 +699,9 @@ impl TableDetector {
         }
         let trimmed = &rows[head..];
         let trimmed_columns = self.detect_columns(trimmed);
-        let still_a_table = (self.config.min_columns..=self.config.max_columns)
-            .contains(&trimmed_columns.len())
+        let still_a_table = trimmed_columns.len() >= self.config.min_columns
+            && (trimmed_columns.len() <= self.config.max_columns
+                || Self::fills_its_columns(trimmed, &trimmed_columns))
             && Self::rows_with_several_cells(&Self::column_texts(trimmed, &trimmed_columns))
                 >= self.config.min_rows;
         if !still_a_table {
@@ -1303,7 +1306,8 @@ impl TableDetector {
     }
 
     /// Compute confidence score (0.0 - 1.0) for a detected table.
-    fn table_confidence(rows: &[TableRowData], num_columns: usize) -> f32 {
+    fn table_confidence(rows: &[TableRowData], columns: &[f32]) -> f32 {
+        let num_columns = columns.len();
         if rows.is_empty() || num_columns < 2 {
             return 0.0;
         }
@@ -1315,12 +1319,10 @@ impl TableDetector {
             score *= 0.7;
         }
 
-        // Penalize excessive columns (likely false detection)
-        if num_columns > 6 {
-            score *= 0.6;
-        }
-        if num_columns > 8 {
-            score *= 0.5;
+        // Many columns may be the words of lines -- unless the rows fill them as those of a
+        // grid do.
+        if num_columns > 6 && !Self::fills_its_columns(rows, columns) {
+            score *= if num_columns > 8 { 0.3 } else { 0.6 };
         }
 
         // Check column occupancy: how many cells are actually filled
@@ -1435,6 +1437,60 @@ impl TableDetector {
         }
         let words: usize = filled.iter().map(|c| c.split_whitespace().count()).sum();
         words <= filled.len() * 4
+    }
+
+    /// Whether rows cut at many columns are those of a wide table: they fill the columns as a
+    /// grid's do ([`Self::reads_as_grid`]), and what stands in a column begins, ends or has its
+    /// middle at one place, further from its neighbour than a word is. The words of lines, and
+    /// the signs of a formula, stand where the text before them ends.
+    fn fills_its_columns(rows: &[TableRowData], columns: &[f32]) -> bool {
+        /// How far from one another the edges of a column's cells may stand, in points.
+        const SAME_PLACE: f32 = 2.0;
+        if columns.is_empty() || !Self::reads_as_grid(&Self::column_texts(rows, columns)) {
+            return false;
+        }
+        // The left and right edges of the cells of each column.
+        let mut cells: Vec<Vec<(f32, f32)>> = vec![Vec::new(); columns.len()];
+        let (mut gaps, mut wide_gaps) = (0usize, 0usize);
+        for row in rows {
+            let mut in_row: Vec<Option<(f32, f32)>> = vec![None; columns.len()];
+            for span in row.spans.iter().filter(|s| !s.text.trim().is_empty()) {
+                let col = columns
+                    .iter()
+                    .rposition(|&start| span.x >= start - 5.0)
+                    .unwrap_or(0);
+                let (left, right) = span.ink_extent();
+                let cell = in_row[col].get_or_insert((left, right));
+                *cell = (cell.0.min(left), cell.1.max(right));
+            }
+            let size = row.spans.iter().map(|s| s.font_size).fold(0.0, f32::max);
+            let filled: Vec<(f32, f32)> = in_row.iter().copied().flatten().collect();
+            gaps += filled.len().saturating_sub(1);
+            wide_gaps += filled
+                .windows(2)
+                .filter(|pair| pair[1].0 - pair[0].1 > size * CELL_GAP_EM)
+                .count();
+            for (column, cell) in cells.iter_mut().zip(in_row) {
+                column.extend(cell);
+            }
+        }
+        let most_at_one_place = |mut at: Vec<f32>| {
+            at.sort_by(f32::total_cmp);
+            let most = (0..at.len())
+                .map(|i| at[i..].partition_point(|x| x - at[i] <= SAME_PLACE))
+                .max()
+                .unwrap_or(0);
+            most >= 3 && most * 5 >= at.len() * 3
+        };
+        let aligned = cells
+            .iter()
+            .filter(|column| {
+                most_at_one_place(column.iter().map(|c| c.0).collect())
+                    || most_at_one_place(column.iter().map(|c| c.1).collect())
+                    || most_at_one_place(column.iter().map(|c| (c.0 + c.1) / 2.0).collect())
+            })
+            .count();
+        aligned * 4 >= columns.len() * 3 && wide_gaps * 2 > gaps
     }
 
     /// Whether the region's columns read as running text rather than as cells.
@@ -4103,6 +4159,56 @@ mod tests {
 
     /// Words that line up because each line's words are as long as the next's end where the
     /// others end too: nothing gave them their places.
+    /// A wide table is one by its rows filling its columns, each at one place.
+    #[test]
+    fn a_wide_table_of_figures_is_a_table() {
+        for columns in [9usize, 14] {
+            let spans: Vec<TextSpan> = (0..6)
+                .flat_map(|row| {
+                    (0..columns).map(move |col| {
+                        let text = format!("{}.{}{}", (row + col) % 10, row, col % 10);
+                        measured(
+                            &text,
+                            40.0 + 36.0 * col as f32,
+                            700.0 - 12.0 * row as f32,
+                            16.0,
+                        )
+                    })
+                })
+                .collect();
+            let (tables, rest) = TableDetector::new().detect(spans);
+            assert_eq!(tables.len(), 1, "{columns} columns");
+            assert_eq!(tables[0].columns.len(), columns);
+            assert!(tables[0].confidence >= 0.9, "{}", tables[0].confidence);
+            assert!(rest.is_empty());
+        }
+    }
+
+    /// As many pieces of text a row, but each where the one before it ends: words, or the signs
+    /// of a formula.
+    #[test]
+    fn pieces_of_text_at_no_common_place_do_not_fill_columns() {
+        let rows = |step: fn(usize, usize) -> f32| -> Vec<TableRowData> {
+            let spans: Vec<TextSpan> = (0..6)
+                .flat_map(|row| {
+                    (0..9).map(move |col| {
+                        let x = 40.0 + 40.0 * col as f32 + step(row, col);
+                        measured("ab", x, 700.0 - 12.0 * row as f32, 11.0)
+                    })
+                })
+                .collect();
+            TableDetector::new().group_into_rows(&spans)
+        };
+        let columns: Vec<f32> = (0..9).map(|col| 40.0 + 40.0 * col as f32).collect();
+        assert!(TableDetector::fills_its_columns(
+            &rows(|_, _| 0.0),
+            &columns
+        ));
+        let uneven = rows(|row, col| ((row * 7 + col * 5) % 6) as f32 * 4.0);
+        assert!(!TableDetector::fills_its_columns(&uneven, &columns));
+        assert!(!TableDetector::fills_its_columns(&uneven, &[]));
+    }
+
     #[test]
     fn lines_of_equal_words_are_not_a_grid() {
         let line: &[(&str, f32, f32)] = &[
