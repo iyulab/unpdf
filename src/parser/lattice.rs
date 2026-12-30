@@ -1156,9 +1156,6 @@ fn boundaries_between(records: &[&Vec<Run>], lines: &[Vec<Run>]) -> Vec<f32> {
 /// ([`UNRULED_ROW_MIN_FILL`]). A row of wrapped cells -- one column running on for several
 /// lines beside columns of one or two -- is one row, its cells read as one.
 pub(crate) fn with_unruled_rows(grid: &LatticeGrid, spans: &[TextSpan]) -> LatticeGrid {
-    if grid.column_count() < UNRULED_ROW_MIN_COLUMNS {
-        return grid.clone();
-    }
     let text: Vec<&TextSpan> = spans
         .iter()
         .filter(|s| !s.text.trim().is_empty())
@@ -1167,16 +1164,14 @@ pub(crate) fn with_unruled_rows(grid: &LatticeGrid, spans: &[TextSpan]) -> Latti
     let mut row_bounds = vec![grid.row_bounds[0]];
     for r in 0..grid.row_count() {
         let (top, bottom) = (grid.row_bounds[r], grid.row_bounds[r + 1]);
-        if r > 0 {
-            let body: Vec<TextSpan> = text
-                .iter()
-                .filter(|s| s.y <= top && s.y >= bottom)
-                .map(|s| (*s).clone())
-                .collect();
-            let lines = group_into_rows(&body, CELL_LINE_TOLERANCE);
-            if holds_records(grid, &lines) {
-                row_bounds.extend(lines.windows(2).map(|w| (w[0].y + w[1].y) / 2.0));
-            }
+        let body: Vec<TextSpan> = text
+            .iter()
+            .filter(|s| s.y <= top && s.y >= bottom)
+            .map(|s| (*s).clone())
+            .collect();
+        let lines = group_into_rows(&body, CELL_LINE_TOLERANCE);
+        if (r > 0 && holds_records(grid, &lines)) || lists_figures(grid, &lines) {
+            row_bounds.extend(lines.windows(2).map(|w| (w[0].y + w[1].y) / 2.0));
         }
         row_bounds.push(bottom);
     }
@@ -1189,7 +1184,7 @@ pub(crate) fn with_unruled_rows(grid: &LatticeGrid, spans: &[TextSpan]) -> Latti
 /// Whether the `lines` of one row of `grid` are records of their own (see
 /// [`with_unruled_rows`]).
 fn holds_records(grid: &LatticeGrid, lines: &[super::table_detector::TableRowData]) -> bool {
-    if lines.len() < UNRULED_ROW_MIN_LINES {
+    if grid.column_count() < UNRULED_ROW_MIN_COLUMNS || lines.len() < UNRULED_ROW_MIN_LINES {
         return false;
     }
     let lines_in = |c: usize| {
@@ -1235,6 +1230,36 @@ fn holds_records(grid: &LatticeGrid, lines: &[super::table_detector::TableRowDat
         })
         .collect();
     !super::ruled_rows::reads_as_prose(&column_lines.iter().collect::<Vec<_>>())
+}
+
+/// Whether the `lines` of one row of `grid` each give a figure for what they name: `1 - 10` over
+/// `11 - 100` beside `$2.65` over `$2.70`.
+///
+/// Every column with text in it has some on every line, and one after the first a figure on each,
+/// all written alike. A count over its share, `12` over `(5%)`, is one cell.
+fn lists_figures(grid: &LatticeGrid, lines: &[super::table_detector::TableRowData]) -> bool {
+    let cell = |line: &super::table_detector::TableRowData, c: usize| -> String {
+        let spans = line.spans.iter();
+        let inside = spans.filter(|s| bin_index(&grid.col_bounds, s.x) == Some(c));
+        inside.map(|s| s.text.trim()).collect()
+    };
+    let columns: Vec<Vec<String>> = (0..grid.column_count())
+        .map(|c| lines.iter().map(|line| cell(line, c)).collect())
+        .filter(|column: &Vec<String>| column.iter().any(|text| !text.is_empty()))
+        .collect();
+    let signs = |text: &str| -> String {
+        let digits_and_marks = |c: char| c.is_ascii_digit() || ".,".contains(c);
+        text.chars().filter(|&c| !digits_and_marks(c)).collect()
+    };
+    lines.len() >= 2
+        && columns.len() >= 2
+        && columns.iter().flatten().all(|text| !text.is_empty())
+        && columns[1..].iter().any(|column| {
+            column.iter().all(|text| is_figure(text)) && {
+                let first = signs(&column[0]);
+                column.iter().all(|text| signs(text) == first)
+            }
+        })
 }
 
 /// The fewest lines a row needs to be divided into records: a cell of two lines -- a date over
@@ -2602,6 +2627,47 @@ mod tests {
             spans.push(span(right, 160.0, y));
         }
         assert_eq!(with_unruled_rows(grid, &spans), *grid);
+    }
+
+    /// The body of `header_and_body_lines` holding `pairs`, one to a line.
+    fn body_of_pairs(pairs: &[(&str, &str)]) -> (LatticeGrid, Vec<TextSpan>) {
+        let grid = infer_grids(&header_and_body_lines(), &LatticeConfig::default())[0].clone();
+        let mut spans = vec![span("Lives", 60.0, 287.0), span("Rate", 160.0, 287.0)];
+        for (i, (left, right)) in pairs.iter().enumerate() {
+            let y = 270.0 - i as f32 * 12.0;
+            spans.push(span(left, 60.0, y));
+            spans.push(span(right, 160.0, y));
+        }
+        (grid, spans)
+    }
+
+    #[test]
+    fn lines_that_each_give_a_figure_are_rows() {
+        for pairs in [
+            &[
+                ("1 - 10", "$2.65"),
+                ("11 - 100", "$2.70"),
+                ("100 +", "$3.15"),
+            ][..],
+            &[("Per household", "30.50"), ("Per resident", "52.00")][..],
+        ] {
+            let (grid, spans) = body_of_pairs(pairs);
+            let rows = with_unruled_rows(&grid, &spans);
+            assert_eq!(rows.row_count(), grid.row_count() + pairs.len() - 1);
+        }
+    }
+
+    #[test]
+    fn a_count_over_its_share_stays_in_one_cell() {
+        let (grid, spans) = body_of_pairs(&[("Adults who", "12"), ("replied", "(5%)")]);
+        assert_eq!(with_unruled_rows(&grid, &spans), grid);
+    }
+
+    #[test]
+    fn a_figure_beside_a_wrapped_label_stays_in_one_row() {
+        let (grid, mut spans) = body_of_pairs(&[("Adults who", "12"), ("replied", "")]);
+        spans.pop();
+        assert_eq!(with_unruled_rows(&grid, &spans), grid);
     }
 
     /// A box of row labels with a position left empty between two labels (a sub-header row of
