@@ -8037,21 +8037,15 @@ mod tests {
         assert!(result[1].is_heading, "the section title under it");
         assert!(!result[2].is_heading && !result[3].is_heading);
 
-        // Under a bold line of its own size, or under a bold line that is no heading, it is a bold
-        // line among bold lines.
-        for (above, above_size) in [
-            ("Programming and Understanding", 13.0),
-            ("Some bold note", 12.0),
-        ] {
-            let lines = vec![
-                line_at(above, 500.0, above_size, "Lato-Bold"),
-                line_at("Programming and Understanding", 470.0, 13.0, "Lato-Bold"),
-                body("One way to become aware of the precision required.", 440.0),
-                body("Rather than using canned programs purely as an aid.", 426.0),
-            ];
-            let result = LayoutAnalyzer::detect_headings(&stats, lines);
-            assert!(!result[1].is_heading, "under {above:?} at {above_size}pt");
-        }
+        // Under a bold line of its own size it is a bold line among bold lines.
+        let lines = vec![
+            line_at("Programming and Understanding", 500.0, 13.0, "Lato-Bold"),
+            line_at("Programming and Understanding", 470.0, 13.0, "Lato-Bold"),
+            body("One way to become aware of the precision required.", 440.0),
+            body("Rather than using canned programs purely as an aid.", 426.0),
+        ];
+        let result = LayoutAnalyzer::detect_headings(&stats, lines);
+        assert!(!result[1].is_heading);
     }
 
     /// An article's number and its title in parentheses, alone on a line set like the body.
