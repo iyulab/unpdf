@@ -45,13 +45,24 @@ pub(crate) fn image_to_png(
     decode: Option<&[f32]>,
     data: &[u8],
 ) -> Option<Vec<u8>> {
-    let (output, pixels) = image_pixels(width, height, bits_per_component, color, decode, data)?;
-    encode(width, height, output, &pixels)
+    let mut png = PngWriter::new(width, height, color.output())?;
+    // Row by row: an image's pixels are many times the PNG they come to.
+    let mut write = |row: &[u8]| png.row(row);
+    convert_rows(
+        (width, height),
+        bits_per_component,
+        color,
+        decode,
+        data,
+        &mut write,
+    )?;
+    Some(png.finish())
 }
 
 /// Convert an image XObject's decompressed samples to 8-bit pixels: gray or RGB, as the
 /// returned colour type says, `width * height` of them row by row. Same inputs and same
 /// `None` cases as [`image_to_png`].
+#[cfg(any(feature = "raster", test))]
 pub(crate) fn image_pixels(
     width: u32,
     height: u32,
@@ -60,6 +71,39 @@ pub(crate) fn image_pixels(
     decode: Option<&[f32]>,
     data: &[u8],
 ) -> Option<(PngColorType, Vec<u8>)> {
+    let output = color.output();
+    if !decodable(width, height, output.channels()) {
+        return None;
+    }
+    let mut pixels = Vec::new();
+    let size = width as usize * height as usize * output.channels() as usize;
+    convert_rows(
+        (width, height),
+        bits_per_component,
+        color,
+        decode,
+        data,
+        &mut |row| {
+            // Reserved once the data has turned out to be all there.
+            if pixels.is_empty() {
+                pixels.reserve_exact(size);
+            }
+            pixels.extend_from_slice(row);
+        },
+    )?;
+    Some((output, pixels))
+}
+
+/// Convert an image's samples as [`image_pixels`] does, and hand the pixels to `emit` a row at a
+/// time. `None` as there, when some rows may have been handed on already.
+fn convert_rows(
+    (width, height): (u32, u32),
+    bits_per_component: u8,
+    color: &ImageColorSpace,
+    decode: Option<&[f32]>,
+    data: &[u8],
+    emit: &mut dyn FnMut(&[u8]),
+) -> Option<()> {
     if !matches!(bits_per_component, 1 | 2 | 4 | 8 | 16) || width == 0 || height == 0 {
         return None;
     }
@@ -73,6 +117,12 @@ pub(crate) fn image_pixels(
     let row_bytes = samples_per_row.checked_mul(bpc)?.div_ceil(8);
     if data.len() < row_bytes.checked_mul(height as usize)? {
         return None;
+    }
+    if bpc == 8 && decode.is_none() && matches!(color, ImageColorSpace::Gray | ImageColorSpace::Rgb)
+    {
+        // The samples are the pixels.
+        data.chunks(row_bytes).take(height as usize).for_each(emit);
+        return Some(());
     }
     let max = ((1u32 << bpc) - 1) as f32;
     // The `[Dmin Dmax]` pair each component's raw sample maps through.
@@ -102,10 +152,10 @@ pub(crate) fn image_pixels(
         }
         None => None,
     };
-    let mut pixels =
-        Vec::with_capacity(width as usize * height as usize * output.channels() as usize);
+    let mut pixels = Vec::with_capacity(width as usize * output.channels() as usize);
     let mut values = vec![0f32; components];
     for row in data.chunks(row_bytes).take(height as usize) {
+        pixels.clear();
         for x in 0..width as usize {
             if let Some(lut) = &lut {
                 pixels.extend_from_slice(&lut[sample_at(row, x * bpc, bpc) as usize]);
@@ -118,8 +168,9 @@ pub(crate) fn image_pixels(
             }
             color.push_pixel(&values, &mut pixels)?;
         }
+        emit(&pixels);
     }
-    Some((output, pixels))
+    Some(())
 }
 
 /// How many colors [`image_pixels`] converts up front for samples of `bits` bits in `color`, one
@@ -224,60 +275,83 @@ impl PngColorType {
 /// sample, row-major, no filter bytes, no padding. Returns `None` if the length doesn't match
 /// (the caller has no reliable recovery for a malformed source, so it falls back to reporting
 /// the image as unsupported rather than emitting a corrupt PNG).
+#[cfg(any(feature = "raster", test))]
 pub(crate) fn encode(
     width: u32,
     height: u32,
     color_type: PngColorType,
     pixel_data: &[u8],
 ) -> Option<Vec<u8>> {
-    if width == 0 || height == 0 {
+    let mut png = PngWriter::new(width, height, color_type)?;
+    let row_bytes = (width as usize).checked_mul(color_type.channels() as usize)?;
+    if pixel_data.len() != row_bytes.checked_mul(height as usize)? {
         return None;
     }
-    let channels = color_type.channels();
-    let row_bytes = (width as usize).checked_mul(channels as usize)?;
-    let expected_len = row_bytes.checked_mul(height as usize)?;
-    if pixel_data.len() != expected_len {
-        return None;
-    }
-
-    let mut png = Vec::with_capacity(pixel_data.len() + 64);
-    png.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
-
-    let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&width.to_be_bytes());
-    ihdr.extend_from_slice(&height.to_be_bytes());
-    ihdr.push(8); // bit depth
-    ihdr.push(color_type.ihdr_byte());
-    ihdr.push(0); // compression method (deflate, the only defined value)
-    ihdr.push(0); // filter method (adaptive, the only defined value)
-    ihdr.push(0); // interlace method (none)
-    write_chunk(&mut png, b"IHDR", &ihdr);
-
-    let mut filtered = Vec::with_capacity(pixel_data.len() + height as usize);
-    for row in pixel_data.chunks_exact(row_bytes) {
-        filtered.push(0); // filter type 0 = None, per row
-        filtered.extend_from_slice(row);
-    }
-    let idat = zlib_compress(&filtered);
-    write_chunk(&mut png, b"IDAT", &idat);
-
-    write_chunk(&mut png, b"IEND", &[]);
-
-    Some(png)
+    pixel_data
+        .chunks_exact(row_bytes)
+        .for_each(|row| png.row(row));
+    Some(png.finish())
 }
 
-fn zlib_compress(data: &[u8]) -> Vec<u8> {
-    use flate2::write::ZlibEncoder;
-    use flate2::Compression;
-    use std::io::Write;
+/// A PNG written a row at a time, compressed as it goes: what is held is the file so far.
+struct PngWriter {
+    /// The file up to its image data, and the data as far as it is compressed.
+    idat: flate2::write::ZlibEncoder<Vec<u8>>,
+    /// Where the `IDAT` chunk starts, at its length.
+    chunk: usize,
+}
 
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-    encoder
-        .write_all(data)
-        .expect("compressing into an in-memory Vec cannot fail");
-    encoder
-        .finish()
-        .expect("compressing into an in-memory Vec cannot fail")
+impl PngWriter {
+    /// Start a PNG of `width` x `height` pixels. `None` when either is zero.
+    fn new(width: u32, height: u32, color_type: PngColorType) -> Option<Self> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.push(8); // bit depth
+        ihdr.push(color_type.ihdr_byte());
+        ihdr.push(0); // compression method (deflate, the only defined value)
+        ihdr.push(0); // filter method (adaptive, the only defined value)
+        ihdr.push(0); // interlace method (none)
+        write_chunk(&mut png, b"IHDR", &ihdr);
+
+        let chunk = png.len();
+        png.extend_from_slice(&[0; 4]); // the length, known at the end
+        png.extend_from_slice(b"IDAT");
+        Some(Self {
+            idat: flate2::write::ZlibEncoder::new(png, flate2::Compression::default()),
+            chunk,
+        })
+    }
+
+    /// Write the next row: its pixels, unfiltered.
+    fn row(&mut self, pixels: &[u8]) {
+        use std::io::Write;
+        // Filter type 0 = None, per row.
+        for part in [&[0u8][..], pixels] {
+            self.idat
+                .write_all(part)
+                .expect("compressing into an in-memory Vec cannot fail");
+        }
+    }
+
+    fn finish(self) -> Vec<u8> {
+        let mut png = self
+            .idat
+            .finish()
+            .expect("compressing into an in-memory Vec cannot fail");
+        let named = self.chunk + 4;
+        let length = (png.len() - named - 4) as u32;
+        png[self.chunk..named].copy_from_slice(&length.to_be_bytes());
+        let crc = crc32fast::hash(&png[named..]);
+        png.extend_from_slice(&crc.to_be_bytes());
+        write_chunk(&mut png, b"IEND", &[]);
+        png.shrink_to_fit();
+        png
+    }
 }
 
 fn write_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
@@ -363,6 +437,20 @@ mod tests {
         assert_eq!((width, height), (4, 2));
         assert_eq!(color_type, png::ColorType::Grayscale);
         assert_eq!(decoded, pixels);
+    }
+
+    /// A flat image compresses to next to nothing, and takes no more memory than that.
+    #[test]
+    fn a_png_holds_no_more_than_its_bytes() {
+        let data = vec![255u8; 1000 * 1000 * 3];
+        let png = image_to_png(1000, 1000, 8, &ImageColorSpace::Rgb, None, &data).unwrap();
+        assert!(png.capacity() < 100_000, "{}", png.capacity());
+        let (width, height, color_type, decoded) = decode_with_png_crate(&png);
+        assert_eq!(
+            (width, height, color_type),
+            (1000, 1000, png::ColorType::Rgb)
+        );
+        assert_eq!(decoded, data);
     }
 
     #[test]

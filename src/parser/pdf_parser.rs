@@ -397,38 +397,37 @@ pub(crate) fn parse_single_page(
     if options.extract_resources {
         let pages = backend.pages();
         if let Some(page_id) = pages.get(&page_num) {
-            if let Ok(xobjects) = backend.page_xobjects(*page_id) {
-                for xobj in xobjects {
-                    let base_id = format!("page{}_{}", page_num, xobj.name);
-                    let object = xobj.id;
-                    let (resource, unsupported) =
-                        convert_resource_xobject(xobj, page_num, options.min_image_dimension);
-                    if unsupported {
-                        page.unsupported_image_count += 1;
-                    }
-                    if let Some(resource) = resource {
-                        let id = resource.suggested_filename(&base_id);
-                        let mut img_block = Block::image(id.clone());
-                        if let Block::Image {
-                            pixel_width,
-                            pixel_height,
-                            placements,
-                            ..
-                        } = &mut img_block
-                        {
-                            *pixel_width = resource.width;
-                            *pixel_height = resource.height;
-                            *placements = image_placements
-                                .iter()
-                                .filter(|(id, _)| Some(*id) == object)
-                                .map(|&(_, placement)| placement)
-                                .collect();
-                        }
-                        page.add_block(img_block);
-                        page.images.push((id, resource));
-                    }
+            // A page whose images cannot be listed has none.
+            let _ = backend.visit_page_images(*page_id, &mut |xobj| {
+                let base_id = format!("page{}_{}", page_num, xobj.name);
+                let object = xobj.id;
+                let (resource, unsupported) =
+                    convert_resource_xobject(xobj, page_num, options.min_image_dimension);
+                if unsupported {
+                    page.unsupported_image_count += 1;
                 }
-            }
+                if let Some(resource) = resource {
+                    let id = resource.suggested_filename(&base_id);
+                    let mut img_block = Block::image(id.clone());
+                    if let Block::Image {
+                        pixel_width,
+                        pixel_height,
+                        placements,
+                        ..
+                    } = &mut img_block
+                    {
+                        *pixel_width = resource.width;
+                        *pixel_height = resource.height;
+                        *placements = image_placements
+                            .iter()
+                            .filter(|(id, _)| Some(*id) == object)
+                            .map(|&(_, placement)| placement)
+                            .collect();
+                    }
+                    page.add_block(img_block);
+                    page.images.push((id, resource));
+                }
+            });
         }
     }
 

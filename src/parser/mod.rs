@@ -28,6 +28,7 @@ mod form_xobject;
 mod function;
 pub(crate) mod glyph_metrics;
 mod heading_levels;
+mod image_room;
 mod inline;
 mod jbig2;
 #[cfg(feature = "raster")]

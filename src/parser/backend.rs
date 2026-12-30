@@ -1125,6 +1125,14 @@ pub trait PdfBackend: Send + Sync {
     /// `{form}_{image}`.
     fn page_xobjects(&self, page: PageId) -> Result<Vec<RawXObject>>;
 
+    /// Hand the images [`page_xobjects`](Self::page_xobjects) lists to `visit` one at a time, so
+    /// that no more than one of them need be decoded at once. The masks of an image may be left
+    /// out.
+    fn visit_page_images(&self, page: PageId, visit: &mut dyn FnMut(RawXObject)) -> Result<()> {
+        self.page_xobjects(page)?.into_iter().for_each(visit);
+        Ok(())
+    }
+
     /// What the XObject `name` is, in `scope`. `None` when the name does not resolve.
     ///
     /// Defaults to `None` -- every `Do` stays opaque -- so a backend that cannot read
@@ -1846,25 +1854,13 @@ impl PdfBackend for RawBackend {
     }
 
     fn page_xobjects(&self, page: PageId) -> Result<Vec<RawXObject>> {
-        // Fail on a page that is not there, as before; a page without resources has no images.
-        self.doc
-            .get_dict(page)
-            .map_err(|e| Error::PdfParse(e.to_string()))?;
-
-        // What the page paints, each name resolved in the resources of the stream it is in.
-        let painted = super::form_xobject::painted_xobject_names(self, page)?
-            .into_iter()
-            .filter_map(|(scope, name)| self.xobject_stream(scope, &name))
-            .map(|(id, _)| id)
-            .collect();
-
         let mut xobjects = Vec::new();
-        let mut walk = XObjectWalk {
-            painted,
-            ..XObjectWalk::default()
-        };
-        self.collect_images(ResourceScope::page(page), "", 0, &mut walk, &mut xobjects);
+        self.walk_page_images(page, 0, &mut |image| xobjects.push(image))?;
         Ok(xobjects)
+    }
+
+    fn visit_page_images(&self, page: PageId, visit: &mut dyn FnMut(RawXObject)) -> Result<()> {
+        self.walk_page_images(page, 1, visit)
     }
 
     fn xobject(&self, scope: ResourceScope, name: &[u8]) -> Option<PaintedXObject> {
@@ -2455,6 +2451,8 @@ fn read_shading(
 /// What [`RawBackend::collect_images`] has already seen on one page.
 #[derive(Default)]
 struct XObjectWalk {
+    /// The depth its images are read from: see `RawBackend::walk_page_images`.
+    mask_depth: usize,
     /// Forms and tiling patterns already descended into -- one that paints itself (or an
     /// ancestor) is entered once.
     forms: std::collections::HashSet<ObjectId>,
@@ -2499,6 +2497,28 @@ impl RawBackend {
                 && entry(b"BitsPerComponent").and_then(|v| v.as_i64()) == Some(1))
     }
 
+    /// The most the samples of the image `dict` describes can come to: its size in rows of up to
+    /// four components, a byte per row more for a predictor's tags. A stream that inflates to no
+    /// more than that is no bomb however well it compresses (a plot with large flat areas).
+    fn expected_samples(&self, dict: &RawPdfDict) -> u64 {
+        let int = |key: &[u8]| {
+            raw_dict_get(dict, key)
+                .map(|v| self.doc.resolve(v))
+                .and_then(|v| v.as_i64())
+        };
+        match (int(b"Width"), int(b"Height"), int(b"BitsPerComponent")) {
+            (Some(w), Some(h), bpc) if w > 0 && h > 0 => {
+                let row = (w
+                    .saturating_mul(4)
+                    .saturating_mul(bpc.unwrap_or(8).clamp(1, 16))
+                    + 7)
+                    / 8;
+                u64::try_from(row.saturating_add(1).saturating_mul(h)).unwrap_or(0)
+            }
+            _ => 0,
+        }
+    }
+
     /// Read an image XObject stream: its samples (the lossless filters applied), geometry,
     /// color space, and — `depth` bounding the chain — its soft mask. `admit` is offered what
     /// the color spaces take to read, as for [`PdfBackend::named_color_space`].
@@ -2520,20 +2540,7 @@ impl RawBackend {
                 .map(|v| self.doc.resolve(v))
                 .and_then(|v| v.as_i64())
         };
-        // The most the samples can come to: the dictionary's size in rows of up to four
-        // components, a byte per row more for a predictor's tags. A stream that inflates to no
-        // more than that is no bomb however well it compresses (a plot with large flat areas).
-        let expected = match (int(b"Width"), int(b"Height"), int(b"BitsPerComponent")) {
-            (Some(w), Some(h), bpc) if w > 0 && h > 0 => {
-                let row = (w
-                    .saturating_mul(4)
-                    .saturating_mul(bpc.unwrap_or(8).clamp(1, 16))
-                    + 7)
-                    / 8;
-                u64::try_from(row.saturating_add(1).saturating_mul(h)).unwrap_or(0)
-            }
-            _ => 0,
-        };
+        let expected = self.expected_samples(dict);
         let (data, filter) = match raw_stream::decode_image(stream, expected) {
             Ok(decoded) => (decoded.data, decoded.codec.map(str::to_string)),
             Err(_) => (stream.raw_data.clone(), Some(UNDECODED_IMAGE.to_string())),
@@ -2645,6 +2652,35 @@ impl RawBackend {
         parms
     }
 
+    /// Hand the images `page` paints to `visit`, each read as [`read_image`](Self::read_image)
+    /// does from `mask_depth` on: with its masks from 0, without them from 1.
+    fn walk_page_images(
+        &self,
+        page: PageId,
+        mask_depth: usize,
+        visit: &mut dyn FnMut(RawXObject),
+    ) -> Result<()> {
+        // Fail on a page that is not there, as before; a page without resources has no images.
+        self.doc
+            .get_dict(page)
+            .map_err(|e| Error::PdfParse(e.to_string()))?;
+
+        // What the page paints, each name resolved in the resources of the stream it is in.
+        let painted = super::form_xobject::painted_xobject_names(self, page)?
+            .into_iter()
+            .filter_map(|(scope, name)| self.xobject_stream(scope, &name))
+            .map(|(id, _)| id)
+            .collect();
+
+        let mut walk = XObjectWalk {
+            painted,
+            mask_depth,
+            ..XObjectWalk::default()
+        };
+        self.collect_images(ResourceScope::page(page), "", 0, &mut walk, visit);
+        Ok(())
+    }
+
     /// List the painted images in `scope`'s XObject resources, descending into its forms and
     /// its tiling patterns, whose cells resolve names in their own resources as a form does.
     /// An image reached through a form or a pattern is named `{form}_{image}`.
@@ -2654,7 +2690,7 @@ impl RawBackend {
         prefix: &str,
         depth: usize,
         walk: &mut XObjectWalk,
-        out: &mut Vec<RawXObject>,
+        visit: &mut dyn FnMut(RawXObject),
     ) {
         // Listing (unlike looking up one name) uses only the innermost resources: a form's
         // resources are its own, and a page's inherited ones are the page's.
@@ -2685,7 +2721,7 @@ impl RawBackend {
             if subtype == "Form" {
                 if depth < MAX_FORM_DEPTH && walk.forms.insert(id) {
                     let inner = ResourceScope::form(scope.page, id);
-                    self.collect_images(inner, &format!("{label}_"), depth + 1, walk, out);
+                    self.collect_images(inner, &format!("{label}_"), depth + 1, walk, visit);
                 }
                 continue;
             }
@@ -2693,9 +2729,11 @@ impl RawBackend {
                 continue;
             }
 
-            out.push(RawXObject {
+            // Held until the image is done with.
+            let _room = super::image_room::take(self.expected_samples(dict));
+            visit(RawXObject {
                 id: Some(id),
-                ..self.read_image(stream, label, 0, &mut |_| true)
+                ..self.read_image(stream, label, walk.mask_depth, &mut |_| true)
             });
         }
 
@@ -2713,7 +2751,7 @@ impl RawBackend {
             if is_tiling && depth < MAX_FORM_DEPTH && walk.forms.insert(id) {
                 let inner = ResourceScope::form(scope.page, id);
                 let label = format!("{prefix}{}_", String::from_utf8_lossy(name));
-                self.collect_images(inner, &label, depth + 1, walk, out);
+                self.collect_images(inner, &label, depth + 1, walk, visit);
             }
         }
     }
