@@ -37,6 +37,7 @@ mod ai_wiring;
 pub mod convert;
 pub mod detect;
 pub mod error;
+mod hyphen;
 pub mod model;
 pub mod parser;
 pub mod render;

@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::hyphen::HYPHENS;
 use crate::model::{Table, TableCell, TableRow};
 
 use super::column_text::ColumnText;
@@ -1457,7 +1458,7 @@ impl TableDetector {
                 pairs += 1;
                 let ends_closed = upper.ends_with(['.', ':', ';', '!', '?', ')', ']']);
                 let starts_lower = lower.chars().next().is_some_and(char::is_lowercase);
-                if upper.ends_with('-') || (!ends_closed && starts_lower) {
+                if upper.ends_with(HYPHENS) || (!ends_closed && starts_lower) {
                     run_on += 1;
                 }
             }

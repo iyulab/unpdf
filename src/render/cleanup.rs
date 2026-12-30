@@ -1,5 +1,6 @@
 //! Text cleanup pipeline for LLM training data preparation.
 
+use crate::hyphen::HYPHENS;
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
@@ -400,24 +401,25 @@ impl CleanupPipeline {
         // the line-break/space artifacts above always do.
         //
         // The hyphen an address breaks after is nearly always its own, so it stays.
-        let re = Regex::new(r"([a-zA-Z])-\s+([a-z])").unwrap();
+        let hyphens: String = HYPHENS.iter().collect();
+        let re = Regex::new(&format!(r"([a-zA-Z])([{hyphens}])\s+([a-z])")).unwrap();
         let mut joined = String::with_capacity(text.len());
         let mut done = 0;
         for broken in re.captures_iter(text) {
             joined.push_str(&text[done..broken.get(1).unwrap().end()]);
             let word = joined.rsplit(char::is_whitespace).next().unwrap_or("");
             if word.contains("://") || word.contains("www.") {
-                joined.push('-');
+                joined.push_str(&broken[2]);
             }
-            done = broken.get(2).unwrap().start();
+            done = broken.get(3).unwrap().start();
         }
         joined.push_str(&text[done..]);
         let text = joined;
 
         // A number range broken at its hyphen ("432: 298-\n306.") keeps the
         // hyphen — it is the range — and loses only the break.
-        let re_range = Regex::new(r"(\d)-\s+(\d)").unwrap();
-        re_range.replace_all(&text, "$1-$2").to_string()
+        let re_range = Regex::new(&format!(r"(\d[{hyphens}])\s+(\d)")).unwrap();
+        re_range.replace_all(&text, "$1$2").to_string()
     }
 
     /// Drop standalone lines that contain no alphanumeric / CJK / Hangul /
@@ -885,6 +887,20 @@ mod tests {
             "Expected number merged, got: {}",
             result
         );
+    }
+
+    /// The hyphen a word breaks at may be any of the characters a hyphen is written with.
+    #[test]
+    fn a_word_broken_at_any_hyphen_is_joined() {
+        let pipeline = CleanupPipeline::from_preset(CleanupPreset::Standard);
+        for hyphen in ['-', '\u{2010}', '\u{2011}'] {
+            let text = format!("infor{hyphen}\nmation and adip{hyphen} iscing, role{hyphen}based");
+            let joined = format!("information and adipiscing, role{hyphen}based");
+            assert_eq!(pipeline.process(&text), joined);
+            let text = format!("432: 298{hyphen}\n306, see www.my{hyphen}\nsite.org");
+            let joined = format!("432: 298{hyphen}306, see www.my{hyphen}site.org");
+            assert_eq!(pipeline.process(&text), joined);
+        }
     }
 
     #[test]

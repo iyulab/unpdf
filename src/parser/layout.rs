@@ -20,6 +20,7 @@ use super::page_turn::PageTurn;
 use super::text_ranges::{copy_ranges, push_range};
 use super::text_state::Shift;
 use crate::error::{Error, Result};
+use crate::hyphen::{DASHES, HYPHENS};
 use crate::model::{ImagePlacement, OmittedPageNumber, UnreadableFont, UnseenText};
 
 /// A text span with position and style information.
@@ -1055,7 +1056,7 @@ fn wraps_into(upper: &str, upper_y: f32, lower: &str, lower_y: f32, size: f32) -
         .next()
         .is_some_and(|c| c.is_lowercase() || c == '(');
     let upper_open = upper.ends_with(',')
-        || upper.ends_with('-')
+        || upper.ends_with(HYPHENS)
         || upper
             .rsplit(char::is_whitespace)
             .next()
@@ -1142,10 +1143,10 @@ fn section_number_depth(text: &str) -> Option<usize> {
     let (number, rest) = text.split_once(char::is_whitespace)?;
     // A dash, colon or closing parenthesis may separate the number from the title, against
     // either ("01 - Introduction", "02- Methods", "3) Results").
-    const SEPARATORS: [char; 5] = ['-', '–', '—', ':', ')'];
-    let number = number.trim_end_matches(SEPARATORS);
+    let separator = |c: char| DASHES.contains(&c) || matches!(c, ':' | ')');
+    let number = number.trim_end_matches(separator);
     let rest = rest.trim_start();
-    let rest = match rest.strip_prefix(SEPARATORS) {
+    let rest = match rest.strip_prefix(separator) {
         Some(after) if after.starts_with(char::is_whitespace) => after.trim_start(),
         _ => rest,
     };
@@ -1868,20 +1869,22 @@ pub(crate) fn opens_with_signed_number(text: &str) -> bool {
 /// itself, the figure and en dashes typesetters set for it, and their small and fullwidth
 /// forms. The em dash is not among them.
 fn is_minus_sign(c: char) -> bool {
-    matches!(
-        c,
-        '-' | '\u{2012}' | '\u{2013}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}'
-    )
+    HYPHENS.contains(&c)
+        || matches!(
+            c,
+            '\u{2012}' | '\u{2013}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}'
+        )
 }
 
 /// Whether `c` is a bullet or an enclosed-enumeration glyph — what can open a list item.
 fn is_list_glyph(c: char) -> bool {
     const BULLETS: &[char] = &[
-        '-', '–', '—', '*', '·', '∙', 'ㆍ', 'ㅇ', '•', '◦', '○', '●', '◎', '■', '□', '▪', '▫', '◼',
-        '◾', '◆', '◇', '★', '☆', '※', '→', '▶', '►', '▷', '▹', '◁', '◀', '◃', '◂', '☞',
+        '*', '·', '∙', 'ㆍ', 'ㅇ', '•', '◦', '○', '●', '◎', '■', '□', '▪', '▫', '◼', '◾', '◆',
+        '◇', '★', '☆', '※', '→', '▶', '►', '▷', '▹', '◁', '◀', '◃', '◂', '☞',
     ];
 
-    BULLETS.contains(&c)
+    DASHES.contains(&c)
+        || BULLETS.contains(&c)
         || matches!(c,
             // Enclosed Alphanumerics: ①-⑳, ⑴-⒇, ⒈-⒛, ⓐ-ⓩ, Ⓐ-Ⓩ, ⓪, ⓫-⓾
             '\u{2460}'..='\u{24FF}'
@@ -4723,7 +4726,7 @@ fn join_dashed_numbers(spans: &[TextSpan], stretches: &mut Vec<Vec<usize>>, firs
     };
     let dashed = |pieces: &[Vec<usize>]| {
         let text = stretch_text(spans, &pieces.concat());
-        ['-', '–', '—'].iter().any(|&dash| {
+        DASHES.iter().any(|&dash| {
             let number = text.strip_prefix(dash).and_then(|t| t.strip_suffix(dash));
             number.is_some_and(|n| {
                 !n.trim().is_empty() && n.trim().chars().all(|c| c.is_ascii_digit())
@@ -5595,7 +5598,7 @@ fn is_page_number_pattern(text: &str) -> bool {
     let text = text.trim();
 
     // Pattern: "- N -" or "– N –" or "— N —"
-    for dash in &['-', '–', '—'] {
+    for dash in &DASHES {
         let dash_str = dash.to_string();
         if let Some(inner) = text.strip_prefix(dash_str.as_str()) {
             if let Some(inner) = inner.trim().strip_suffix(dash_str.as_str()) {

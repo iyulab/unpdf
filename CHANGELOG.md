@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A word broken at the end of a line is joined whichever hyphen the font has.** Fonts name their hyphen `-`, U+2010 or
+  U+2011, and only the first was known: `applica‑ tion` came out in two pieces. The others now also mark list items, page numbers
+  and negative figures as `-` does.
+
 ## 0.68.0 — 2026-12-30
 
 ### Added
