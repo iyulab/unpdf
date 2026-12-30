@@ -66,9 +66,9 @@ pub struct MultiFormatWriter {
     /// Tracks whether any content has been written to the MD file.
     /// Used to determine correct page marker spacing.
     md_written: bool,
-    /// The page whose text the TXT file ends with, its last line not ended yet: its number, and
-    /// whether it ends with a paragraph.
-    txt_page: Option<(u32, bool)>,
+    /// The page whose text the TXT file ends with, its last line not ended yet: its number and
+    /// its last block.
+    txt_page: Option<(u32, Option<Block>)>,
 }
 
 impl MultiFormatWriter {
@@ -218,10 +218,13 @@ impl MultiFormatWriter {
         }
         if let Some(w) = self.txt.as_mut() {
             // A paragraph that goes on from the page before is one line with its first half.
-            let text = |b: Option<&Block>| matches!(b, Some(Block::Paragraph(p)) if !p.is_empty());
             let mut before = match (self.txt_page.take(), page.continues_previous) {
-                (Some((number, true)), Some(goes_on))
-                    if number + 1 == page.number && text(page.elements.first()) =>
+                (Some((number, Some(above))), Some(goes_on))
+                    if number + 1 == page.number
+                        && page
+                            .elements
+                            .first()
+                            .is_some_and(|below| goes_on.joins(&above, below)) =>
                 {
                     goes_on.separator()
                 }
@@ -243,7 +246,7 @@ impl MultiFormatWriter {
                 if !written {
                     w.write_all(before.as_bytes())?;
                 }
-                self.txt_page = written.then(|| (page.number, text(page.elements.last())));
+                self.txt_page = written.then(|| (page.number, page.elements.last().cloned()));
             }
         }
         if let Some(w) = self.json.as_mut() {

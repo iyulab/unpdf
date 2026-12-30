@@ -1,21 +1,25 @@
-//! Paragraphs a page break runs through.
+//! Paragraphs and listings a page break runs through.
 //!
 //! Each page is read by itself, so a paragraph that goes on over the page is two: the end of one
 //! page and the start of the next. What tells is on both sides of the break -- a line that runs to
 //! the column's edge without ending a sentence, and text of the same size that starts where a line
 //! of the paragraph would -- so a page keeps those two of its lines until its neighbour is read.
+//! The lines of a numbered listing tell by their numbers.
 //!
 //! The pages stay as they are: the second only says that it goes on ([`Continuation`]), and what
 //! writes the pages one after another joins the two halves.
 
 use super::layout::{line_join, BlockType, TextBlock, TextLine};
-use crate::model::Continuation;
+use super::listing::Numbered;
+use crate::model::{Block, Continuation, Page};
 
 /// The first and the last block of a page's text, as far as a paragraph may run through them.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageEnds {
     opens: Option<Opening>,
     closes: Option<Closing>,
+    /// The numbered listings the page starts and ends with.
+    listings: (Option<Numbered>, Option<Numbered>),
 }
 
 /// How a page's text opens: with a paragraph.
@@ -78,7 +82,41 @@ impl PageEnds {
                 breaks_words: b.hangul_breaks_in_words().last().is_some_and(|&b| b),
             })
         });
-        Self { opens, closes }
+        Self {
+            opens,
+            closes,
+            listings: (None, None),
+        }
+    }
+
+    /// The same for a page that starts, or ends, with a numbered listing.
+    pub fn with_listings(self, first: Option<Numbered>, last: Option<Numbered>) -> Self {
+        Self {
+            listings: (first, last),
+            ..self
+        }
+    }
+
+    /// Say on `page`, whose ends are `next`, that it goes on with what this page ends with. A
+    /// listing is then set in as far as it is under the lines it goes on from, and `next` says so
+    /// for the page after it.
+    pub fn mark(&self, page: &mut Page, next: &mut Self) {
+        let columns = match (&self.listings.1, &next.listings.0) {
+            (Some(above), Some(below)) => above.goes_on(below),
+            _ => None,
+        };
+        let Some(columns) = columns else {
+            page.continues_previous = self.goes_on(next);
+            return;
+        };
+        page.continues_previous = Some(Continuation::Code);
+        if let Some(Block::Code { content }) = page.elements.first_mut() {
+            *content = set_in(content, columns);
+        }
+        let (first, last) = &mut next.listings;
+        if first == last {
+            *last = last.map(|listing| listing.set_in(columns));
+        }
     }
 
     /// Whether the text of the page after this one goes on with this page's last paragraph.
@@ -122,6 +160,16 @@ impl PageEnds {
             }
         })
     }
+}
+
+/// The lines of `content`, each that is not empty after `columns` spaces.
+fn set_in(content: &str, columns: usize) -> String {
+    let space = " ".repeat(columns);
+    let lines = content.split('\n').map(|line| match line {
+        "" => String::new(),
+        line => format!("{space}{line}"),
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// How far, in ems, `line` stops short of the edge the other lines of its column run to, of the
@@ -190,6 +238,7 @@ mod tests {
     fn join(above: Closing, below: &str, x: f32) -> Option<Continuation> {
         let above = PageEnds {
             opens: None,
+            listings: (None, None),
             closes: Some(above),
         };
         let below = PageEnds {
@@ -200,6 +249,7 @@ mod tests {
                 second_line: Some(72.0),
             }),
             closes: None,
+            listings: (None, None),
         };
         above.goes_on(&below)
     }

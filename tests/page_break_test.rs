@@ -12,6 +12,20 @@ use unpdf::render::{
 
 /// A document of a page for each of `pages`, whose lines are set one under another.
 fn parse(pages: &[&[&str]]) -> Document {
+    let content = |lines: &&[&str]| -> String {
+        let lines = lines.iter().enumerate().filter(|(_, l)| !l.is_empty());
+        lines
+            .map(|(n, line)| {
+                let y = 700 - 14 * n;
+                format!("BT /F1 11 Tf 72 {y} Td ({line}) Tj ET\n")
+            })
+            .collect()
+    };
+    document(&pages.iter().map(content).collect::<Vec<_>>())
+}
+
+/// A document of a page for each of `pages`, with Helvetica as F1 and Courier as F2.
+fn document(pages: &[String]) -> Document {
     let font = 3 + 2 * pages.len();
     let kids: String = (0..pages.len())
         .map(|i| format!("{} 0 R ", 3 + 2 * i))
@@ -20,19 +34,11 @@ fn parse(pages: &[&[&str]]) -> Document {
         b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
         format!("<</Type/Pages/Kids[{kids}]/Count {}>>", pages.len()).into_bytes(),
     ];
-    for (i, lines) in pages.iter().enumerate() {
-        let content: String = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| !line.is_empty())
-            .map(|(n, line)| {
-                let y = 700 - 14 * n;
-                format!("BT /F1 11 Tf 72 {y} Td ({line}) Tj ET\n")
-            })
-            .collect();
+    for (i, content) in pages.iter().enumerate() {
         objects.push(
             format!(
-                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 {font} 0 R>>>>/Contents {} 0 R>>",
+                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 {font} 0 R/F2 {} 0 R>>>>/Contents {} 0 R>>",
+                font + 1,
                 4 + 2 * i
             )
             .into_bytes(),
@@ -42,7 +48,12 @@ fn parse(pages: &[&[&str]]) -> Document {
             content.as_bytes(),
         ));
     }
-    objects.push(b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_vec());
+    for face in ["Helvetica", "Courier"] {
+        objects.push(
+            format!("<</Type/Font/Subtype/Type1/BaseFont/{face}/Encoding/WinAnsiEncoding>>")
+                .into_bytes(),
+        );
+    }
     unpdf::parse_bytes(&assemble(objects)).expect("parses")
 }
 
@@ -158,4 +169,71 @@ fn what_ends_or_starts_a_paragraph_is_left_alone() {
         let document = parse(&[first, second]);
         assert_eq!(document.pages[1].continues_previous, None, "{second:?}");
     }
+}
+
+/// A page of code whose lines are numbered from `first`, in Helvetica with their right edges
+/// aligned.
+fn listing(first: usize, lines: &[&str]) -> String {
+    let mut content = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        let y = 700 - 12 * i;
+        let number = (first + i).to_string();
+        let x = 86.0 - 5.56 * number.len() as f32;
+        content += &format!("BT /F1 10 Tf {x} {y} Td ({number}) Tj ET\n");
+        let code = line.trim_start();
+        let x = 92 + 6 * (line.len() - code.len());
+        content += &format!("BT /F2 10 Tf {x} {y} Td ({code}) Tj ET\n");
+    }
+    content
+}
+
+/// The halves of a listing are one block of code, each line as far in as on paper: a page none of
+/// whose lines starts at the left says so only beside the page before, and the page after it too.
+#[test]
+fn a_listing_cut_by_page_breaks_is_one_block_of_code() {
+    let document = document(&[
+        listing(8, &["while true; do", "  make one"]),
+        listing(10, &["  make two", "    make three"]),
+        listing(12, &["  make four", "done"]),
+    ]);
+    let code = "while true; do\n  make one\n  make two\n    make three\n  make four\ndone";
+    assert_eq!(document.pages[0].continues_previous, None);
+    for page in &document.pages[1..] {
+        assert_eq!(page.continues_previous, Some(Continuation::Code));
+    }
+    let options = RenderOptions::default();
+    let whole = markdown(&document, &options);
+    assert_eq!(whole.trim_end(), format!("```\n{code}\n```"));
+    assert_eq!(to_text(&document, &options).unwrap().trim_end(), code);
+    assert_eq!(document.plain_text().trim_end(), code);
+
+    let streamed =
+        unpdf::render::collect_content(StreamingRenderer::new(&document, options.clone()).unwrap());
+    assert_eq!(streamed.trim_end(), whole.trim_end());
+    let mut blocks = BlockRenderer::new(options.clone());
+    let pages = document.pages.iter();
+    let mut paged: String = pages.map(|page| blocks.render_page(page)).collect();
+    paged.push_str(&blocks.finish());
+    assert_eq!(paged.trim_end(), whole.trim_end());
+
+    let marked = options.with_page_markers(PageMarkerStyle::Comment);
+    let marked = markdown(&document, &marked);
+    assert_eq!(marked.matches("```").count(), 6, "{marked}");
+}
+
+/// Numbers that start again are another listing's, and a half that needs a longer fence than the
+/// other keeps its own.
+#[test]
+fn listings_that_are_not_one_stay_apart() {
+    let first = listing(1, &["make one", "make two"]);
+    let other = document(&[first.clone(), listing(1, &["make three", "make four"])]);
+    assert_eq!(other.pages[1].continues_previous, None);
+    let fenced = document(&[first, listing(3, &["echo ```", "make four"])]);
+    let options = RenderOptions::default();
+    for document in [&other, &fenced] {
+        let md = markdown(document, &options);
+        assert!(md.contains("make two\n```\n"), "{md}");
+    }
+    let md = markdown(&fenced, &options);
+    assert!(md.contains("````\necho ```\nmake four\n````"), "{md}");
 }

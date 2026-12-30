@@ -463,12 +463,11 @@ where
                 Ok(ParsedPage {
                     mut page,
                     marks,
-                    ends,
+                    mut ends,
                 }) => {
-                    page.continues_previous = before
-                        .take()
-                        .filter(|(number, _)| number + 1 == n)
-                        .and_then(|(_, above)| above.goes_on(&ends));
+                    if let Some((_, above)) = before.take().filter(|(number, _)| number + 1 == n) {
+                        above.mark(&mut page, &mut ends);
+                    }
                     *before = Some((n, ends));
                     if page.ocr_text_suppressed {
                         quality.note_suppressed_ocr_page();

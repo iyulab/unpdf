@@ -75,11 +75,15 @@ impl MarkdownRenderer {
         let mut previous: Option<&Page> = None;
         for page in &doc.pages {
             if self.options.page_selection.includes(page.number) {
-                if let Some(join) = previous.and_then(|p| self.options.join(p, page)) {
-                    output.truncate(output.trim_end_matches('\n').len());
-                    output.push_str(join);
+                let seam = previous.and_then(|p| self.options.seam(p, page));
+                if let Some(seam) = &seam {
+                    seam.close(&mut output);
                 }
+                let start = output.len();
                 self.render_page(&mut output, page);
+                if let Some(seam) = &seam {
+                    seam.open(&mut output, start);
+                }
                 previous = Some(page);
             }
         }

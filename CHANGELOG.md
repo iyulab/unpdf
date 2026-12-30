@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- **A listing with numbered lines that a page break runs through is one block of code** in Markdown and text of the whole
+  document, from every binding and the command line. Each page keeps its half, the second set in as far as it stands under the
+  first, and `continues_previous` of its page has a new value, `"code"`. With page markers on the halves stay apart.
+
 ### Fixed
 
 - **A word broken at the end of a line is joined whichever hyphen the font has.** Fonts name their hyphen `-`, U+2010 or

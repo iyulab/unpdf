@@ -31,7 +31,7 @@
 //! ```
 
 use crate::error::Result;
-use crate::model::{Block, Document, Metadata, Page};
+use crate::model::{Block, Continuation, Document, Metadata, Page};
 
 use super::syntax::{paragraph_markdown_in, render_table, OpenItems};
 use super::{PageMarkerStyle, RenderOptions};
@@ -134,6 +134,8 @@ pub struct StreamingRenderer<'a> {
     blocks: BlockRenderer,
     state: StreamState,
     current_page_number: u32,
+    /// Where the page rendered last goes on in the next.
+    seam: Option<Seam>,
 }
 
 impl<'a> StreamingRenderer<'a> {
@@ -150,6 +152,7 @@ impl<'a> StreamingRenderer<'a> {
             blocks: BlockRenderer::new(options),
             state: StreamState::Initial,
             current_page_number: 0,
+            seam: None,
         })
     }
 
@@ -183,12 +186,61 @@ impl<'a> StreamingRenderer<'a> {
 }
 
 impl RenderOptions {
-    /// What stands between `previous` and the page rendered after it when one paragraph runs
-    /// through both. A page's marker keeps them apart.
-    pub(super) fn join(&self, previous: &Page, page: &Page) -> Option<&'static str> {
-        (self.page_markers == PageMarkerStyle::None)
-            .then(|| page.join_to(previous))
-            .flatten()
+    /// The seam between `previous` and the page rendered after it when a paragraph or a listing
+    /// runs through both. A page's marker keeps them apart.
+    pub(super) fn seam(&self, previous: &Page, page: &Page) -> Option<Seam> {
+        page.join_to(previous)?;
+        self.seam_between(
+            previous.elements.last()?,
+            page.elements.first()?,
+            page.continues_previous?,
+        )
+    }
+
+    fn seam_between(&self, above: &Block, below: &Block, goes_on: Continuation) -> Option<Seam> {
+        if self.page_markers != PageMarkerStyle::None || !goes_on.joins(above, below) {
+            return None;
+        }
+        match (above, below) {
+            (Block::Code { content: above }, Block::Code { content: below }) => {
+                // One fence holds both halves only if it is the fence of each.
+                let fence = super::syntax::code_fence(above);
+                (fence == super::syntax::code_fence(below)).then_some(Seam::Code { fence })
+            }
+            _ => Some(Seam::Text(goes_on.separator())),
+        }
+    }
+}
+
+/// Where the Markdown of two pages is one block's.
+#[derive(Debug, Clone)]
+pub(super) enum Seam {
+    /// A paragraph, with this between its halves.
+    Text(&'static str),
+    /// A block of code in this fence.
+    Code { fence: String },
+}
+
+impl Seam {
+    /// End `output`, the Markdown up to the seam, so that the other half can follow.
+    pub(super) fn close(&self, output: &mut String) {
+        output.truncate(output.trim_end_matches('\n').len());
+        match self {
+            Self::Text(separator) => output.push_str(separator),
+            Self::Code { fence } => {
+                output.truncate(output.strip_suffix(fence.as_str()).unwrap_or(output).len());
+            }
+        }
+    }
+
+    /// Take what opens the block again from the Markdown after the seam, at `start` of `output`.
+    pub(super) fn open(&self, output: &mut String, start: usize) {
+        if let Self::Code { fence } = self {
+            let opening = format!("{fence}\n");
+            if output[start..].starts_with(&opening) {
+                output.replace_range(start..start + opening.len(), "");
+            }
+        }
     }
 }
 
@@ -202,9 +254,9 @@ pub struct BlockRenderer {
     options: RenderOptions,
     /// The list items open after the last block rendered with `render_block_after`.
     open_items: OpenItems,
-    /// The page [`render_page`](Self::render_page) rendered last: its number, whether it ends with
-    /// a paragraph, and the blank line after it, not yet written.
-    last_page: Option<(u32, bool, String)>,
+    /// The page [`render_page`](Self::render_page) rendered last: its number, its last block, and
+    /// what ends that block, not yet written.
+    last_page: Option<(u32, Option<Block>, String)>,
 }
 
 impl BlockRenderer {
@@ -218,34 +270,48 @@ impl BlockRenderer {
         }
     }
 
-    /// Render a page's blocks as they follow those of the page rendered before it: a paragraph
-    /// that goes on from that page ([`Page::continues_previous`]) is one with its first half,
-    /// unless pages are marked. For that the blank line after a page is held back until the next
-    /// is rendered; [`finish`](Self::finish) gives the last. A page's marker is the caller's to
-    /// write, before the page.
+    /// Render a page's blocks as they follow those of the page rendered before it: a paragraph or
+    /// a listing that goes on from that page ([`Page::continues_previous`]) is one with its first
+    /// half, unless pages are marked. For that the blank line after a page, and the fence that
+    /// closes a block of code there, are held back until the next is rendered;
+    /// [`finish`](Self::finish) gives the last. A page's marker is the caller's to write, before
+    /// the page.
     pub fn render_page(&mut self, page: &Page) -> String {
-        let text = |b: Option<&Block>| matches!(b, Some(Block::Paragraph(p)) if !p.is_empty());
         let mut out = String::new();
-        if let Some((number, ends_in_text, blank)) = self.last_page.take() {
-            let goes_on = page.continues_previous.filter(|_| {
-                self.options.page_markers == PageMarkerStyle::None
-                    && ends_in_text
-                    && number.checked_add(1) == Some(page.number)
-                    && text(page.elements.first())
-            });
-            out.push_str(goes_on.map_or(&blank, |c| c.separator()));
+        let mut seam = None;
+        if let Some((number, above, held)) = self.last_page.take() {
+            if number.checked_add(1) == Some(page.number) {
+                let halves = above.as_ref().zip(page.elements.first());
+                seam = halves
+                    .zip(page.continues_previous)
+                    .and_then(|((a, b), goes_on)| self.options.seam_between(a, b, goes_on));
+            }
+            match &seam {
+                Some(Seam::Text(separator)) => out.push_str(separator),
+                Some(Seam::Code { .. }) => {}
+                None => out.push_str(&held),
+            }
         }
+        let start = out.len();
         let mut previous = None;
         for block in &page.elements {
             out.push_str(&self.render_block_after(previous, block));
             previous = Some(block);
         }
-        let blank = out.split_off(out.trim_end_matches('\n').len());
-        self.last_page = Some((page.number, text(previous), blank));
+        if let Some(seam) = seam {
+            seam.open(&mut out, start);
+        }
+        let mut end = out.trim_end_matches('\n').len();
+        if let Some(Block::Code { content }) = previous {
+            let fence = super::syntax::code_fence(content);
+            end = out[..end].strip_suffix(&fence).map_or(end, str::len);
+        }
+        let held = out.split_off(end);
+        self.last_page = Some((page.number, previous.cloned(), held));
         out
     }
 
-    /// The blank line after the last page rendered.
+    /// What ends the last page rendered: a blank line, and the fence of a block of code there.
     pub fn finish(&mut self) -> String {
         self.last_page.take().map(|p| p.2).unwrap_or_default()
     }
@@ -368,12 +434,15 @@ impl<'a> Iterator for StreamingRenderer<'a> {
                         let block = &page.elements[block_index];
                         let previous = block_index.checked_sub(1).map(|i| &page.elements[i]);
                         let mut content = self.blocks.render_block_after(previous, block);
+                        if let Some(seam) = self.seam.take() {
+                            seam.open(&mut content, 0);
+                        }
                         if block_index + 1 == page.elements.len() {
                             let next = self.find_next_page(page_index + 1);
                             let next = next.map(|i| &self.doc.pages[i]);
-                            if let Some(join) = next.and_then(|n| self.options().join(page, n)) {
-                                content.truncate(content.trim_end_matches('\n').len());
-                                content.push_str(join);
+                            self.seam = next.and_then(|n| self.options().seam(page, n));
+                            if let Some(seam) = &self.seam {
+                                seam.close(&mut content);
                             }
                         }
 

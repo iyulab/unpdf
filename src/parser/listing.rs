@@ -50,6 +50,55 @@ struct LineNumber {
     code: Option<(f32, f32)>,
 }
 
+/// The numbers of a listing, and where its lines stand by them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Numbered {
+    first: u32,
+    last: u32,
+    /// The size of its lines, and the width of a column of their face.
+    size: f32,
+    column: f32,
+    /// How far its leftmost line starts from the left edge and from the right edge of its first
+    /// number, and of its last.
+    from_first: (f32, f32),
+    from_last: (f32, f32),
+}
+
+impl Numbered {
+    /// How many columns further in `below` starts than this listing, when it is the same one going
+    /// on over the page: its numbers go on, and no line of it starts left of all the lines here --
+    /// how far in those stand is not in the text any more.
+    pub fn goes_on(&self, below: &Self) -> Option<usize> {
+        const SAME_SIZE: f32 = 0.5;
+        if self.last.checked_add(1) != Some(below.first)
+            || (self.size - below.size).abs() > SAME_SIZE
+        {
+            return None;
+        }
+        // The numbers are aligned at one of their edges, and 9 and 10 share only that one.
+        let by = |a: f32, b: f32| ((b - a) / self.column).round() as i32;
+        let left = by(self.from_last.0, below.from_first.0);
+        let right = by(self.from_last.1, below.from_first.1);
+        let further = if left.abs() < right.abs() {
+            left
+        } else {
+            right
+        };
+        usize::try_from(further).ok()
+    }
+
+    /// The same listing once its lines are set `columns` further in: they start that much left of
+    /// where they stand, and what goes on from them is measured from there.
+    pub fn set_in(mut self, columns: usize) -> Self {
+        let by = columns as f32 * self.column;
+        for from in [&mut self.from_first, &mut self.from_last] {
+            from.0 -= by;
+            from.1 -= by;
+        }
+        self
+    }
+}
+
 /// A listing taken out of a page's text.
 #[derive(Debug, Clone)]
 pub(crate) struct Listing {
@@ -62,6 +111,7 @@ pub(crate) struct Listing {
     pub content: String,
     /// The runs it is made of.
     pub spans: Vec<TextSpan>,
+    pub numbered: Numbered,
 }
 
 /// Take the listings with numbered lines out of `spans`.
@@ -109,7 +159,8 @@ pub(crate) fn take_listings(spans: &mut Vec<TextSpan>, grids: &[LatticeGrid]) ->
             grouped[i] = true;
             taken.insert(numbers[i].span);
         }
-        listings.push(listing(&lines, numbers[first].left, spans));
+        let ends = (&numbers[first], &numbers[run[run.len() - 1]]);
+        listings.push(listing(&lines, ends, spans));
     }
     if !taken.is_empty() {
         let mut at = 0;
@@ -192,9 +243,9 @@ fn lines_of(run: &[usize], numbers: &[LineNumber], spans: &[TextSpan]) -> Vec<Li
     lines
 }
 
-/// The listing of `lines`, its numbers starting at `left`. What stands apart in a line, and a line
+/// The listing of `lines`, its numbers those from the first to the last of `ends`. What stands apart in a line, and a line
 /// from the edge of the others, stands as many columns of the face apart.
-fn listing(lines: &[Line], left: f32, spans: &[TextSpan]) -> Listing {
+fn listing(lines: &[Line], ends: (&LineNumber, &LineNumber), spans: &[TextSpan]) -> Listing {
     let shown = |line: &Line| {
         let written = line.pieces.iter().map(|&i| &spans[i]);
         written
@@ -230,9 +281,17 @@ fn listing(lines: &[Line], left: f32, spans: &[TextSpan]) -> Listing {
     Listing {
         top: lines[0].y + size,
         bottom: lines[lines.len() - 1].y,
-        left,
+        left: ends.0.left,
         right,
         content: content[first..].trim_end().to_string(),
+        numbered: Numbered {
+            first: ends.0.value,
+            last: ends.1.value,
+            size,
+            column,
+            from_first: (edge - ends.0.left, edge - ends.0.right),
+            from_last: (edge - ends.1.left, edge - ends.1.right),
+        },
         spans: rows.into_iter().flatten().collect(),
     }
 }

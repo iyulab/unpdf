@@ -72,7 +72,7 @@ pub enum UnseenReason {
     Covered,
 }
 
-/// What the first paragraph of a page goes on with from the page before.
+/// What the first block of a page goes on with from the page before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Continuation {
@@ -80,14 +80,28 @@ pub enum Continuation {
     Paragraph,
     /// The last word of its last paragraph, as Korean, Chinese and Japanese lines may break.
     Word,
+    /// Its last block of code, whose lines are numbered on from one page to the other.
+    Code,
 }
 
 impl Continuation {
-    /// What stands between the two halves once they are one paragraph.
+    /// Whether `above`, the last block of a page, and `below`, the first of the next, can be the
+    /// two halves of what goes on so.
+    pub fn joins(self, above: &Block, below: &Block) -> bool {
+        let is_text = |b: &Block| matches!(b, Block::Paragraph(p) if !p.is_empty());
+        let is_code = |b: &Block| matches!(b, Block::Code { .. });
+        match self {
+            Self::Paragraph | Self::Word => is_text(above) && is_text(below),
+            Self::Code => is_code(above) && is_code(below),
+        }
+    }
+
+    /// What stands between the text of the two halves once they are one.
     pub fn separator(self) -> &'static str {
         match self {
             Self::Paragraph => " ",
             Self::Word => "",
+            Self::Code => "\n",
         }
     }
 }
@@ -109,10 +123,10 @@ pub struct Page {
     /// Content blocks on the page
     pub elements: Vec<Block>,
 
-    /// Whether the page opens in the middle of the paragraph the page before ends with, by the
-    /// layout of both. The two halves stay on their pages here; Markdown and plain text written
-    /// of the whole document have them as one paragraph, unless pages are marked. Omitted from
-    /// JSON when the page starts with something of its own.
+    /// Whether the page opens in the middle of the paragraph or the numbered listing the page
+    /// before ends with, by the layout of both. The two halves stay on their pages here; Markdown
+    /// and plain text written of the whole document have them as one, unless pages are marked.
+    /// Omitted from JSON when the page starts with something of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues_previous: Option<Continuation>,
 
@@ -426,15 +440,14 @@ impl Page {
             .join("\n\n")
     }
 
-    /// What stands between the text of `previous` and this page's when a paragraph goes on from
-    /// one to the other and nothing comes between its halves; `None` when each ends and starts
-    /// blocks of its own.
+    /// What stands between the text of `previous` and this page's when a paragraph or a listing
+    /// goes on from one to the other and nothing comes between its halves; `None` when each ends
+    /// and starts blocks of its own.
     pub fn join_to(&self, previous: &Page) -> Option<&'static str> {
-        let is_text = |b: Option<&Block>| matches!(b, Some(Block::Paragraph(p)) if !p.is_empty());
+        let goes_on = self.continues_previous?;
+        let (above, below) = (previous.elements.last()?, self.elements.first()?);
         let adjacent = previous.number.checked_add(1) == Some(self.number);
-        (adjacent && is_text(previous.elements.last()) && is_text(self.elements.first()))
-            .then_some(self.continues_previous?)
-            .map(Continuation::separator)
+        (adjacent && goes_on.joins(above, below)).then(|| goes_on.separator())
     }
 
     /// Check if the page is empty (no content blocks).

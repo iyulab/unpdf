@@ -732,8 +732,14 @@ struct Element {
     y: f32,
     single_line: bool,
     block: Block,
-    /// Which of the page's text blocks it is, when it is one as a whole.
-    source: Option<usize>,
+    source: Option<Source>,
+}
+
+/// What an element is as a whole: which of the page's text blocks, or of its numbered listings.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    Text(usize),
+    Listing(usize),
 }
 
 /// The share of a table's cells that must hold text for it to be read as a table. Structure
@@ -1324,7 +1330,8 @@ fn extract_page_with_tables_fn(
     let mut blocks: Vec<MarkedBlock> = Vec::new();
     // The page's text, and which piece of it each block is.
     let mut text_blocks: Vec<super::layout::TextBlock> = Vec::new();
-    let mut sources: Vec<Option<usize>> = Vec::new();
+    let mut sources: Vec<Option<Source>> = Vec::new();
+    let mut numbered = Vec::new();
 
     if !lattice_tables.is_empty()
         || !ruled_lines.is_empty()
@@ -1354,7 +1361,8 @@ fn extract_page_with_tables_fn(
             tables.push((extent, table_elements(extent.top, table)));
         }
         // A listing stands in the text as a table does.
-        for listing in listings {
+        numbered = listings.iter().map(|l| l.numbered).collect();
+        for (i, listing) in listings.into_iter().enumerate() {
             let extent = Extent::of_listing(&listing);
             taken.push(extent.taken_table(true, &[]));
             mark_links_incomplete(&listing.spans);
@@ -1365,7 +1373,7 @@ fn extract_page_with_tables_fn(
                 block: Block::Code {
                     content: listing.content,
                 },
-                source: None,
+                source: Some(Source::Listing(i)),
             };
             tables.push((extent, vec![code]));
         }
@@ -1456,7 +1464,8 @@ fn extract_page_with_tables_fn(
                         Element {
                             y: baseline,
                             single_line: block.lines.len() == 1,
-                            source: matches!(para_block, Block::Paragraph(_)).then_some(i),
+                            source: matches!(para_block, Block::Paragraph(_))
+                                .then_some(Source::Text(i)),
                             block: para_block,
                             heading: block.heading_mark(),
                         },
@@ -1503,18 +1512,25 @@ fn extract_page_with_tables_fn(
                         Block::Paragraph(list_item_paragraph(block))
                     }
                 };
-                sources.push(matches!(para_block, Block::Paragraph(_)).then_some(i));
+                let is_text = matches!(para_block, Block::Paragraph(_));
+                sources.push(is_text.then_some(Source::Text(i)));
                 blocks.push((para_block, mark));
             }
         }
     }
 
-    let block_at = |end: Option<&Option<usize>>| end.copied().flatten().map(|i| &text_blocks[i]);
-    let ends = PageEnds::of(
-        &text_blocks,
-        block_at(sources.first()),
-        block_at(sources.last()),
-    );
+    let first = sources.first().copied().flatten();
+    let last = sources.last().copied().flatten();
+    let block_at = |end: Option<Source>| match end? {
+        Source::Text(i) => text_blocks.get(i),
+        Source::Listing(_) => None,
+    };
+    let listing_at = |end: Option<Source>| match end? {
+        Source::Listing(i) => numbered.get(i).copied(),
+        Source::Text(_) => None,
+    };
+    let ends = PageEnds::of(&text_blocks, block_at(first), block_at(last))
+        .with_listings(listing_at(first), listing_at(last));
     Ok((blocks, ends))
 }
 

@@ -45,7 +45,12 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
             }
             if matches!(block, Block::Code { .. }) {
                 flush(&mut prose, &mut parts);
-                parts.push(text);
+                if let Some((join, above)) = join.take().zip(parts.last_mut()) {
+                    above.push_str(join);
+                    above.push_str(&text);
+                } else {
+                    parts.push(text);
+                }
             } else if let Some((join, above)) = join.take().zip(prose.last_mut()) {
                 above.push_str(join);
                 above.push_str(&text);
