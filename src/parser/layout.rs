@@ -2828,14 +2828,44 @@ impl<'a> LayoutAnalyzer<'a> {
                         && text_state.params.size > 0.0
                         && text_state.params.char_spacing / text_state.params.size * 1000.0
                             >= TC_CELL_GAP;
+                    // So does word spacing by `Tw`, added to every space (ISO 32000-1, 9.3.3):
+                    // the cells of a row are then one string with a space between them. The
+                    // spaces of a justified line are stretched so too, but not as far, and those
+                    // between figures hardly ever.
+                    let word_room = if text_state.params.size > 0.0 {
+                        text_state.params.word_spacing / text_state.params.size * 1000.0
+                    } else {
+                        0.0
+                    };
+                    let space_width = (measured
+                        && matches!(&*op.operator, "Tj" | "TJ")
+                        && word_room >= TJ_CELL_GAP)
+                        .then(|| {
+                            self.backend.glyph_advances(
+                                op.scope(page_id),
+                                &text_state.font_resource,
+                                b" ",
+                            )
+                        })
+                        .flatten()
+                        .filter(|glyphs| glyphs.len() == 1 && glyphs[0].is_word_space)
+                        .map(|glyphs| glyphs[0].width);
+                    let one_byte_glyphs = |bytes: &[u8]| {
+                        self.backend
+                            .glyph_advances(op.scope(page_id), &text_state.font_resource, bytes)
+                            .is_some_and(|glyphs| glyphs.len() == bytes.len())
+                    };
                     let glyph_strings;
                     let parts = if spread {
-                        glyph_strings = one_glyph_strings(items, |bytes| {
-                            self.backend
-                                .glyph_advances(op.scope(page_id), &text_state.font_resource, bytes)
-                                .is_some_and(|glyphs| glyphs.len() == bytes.len())
-                        });
+                        glyph_strings = one_glyph_strings(items, one_byte_glyphs);
                         split_before_each_string(&glyph_strings)
+                    } else if let Some(width) = space_width {
+                        let space = width
+                            + word_room
+                            + text_state.params.char_spacing / text_state.params.size * 1000.0;
+                        let all = word_room >= TC_CELL_GAP;
+                        glyph_strings = spaces_as_gaps(items, space, all, one_byte_glyphs);
+                        split_at_cell_gaps(&glyph_strings)
                     } else if splittable {
                         split_at_cell_gaps(items)
                     } else {
@@ -6049,9 +6079,30 @@ fn reads_left_to_right(tm: &[f32; 6], ctm: &[f32; 6]) -> bool {
 /// separates cells, not words ([`COLUMN_GAP_EM`]).
 const TJ_CELL_GAP: f32 = COLUMN_GAP_EM * 1000.0;
 
+/// The same between two figures, which no justified line stretches so far: the columns of a table
+/// of figures may stand this close.
+const TJ_FIGURE_GAP: f32 = 500.0;
+
+/// Whether the adjustment at `at` stands between two strings of figures.
+fn parts_figures(items: &[PdfValue], at: usize) -> bool {
+    let is_figure =
+        |item: Option<&PdfValue>| matches!(item, Some(PdfValue::Str(bytes)) if is_figures(bytes));
+    is_figure(at.checked_sub(1).and_then(|i| items.get(i))) && is_figure(items.get(at + 1))
+}
+
+/// Whether the codes of a string are those of a figure of two digits or more.
+fn is_figures(bytes: &[u8]) -> bool {
+    let bytes = bytes.trim_ascii();
+    let digits = bytes.iter().filter(|b| b.is_ascii_digit()).count();
+    digits * 2 >= bytes.len().max(4)
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_digit() || b".,%$()-".contains(b))
+}
+
 /// The parts of a TJ array between its cell gaps — adjustments of at least [`TJ_CELL_GAP`]
 /// that follow a drawn string and precede another. Each gap starts the part after it, so
-/// that part's lead carries it.
+/// that part's lead carries it. Between two figures a gap of [`TJ_FIGURE_GAP`] does.
 fn split_at_cell_gaps(items: &[PdfValue]) -> Vec<&[PdfValue]> {
     let mut parts = Vec::new();
     let mut start = 0;
@@ -6064,7 +6115,12 @@ fn split_at_cell_gaps(items: &[PdfValue]) -> Vec<&[PdfValue]> {
                 let more = items[i + 1..]
                     .iter()
                     .any(|later| matches!(later, PdfValue::Str(_)));
-                if drawn && more && gap >= TJ_CELL_GAP {
+                let least = if parts_figures(items, i) {
+                    TJ_FIGURE_GAP
+                } else {
+                    TJ_CELL_GAP
+                };
+                if drawn && more && gap >= least {
                     parts.push(&items[start..i]);
                     start = i;
                     drawn = false;
@@ -6075,6 +6131,58 @@ fn split_at_cell_gaps(items: &[PdfValue]) -> Vec<&[PdfValue]> {
     }
     parts.push(&items[start..]);
     parts
+}
+
+/// `items` with the spaces before another glyph written as the adjustment that moves as far,
+/// `space` thousandths each: all of them, or those between two figures only. Not where the
+/// adjustments after a space take its width back. A string is looked into
+/// where its codes are of one byte (`one_byte_glyphs`).
+fn spaces_as_gaps(
+    items: &[PdfValue],
+    space: f32,
+    all: bool,
+    one_byte_glyphs: impl Fn(&[u8]) -> bool,
+) -> Vec<PdfValue> {
+    let mut pieces: Vec<PdfValue> = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            PdfValue::Str(bytes) if bytes.contains(&b' ') && one_byte_glyphs(bytes) => {
+                let cut = bytes.chunk_by(|&a, &b| a != b' ' || b == b' ');
+                pieces.extend(cut.map(|piece| PdfValue::Str(piece.to_vec())));
+            }
+            other => pieces.push(other.clone()),
+        }
+    }
+    let mut out = Vec::with_capacity(pieces.len());
+    for (i, piece) in pieces.iter().enumerate() {
+        let next = pieces[i + 1..].iter().find_map(|later| match later {
+            PdfValue::Str(bytes) => Some(bytes),
+            _ => None,
+        });
+        match (piece, next) {
+            (PdfValue::Str(bytes), Some(next))
+                if bytes.ends_with(b" ") && (all || (is_figures(bytes) && is_figures(next))) =>
+            {
+                let ink = bytes.len() - bytes.iter().rev().take_while(|&&b| b == b' ').count();
+                let gap = space * (bytes.len() - ink) as f32;
+                let back: f32 = pieces[i + 1..]
+                    .iter()
+                    .take_while(|later| !matches!(later, PdfValue::Str(_)))
+                    .filter_map(get_number_from_value)
+                    .sum();
+                if gap - back < TJ_CELL_GAP {
+                    out.push(piece.clone());
+                    continue;
+                }
+                if ink > 0 {
+                    out.push(PdfValue::Str(bytes[..ink].to_vec()));
+                }
+                out.push(PdfValue::Real(-gap));
+            }
+            _ => out.push(piece.clone()),
+        }
+    }
+    out
 }
 
 /// Character spacing at least this wide (thousandths of the font size after every glyph) is
