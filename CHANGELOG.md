@@ -31,8 +31,14 @@
 - **Figures set flush right have their columns in a table without rules too**, and in a ruled one a few lines of another make
   over them -- years, group names -- do not hide them.
 - **Cells spread over a row by word spacing are cells.** Some producers draw a row as one string and set its columns apart with
-  `Tw`, several ems to a space; it was one cell, or one line of text. Figures more than half an em apart in one `TJ` are
-  columns as well.
+  `Tw`, several ems to a space; it was one cell, or one line of text. Figures about half an em apart in one `TJ` are
+  columns as well, each digit a string of its own or not, and so are pieces spread by a `Tc` of more than two ems.
+- **Lines of a ruled row that each give a figure are rows**: `1 - 10` over `11 - 100` beside `$2.65` over `$2.70`. Rows without a
+  rule between them were told only in tables of three columns and three lines or more; the others ran together in one cell.
+- **A triangle of figures has its columns and rows.** In a loss development table each row stops short of the one above, and
+  with most places empty its figures were left in one cell.
+- **A sign or bracket in a font of its own begins no column.** `−` and `0.04` in two fonts were two cells of a table without
+  rules, and the pieces of formulas lined up into tables that are not there.
 - **A list whose second column is centred or set flush right is a table.** Columns were found by where their text begins, and the
   text of such a column begins at no common place: a list of companies and where each is registered came out as one paragraph.
 - **The names of columns set over several lines are one row.** In a table without rules each line of its header was a row:
