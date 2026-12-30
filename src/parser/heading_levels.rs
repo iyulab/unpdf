@@ -26,6 +26,8 @@ pub(crate) struct HeadingMark {
 pub(crate) enum HeadingSign {
     /// Its size.
     Size,
+    /// Its size with its weight: bold, a step above the body's.
+    Step,
     /// The section number it opens with.
     Number,
     /// Bold capitals, or the words of a contents page's title.
@@ -60,6 +62,8 @@ pub(crate) struct HeadingLevels {
     run_in_depth: Option<u8>,
     /// Whether any heading was found by its section number or style.
     styled: bool,
+    /// Whether any was by its weight and a size a step above the body's.
+    stepped: bool,
     /// On how many pages each run-in title stands at the page's edge, by its letters.
     at_edge: HashMap<String, u32>,
 }
@@ -76,7 +80,7 @@ impl HeadingLevels {
             *self.at_edge.entry(title).or_default() += 1;
         }
         for mark in marks.iter().flatten() {
-            if mark.sign != HeadingSign::Size {
+            if !matches!(mark.sign, HeadingSign::Size | HeadingSign::Step) {
                 self.styled |= mark.sign != HeadingSign::RunIn;
                 if mark.sign == HeadingSign::RunIn && mark.number > 0 {
                     let depth = self.run_in_depth.unwrap_or(mark.number);
@@ -84,6 +88,7 @@ impl HeadingLevels {
                 }
                 continue;
             }
+            self.stepped |= mark.sign == HeadingSign::Step;
             if mark.number > 0 && !self.numbered.contains(&(mark.size, mark.number)) {
                 self.numbered.push((mark.size, mark.number));
             }
@@ -118,11 +123,13 @@ impl HeadingLevels {
         let rank = |size: f32| self.tiers(|s| s >= size - SAME_SIZE);
         let above = self.tiers(|s| s > size + SAME_SIZE);
         let level = match sign {
-            HeadingSign::Size => {
+            HeadingSign::Size | HeadingSign::Step => {
                 let of_this_size = self.numbered.iter().filter(|(s, depth)| {
                     number > 0 && (s - size).abs() < SAME_SIZE && *depth < number
                 });
-                rank(size) + of_this_size.map(|(_, d)| number - d).max().unwrap_or(0)
+                let rank = rank(size) + of_this_size.map(|(_, d)| number - d).max().unwrap_or(0);
+                // A title is set larger than a step above the text, whether or not it was found.
+                rank.max(1 + u8::from(sign == HeadingSign::Step))
             }
             HeadingSign::Number => {
                 // The section it is part of may be set large enough to be found by its size:
@@ -148,7 +155,10 @@ impl HeadingLevels {
             }
             HeadingSign::RunIn => {
                 let depth = number.saturating_sub(self.run_in_depth.unwrap_or(number));
-                (above + 1 + u8::from(self.styled)).max(3) + depth
+                // Those found otherwise stand between -- not where the sections above have a size
+                // of their own: capitals are then how the title is written (`FAQ`).
+                let styled = self.styled && !self.stepped;
+                (above + 1 + u8::from(styled)).max(3) + depth
             }
         };
         level.clamp(1, DEEPEST)
@@ -194,7 +204,7 @@ fn edge_title(page: &Page, marks: &[Option<HeadingMark>], at: usize) -> Option<S
 mod tests {
     use super::*;
     use crate::model::Paragraph;
-    use HeadingSign::{RunIn, Size, Style};
+    use HeadingSign::{RunIn, Size, Step, Style};
 
     /// A heading as a test names it: size, sign, and the depth of its section number.
     type Heading = (f32, HeadingSign, u8);
@@ -298,6 +308,17 @@ mod tests {
         // Under a cover, a part and a chapter title they go below all three.
         let got = levels_of(&[&[(36.0, Size, 0), (24.0, Size, 0), (16.0, Size, 0)], &small]);
         assert_eq!(got[1], [Some(4), Some(5), Some(4), Some(5)]);
+    }
+
+    /// A step above the body is a size of its own, but none a document's title is set in. What is
+    /// bold in the body's size stands under it, in capitals or not.
+    #[test]
+    fn a_title_a_step_above_the_body_is_a_section_s() {
+        let small = [(12.0, Step, 0), (11.0, RunIn, 0), (11.0, Style, 0)];
+        let below = [Some(2), Some(3), Some(3)];
+        assert_eq!(levels_of(&[&[(24.0, Size, 0)], &small])[1], below);
+        let alone = levels_of(&[&[(12.0, Step, 0), (11.0, RunIn, 0)]]);
+        assert_eq!(alone[0], [Some(2), Some(3)]);
     }
 
     #[test]

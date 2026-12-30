@@ -1258,9 +1258,15 @@ fn is_plain_part_title(
 
 /// Whether `line` could title what follows as a run-in title in the body face: bold
 /// throughout, the body's size or a little above it, a dozen words at most, and not a sentence (it may end in a
-/// colon, not a full stop). A line that opens with a number is a section title only by its
+/// colon or be a question, as those of a list of frequent ones, but not end in a full stop). A line that opens with a number is a section title only by its
 /// section number (`section_number_depth`), so it is left to that test.
 fn is_bold_run_in_title(line: &TextLine, text: &str, body_size: f32) -> bool {
+    is_bold_title(line, text, body_size) && !text.trim_end().ends_with('!')
+}
+
+/// [`is_bold_run_in_title`] for a line that its size, too, sets apart: it may exclaim
+/// ("Welcome to the project!").
+fn is_bold_title(line: &TextLine, text: &str, body_size: f32) -> bool {
     let text = text.trim_end();
     // Up to the size at which a bold line is a heading by size alone
     // (`FontStatistics::get_heading_level`): a title a point or so above the body — 12pt
@@ -1269,7 +1275,7 @@ fn is_bold_run_in_title(line: &TextLine, text: &str, body_size: f32) -> bool {
         && line.font_size >= body_size - 1.0
         && !text.starts_with(|c: char| c.is_ascii_digit())
         && text.split_whitespace().count() <= 12
-        && !text.ends_with(['.', '!', '?', ',', ';'])
+        && !text.ends_with(['.', ',', ';'])
 }
 
 /// Whether the line after `i` is plain text of the body's size, mostly not bold — what a
@@ -3569,7 +3575,20 @@ impl<'a> LayoutAnalyzer<'a> {
             // never reaches the size thresholds. Mixed-case bold lines (job titles,
             // names-in-bold) are deliberately excluded by the uppercase test so they
             // stay body text. These get a fixed level rather than a size tier.
-            let (level, sign) = if size_level > 0 {
+            let runs_in = is_bold_run_in_title(line, trimmed, body_size)
+                && (i == 0
+                    || !has_bold[i - 1]
+                    // A table stands between them, or did before it was taken out.
+                    || tables.iter().any(|t| t.parts(&places[i - 1], &places[i]))
+                    // The line above is a bold title set larger (a chapter title over its first
+                    // section title): the one is not a sibling of the other.
+                    || (titled[i - 1] && sizes[i - 1] >= line.font_size + TITLE_STEP))
+                && if over_table[i] {
+                    !opens_a_caption(trimmed) && is_one_run(line)
+                } else {
+                    lines_follow_as_body(&texts, &sizes, &has_bold, i, body_size)
+                };
+            let (mut level, mut sign) = if size_level > 0 {
                 (size_level, HeadingSign::Size)
             } else if line.is_bold() && line.is_uppercase() && visible_chars <= 40 {
                 (2, HeadingSign::Style)
@@ -3593,20 +3612,17 @@ impl<'a> LayoutAnalyzer<'a> {
                 // number on a line that is bold throughout does the work. The number's
                 // depth gives the level, below a size-tier title.
                 ((depth + 1).min(4) as u8, HeadingSign::Number)
-            } else if is_bold_run_in_title(line, trimmed, body_size)
-                && (i == 0
-                    || !has_bold[i - 1]
-                    // A table stands between them, or did before it was taken out.
-                    || tables.iter().any(|t| t.parts(&places[i - 1], &places[i]))
-                    // The line above is a bold title set larger (a chapter title over its first
-                    // section title): the one is not a sibling of the other.
-                    || (titled[i - 1] && sizes[i - 1] >= line.font_size + TITLE_STEP))
-                && if over_table[i] {
-                    !opens_a_caption(trimmed) && is_one_run(line)
-                } else {
-                    lines_follow_as_body(&texts, &sizes, &has_bold, i, body_size)
-                }
+            } else if line.font_size >= body_size + TITLE_STEP
+                && (runs_in
+                    || is_bold_title(line, trimmed, body_size)
+                        // The last line of a page has to read as a title.
+                        && (i + 1 < texts.len()
+                            || lines_follow_as_body(&texts, &sizes, &has_bold, i, body_size)))
             {
+                // Bold and a step above the body: LaTeX sets the titles of its lower sections one
+                // size up, 12pt over 11pt.
+                (2, HeadingSign::Step)
+            } else if runs_in {
                 // A short line in the body face's bold, standing between plain lines and
                 // followed by plain body text, titles what follows ("Procedure:",
                 // "Steps for Using the Microscope"). A bold line next to lines mostly in bold
@@ -3710,7 +3726,7 @@ impl<'a> LayoutAnalyzer<'a> {
             // of its own beside or above its title ("3." | "RECOLLECTION OF …"), and the other
             // half of a title wrapped over two lines ("… balance of wood pellets and" |
             // "structure in Japan").
-            if sign == HeadingSign::Size {
+            if matches!(sign, HeadingSign::Size | HeadingSign::Step) {
                 let same = |a: f32, b: f32| (a - b).abs() < 0.5;
                 // A neighbour in the list is not a sibling across a table taken out of the text
                 // between them: the titles above and below it are next to each other only in
@@ -3745,7 +3761,11 @@ impl<'a> LayoutAnalyzer<'a> {
                 let matches_prev = first > 0 && sibling(first, first - 1);
                 let matches_next = last + 1 < sizes.len() && sibling(last, last + 1);
                 if (matches_prev || matches_next) && line.font_size < body_size + 6.0 {
-                    continue;
+                    if sign == HeadingSign::Size || !runs_in {
+                        continue;
+                    }
+                    // Its size is that of the text beside it; it may still title what follows.
+                    (level, sign) = (3, HeadingSign::RunIn);
                 }
             }
 
@@ -8744,6 +8764,7 @@ mod tests {
         for title in [
             "Procedure:",
             "Steps for Using the Microscope",
+            "Why use a microscope?",
             "Our Mission",
         ] {
             let result = LayoutAnalyzer::detect_headings(
@@ -8757,6 +8778,30 @@ mod tests {
             assert!(result[1].is_heading, "{title:?}");
             assert_eq!(result[1].heading_level, 3, "{title:?}");
         }
+    }
+
+    /// Bold a step above the body titles what is under it whatever that is -- the title of its
+    /// first part, a list -- but not beside bold text of its own size.
+    #[test]
+    fn bold_a_step_above_the_body_is_a_heading() {
+        let stats = body_12pt_stats(&[20.0]);
+        let page = |size: f32, below: f32| {
+            vec![
+                line_at("Body text before it.", 120.0, 12.0, "Helvetica"),
+                line_at("Welcome!", 100.0, size, "Helvetica-Bold"),
+                line_at("Its first part", 80.0, below, "Helvetica-Bold"),
+                line_at("Body text after it.", 60.0, 12.0, "Helvetica"),
+            ]
+        };
+        let titled = |lines| {
+            let lines = LayoutAnalyzer::detect_headings(&stats, lines);
+            [1, 2].map(|i: usize| lines[i].heading_mark.map(|mark| mark.sign))
+        };
+        let step = Some(HeadingSign::Step);
+        assert_eq!(titled(page(13.1, 12.0)), [step, Some(HeadingSign::RunIn)]);
+        assert_eq!(titled(page(12.0, 13.1)), [None, step]);
+        assert_eq!(titled(page(12.0, 12.0)), [None, None]);
+        assert_eq!(titled(page(13.1, 13.1)), [None, None]);
     }
 
     /// A keyword in bold on a line of its own among lines of code is code.

@@ -13,6 +13,10 @@
   columns as printed. A line too long for the page goes on in the next, as on the page.
 - **Code in a box is no table of one column**, each line of it on a band of shade of its own or not.
 - **A keyword in bold on a line of its own among lines of code is no heading.**
+- **A bold title one size above the text is a section's, at its own level.** LaTeX sets the titles of lower sections 12 points
+  over 11: they had the level of those in the text's own size, or stayed bold paragraphs where a list, code or the title of
+  their first part was right under them. They are now one level above, and never level 1.
+- **A bold question over plain text is a heading**, as in a list of frequent ones.
 
 ## 0.68.0 — 2026-12-30
 
