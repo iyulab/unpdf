@@ -267,7 +267,8 @@ impl TableDetector {
         let grids = placed_grids(&rows)
             .into_iter()
             .map(|(range, starts)| (rows[range].to_vec(), starts))
-            .chain(centred_grids(&rows));
+            .chain(centred_grids(&rows))
+            .chain(set_off_grids(&rows));
         let grids: Vec<(Vec<TableRowData>, Vec<f32>)> = grids.collect();
         let banded = banded_grids(&rows);
         if table_regions.is_empty() && grids.is_empty() && banded.is_empty() {
@@ -1611,6 +1612,7 @@ impl TableDetector {
                     .all(|c| matches!(c.to_ascii_lowercase(), 'i' | 'v' | 'x' | 'l' | 'c'))
         };
         let mut pages: Vec<u32> = Vec::new();
+        let mut front_matter = std::collections::HashSet::new();
         let mut referenced_rows = 0usize;
         for row in cells {
             let page = row[last].as_str();
@@ -1619,7 +1621,9 @@ impl TableDetector {
             }
             if let Ok(n) = page.parse::<u32>() {
                 pages.push(n);
-            } else if !is_roman(page) {
+            } else if is_roman(page) {
+                front_matter.insert(page);
+            } else {
                 return false;
             }
             if row[..last].iter().all(String::is_empty) {
@@ -1629,9 +1633,8 @@ impl TableDetector {
         }
         // One quantity down the rows is a column of figures.
         let rising = pages.windows(2).filter(|w| w[0] < w[1]).count();
-        pages.len() >= 2
-            && rising > 0
-            && (rising + 1) * 2 >= pages.len()
+        let is_paged = pages.len() >= 2 && rising > 0 && (rising + 1) * 2 >= pages.len();
+        (is_paged || (pages.len() < 2 && front_matter.len() >= 2))
             && referenced_rows >= 3
             && referenced_rows * 4 >= cells.len() * 3
             && pages.windows(2).all(|w| w[0] <= w[1])
@@ -2277,6 +2280,150 @@ fn centred_grids(rows: &[TableRowData]) -> Vec<(Vec<TableRowData>, Vec<f32>)> {
         }
         grids.push((joined, starts));
         start = end + 1;
+    }
+    grids
+}
+
+/// Lists of names and what each has: rows of one number of cells, two or more, some column of
+/// which is centred or set flush right, so that its cells begin at no common place. The rows and
+/// where the columns start.
+///
+/// The space between two columns of a list is told by all of its rows leaving it, and the columns
+/// by their cells ending, or having their middle, at one place. What stands centred beside text
+/// centred as well -- the names of two authors, each over an address -- is a list only when it is
+/// figures.
+fn set_off_grids(rows: &[TableRowData]) -> Vec<(Vec<TableRowData>, Vec<f32>)> {
+    const MIN_ROWS: usize = 4;
+    // How far apart the edges or the middles of a column's cells may stand, in ems.
+    const SAME_PLACE_EM: f32 = 0.25;
+    // How many of a column's cells stand at its place, of five.
+    const AT_PLACE_OF_5: usize = 4;
+    // The narrowest space between two columns, and the furthest one row stands below another.
+    const GUTTER_EM: f32 = 1.0;
+    const REACH_EM: f32 = 3.0;
+    // The most lines the names of its columns take.
+    const MAX_HEAD: usize = 3;
+
+    let is_measured = |row: &TableRowData| {
+        row.spans
+            .iter()
+            .all(|s| s.width_measured && !s.is_rotated())
+    };
+    // A currency sign set apart from its amount is one cell with it.
+    let cells_of = |row: &TableRowData| {
+        let mut cells: Vec<Run> = Vec::new();
+        for run in runs_of(row) {
+            match cells.last_mut() {
+                Some(sign) if matches!(sign.text.trim(), "$" | "€" | "£" | "¥" | "₩") => {
+                    sign.right = run.right;
+                    sign.text.push_str(&run.text);
+                }
+                _ => cells.push(run),
+            }
+        }
+        cells
+    };
+    let runs: Vec<Vec<Run>> = rows
+        .iter()
+        .map(|row| {
+            if is_measured(row) {
+                cells_of(row)
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+
+    let mut grids = Vec::new();
+    let mut start = 0;
+    while start < rows.len() {
+        let first = start;
+        start += 1;
+        let columns = runs[first].len();
+        if columns < 2 {
+            continue;
+        }
+        let size = rows[first].spans[0].font_size;
+        let mut extents: Vec<(f32, f32)> = runs[first].iter().map(|r| (r.left, r.right)).collect();
+        let mut end = first + 1;
+        while end < rows.len()
+            && runs[end].len() == columns
+            && rows[end - 1].y - rows[end].y <= size * REACH_EM
+        {
+            let mut wider = extents.clone();
+            for (extent, run) in wider.iter_mut().zip(&runs[end]) {
+                *extent = (extent.0.min(run.left), extent.1.max(run.right));
+            }
+            if wider.windows(2).any(|p| p[1].0 - p[0].1 < size * GUTTER_EM) {
+                break;
+            }
+            extents = wider;
+            end += 1;
+        }
+        if end - first < MIN_ROWS {
+            continue;
+        }
+        let stand_together = |place: &dyn Fn(&Run) -> f32, c: usize| {
+            let mut at: Vec<f32> = runs[first..end].iter().map(|row| place(&row[c])).collect();
+            at.sort_by(f32::total_cmp);
+            let most = (0..at.len())
+                .map(|i| at[i..].partition_point(|x| x - at[i] <= size * SAME_PLACE_EM))
+                .max()
+                .unwrap_or(0);
+            most * 5 >= at.len() * AT_PLACE_OF_5
+        };
+        let at_left = |c: usize| stand_together(&|run| run.left, c);
+        let set_off = |c: usize| {
+            stand_together(&|run| run.right, c)
+                || stand_together(&|run| (run.left + run.right) / 2.0, c)
+        };
+        let holds_figures = |c: usize| {
+            let figures = runs[first..end]
+                .iter()
+                .filter(|row| is_figure(&row[c].text));
+            figures.count() * 5 >= (end - first) * AT_PLACE_OF_5
+        };
+        let is_list = (0..columns).all(|c| at_left(c) || set_off(c))
+            && (1..columns).any(|c| !at_left(c) || holds_figures(c))
+            && (at_left(0) || (1..columns).all(holds_figures));
+        if is_list {
+            // The lines over the list that name its columns: each of their pieces stands over
+            // one, and not all of them over the first.
+            let middle = (extents[0].0 + extents[columns - 1].1) / 2.0;
+            let is_title = |i: usize| {
+                let run = &runs[i][0];
+                runs[i].len() == 1
+                    && ((run.left + run.right) / 2.0 - middle).abs() <= size * GUTTER_EM
+            };
+            let names_columns = |i: usize| {
+                let over: Vec<usize> = runs[i]
+                    .iter()
+                    .map(|run| {
+                        let under =
+                            |&&(left, right): &&(f32, f32)| run.left < right && left < run.right;
+                        match extents.iter().filter(under).count() {
+                            1 => extents.iter().position(|e| under(&e)).unwrap_or(0),
+                            _ => columns,
+                        }
+                    })
+                    .collect();
+                !over.is_empty()
+                    && !is_title(i)
+                    && over.windows(2).all(|p| p[0] < p[1])
+                    && over.last().is_some_and(|&c| 0 < c && c < columns)
+                    && rows[i].y - rows[i + 1].y <= size * REACH_EM
+            };
+            let head = (first.saturating_sub(MAX_HEAD)..first)
+                .rev()
+                .take_while(|&i| names_columns(i))
+                .last()
+                .unwrap_or(first);
+            grids.push((
+                rows[head..end].to_vec(),
+                extents.iter().map(|&(left, _)| left).collect(),
+            ));
+            start = end;
+        }
     }
     grids
 }
@@ -4239,6 +4386,78 @@ mod tests {
             assert!(tables[0].confidence >= 0.9, "{}", tables[0].confidence);
             assert!(rest.is_empty());
         }
+    }
+
+    /// Text of width `width` with its middle at `x`, on line `row`.
+    fn middle_at(text: &str, x: f32, row: usize, width: f32) -> TextSpan {
+        measured(text, x - width / 2.0, 700.0 - 14.0 * row as f32, width)
+    }
+
+    /// A list of names and a centred column beside them, under a line that names that column.
+    #[test]
+    fn names_beside_a_centred_column_are_a_table() {
+        let mut spans = vec![middle_at("Jurisdiction", 450.0, 0, 60.0)];
+        for (i, (name, place, width)) in [
+            ("First Holdings Limited", "Hong Kong", 50.0),
+            ("Second LLC", "Delaware, U.S.", 72.0),
+            ("Third Inc.", "Canada", 36.0),
+            ("Fourth Insurance Company", "Arizona, U.S.", 66.0),
+            ("Fifth K.K.", "Japan", 30.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 700.0 - 14.0 * (i + 1) as f32;
+            spans.push(measured(name, 60.0, y, name.len() as f32 * 5.0));
+            spans.push(middle_at(place, 450.0, i + 1, width));
+        }
+        let (tables, rest) = TableDetector::new().detect(spans);
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].rows.len(), 6);
+        assert_eq!(tables[0].columns.len(), 2);
+        assert!(rest.is_empty());
+    }
+
+    /// Two authors side by side, each over an affiliation and an address.
+    #[test]
+    fn centred_text_beside_centred_text_is_no_list() {
+        let spans: Vec<TextSpan> = [
+            (("Ann Author", 60.0), ("Bernard Q. Writer", 92.0)),
+            (("Some Institute", 78.0), ("Another University", 98.0)),
+            (("Springfield", 58.0), ("Shelbyville Heights", 100.0)),
+            (("ann at example", 80.0), ("writer at example", 94.0)),
+        ]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, ((a, wa), (b, wb)))| {
+            [middle_at(a, 180.0, i, wa), middle_at(b, 420.0, i, wb)]
+        })
+        .collect();
+        let rows = TableDetector::new().group_into_rows(&spans);
+        assert_eq!(rows.len(), 4);
+        assert!(set_off_grids(&rows).is_empty());
+    }
+
+    /// The parts before a book's first page, whose pages are numbered in roman numerals.
+    #[test]
+    fn front_matter_and_its_roman_pages_are_contents() {
+        let cells = |rows: &[(&str, &str)]| -> Vec<Vec<String>> {
+            rows.iter()
+                .map(|(a, b)| vec![a.to_string(), b.to_string()])
+                .collect()
+        };
+        assert!(TableDetector::is_table_of_contents(&cells(&[
+            ("Preface", "v"),
+            ("Acknowledgments", "vii"),
+            ("About the authors", "viii"),
+            ("Introduction", "1"),
+        ])));
+        // One mark down a column is no page.
+        assert!(!TableDetector::is_table_of_contents(&cells(&[
+            ("Household type", "x"),
+            ("Driver age", "x"),
+            ("Vehicle use", "x"),
+        ])));
     }
 
     /// As many pieces of text a row, but each where the one before it ends: words, or the signs

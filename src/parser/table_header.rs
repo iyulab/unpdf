@@ -92,15 +92,19 @@ impl<'a> Positions<'a> {
 }
 
 /// Whether a cell holds what a header does not: a figure, with a unit of a letter or two, or the
-/// dash that stands for none. A year is no such figure -- it heads a column as often as not.
+/// dash that stands for none. A year is no such figure, nor are the years from one to another --
+/// they head a column as often as not.
 fn is_value(text: &str) -> bool {
     if is_dash(text) {
         return true;
     }
-    let is_year =
-        text.len() == 4 && (text.starts_with("19") || text.starts_with("20")) && is_figure(text);
-    !is_year
-        && text.chars().any(|c| c.is_ascii_digit())
+    let is_year = |text: &str| {
+        text.len() == 4
+            && (text.starts_with("19") || text.starts_with("20"))
+            && text.bytes().all(|b| b.is_ascii_digit())
+    };
+    text.split(|c: char| c.is_whitespace() || "-–/".contains(c))
+        .any(|part| !is_year(part) && part.chars().any(|c| c.is_ascii_digit()))
         && text.chars().filter(|c| c.is_alphabetic()).count() <= 2
 }
 
@@ -236,6 +240,18 @@ mod tests {
             &["August", "$ 229.0", "870"],
         ]);
         assert_eq!(header_rows(&t), 3);
+    }
+
+    #[test]
+    fn years_from_one_to_another_head_columns() {
+        let t = table(&[
+            &["Country", "", "", "Inflows"],
+            &["", "2000-2004", "2004–2009", "in 2020"],
+            &["Cambodia", "7.5%", "-0.7%", "1,272"],
+            &["Indonesia", "9.4%", "29.5%", "9,651"],
+            &["Vietnam", "5.1%", "8.8%", "7,002"],
+        ]);
+        assert_eq!(header_rows(&t), 2);
     }
 
     #[test]

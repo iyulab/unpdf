@@ -22,6 +22,8 @@
   having their middle at one place, which the words of a line do not.
 - **Figures side by side under one ruled heading are columns of their own.** Where the rules part the groups of a table and not the
   columns in them -- `Min`, `Typ` and `Max` under each part's name -- the figures of a line were one cell, `2.7 3 3.4`.
+- **A list whose second column is centred or set flush right is a table.** Columns were found by where their text begins, and the
+  text of such a column begins at no common place: a list of companies and where each is registered came out as one paragraph.
 - **The names of columns set over several lines are one row.** In a table without rules each line of its header was a row:
   `Price` over `Paid Per` over `Share`. The lines are now joined, unless one of them names a group of columns.
 - **`header_rows` says how many rows head a table.** It was 1 whatever the table. It now counts a title over the whole table, the
