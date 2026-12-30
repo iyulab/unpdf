@@ -851,7 +851,7 @@ impl TableDetector {
         for row in &multi_span_rows {
             // Use a set to count each bucket only once per row
             let mut row_buckets: std::collections::HashSet<i32> = std::collections::HashSet::new();
-            for span in &row.spans {
+            for span in row.spans.iter().filter(|span| !goes_on_a_word(span, row)) {
                 let bucket = (span.x / bucket_size).round() as i32;
                 row_buckets.insert(bucket);
             }
@@ -3298,6 +3298,20 @@ fn ends_the_text_above(rows: &[TableRowData]) -> bool {
 /// The gap, in multiples of the font size, beyond which two spans are separate cells.
 const CELL_GAP_EM: f32 = 0.5;
 
+/// Whether `span` starts where another of `row` ends, in another font: a sign or a bracket in a
+/// font of its own, `−` before `0.04`, is a piece of the word it stands in, and no cell starts at
+/// it. In one font it is a run of its own for another reason: the words of a scanned page's text
+/// layer are often drawn as wide as the room up to the next.
+fn goes_on_a_word(span: &TextSpan, row: &TableRowData) -> bool {
+    row.spans.iter().any(|before| {
+        let gap = span.x - before.ink_extent().1;
+        before.x < span.x
+            && before.width_measured
+            && before.font_name != span.font_name
+            && gap.abs() <= span.font_size * 0.1
+    })
+}
+
 /// A line of one cell this much larger than a table's text is a heading, not its row.
 const HEADING_SIZE_RATIO: f32 = 1.15;
 
@@ -4743,6 +4757,20 @@ mod tests {
             "running text must not become a table: {tables:?}"
         );
         assert_eq!(remaining.len(), 20);
+    }
+
+    #[test]
+    fn a_sign_in_a_font_of_its_own_starts_no_column() {
+        let row = |font: &str| {
+            let mut sign = measured("-", 100.0, 500.0, 6.0);
+            sign.font_name = font.to_string();
+            row_of(vec![sign, measured("0.04", 106.2, 500.0, 24.0)])
+        };
+        let signed = row("Symbol");
+        assert!(goes_on_a_word(&signed.spans[1], &signed));
+        assert!(!goes_on_a_word(&signed.spans[0], &signed));
+        let scanned = row(&signed.spans[1].font_name);
+        assert!(!goes_on_a_word(&scanned.spans[1], &scanned));
     }
 
     fn row_of(spans: Vec<TextSpan>) -> TableRowData {
