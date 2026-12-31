@@ -6858,7 +6858,7 @@ fn is_spaceless_script_char(c: char) -> bool {
 /// - CJK ideographs / kana / Hangul syllables: ~1.0 em (full-width)
 /// - whitespace: ~0.25 em
 /// - everything else (Latin, digits, punctuation): ~0.5 em
-fn estimate_text_width(text: &str, font_size: f32) -> f32 {
+pub(super) fn estimate_text_width(text: &str, font_size: f32) -> f32 {
     let ems: f32 = text
         .chars()
         .map(|c| {

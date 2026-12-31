@@ -1259,7 +1259,8 @@ fn wraps_in_every_column(
 
     let mut broken = false;
     for c in 0..grid.column_count() {
-        // Each line of the column: its ink, its size, and the width of the word that opens it.
+        // Each line of the column: its ink, its size, and the width of the word that opens it with
+        // the space that would stand before it.
         let mut column: Vec<(f32, f32, f32, f32)> = Vec::new();
         let mut figures = true;
         for line in lines {
@@ -1275,7 +1276,8 @@ fn wraps_in_every_column(
             let right = inside.iter().map(|s| s.ink_extent().1).fold(left, f32::max);
             let text = first.text.trim();
             let word = text.split_whitespace().next().unwrap_or(text);
-            let share = word.chars().count() as f32 / text.chars().count().max(1) as f32;
+            let reckoned = |text: &str| super::layout::estimate_text_width(text, 1.0);
+            let share = (reckoned(word) + reckoned(" ")) / reckoned(text).max(f32::MIN_POSITIVE);
             figures &= inside.iter().all(|s| is_figure(s.text.trim()));
             column.push((left, right, first.font_size, (first_right - left) * share));
         }
@@ -2663,6 +2665,15 @@ mod tests {
         };
         let wrapped = |_, line| [("Change the", 80.0), ("lamp and", 75.0), ("note it", 40.0)][line];
         assert_eq!(body(&wrapped), grid.row_count());
+        // There was room for the short word, and none for the space before it.
+        let short = |_, line| {
+            [
+                ("Change one", 78.0),
+                ("a new part to", 85.0),
+                ("fit it", 30.0),
+            ][line]
+        };
+        assert_eq!(body(&short), grid.row_count());
         let entries = |_, line| [("Lamp", 30.0), ("Pump", 32.0), ("Valve", 31.0)][line];
         assert_eq!(body(&entries), grid.row_count() + 2);
         let figures = |c, line| match c {

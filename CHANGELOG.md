@@ -9,6 +9,8 @@
   across.
 - **Two columns of justified text are not a table** (since 0.69.0). Where paragraphs open further in, the lines of the second column
   share a right edge and not a left one, as the cells of a column set flush right do.
+- **A ruled row whose cells all wrap is one row also where a line opens with a short word.** The space before the word is now counted
+  in the room it did not find.
 
 ## 0.69.0 — 2026-12-30
 
