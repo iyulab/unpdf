@@ -94,3 +94,42 @@ fn the_numbers_of_notes_in_the_next_column_are_no_page_numbers() {
         assert!(md.contains(note), "{md}");
     }
 }
+
+/// The numbers of a listing's lines stand as far from the text of the column before as the page
+/// numbers of a contents list do from its titles, and from a line set further in too.
+#[test]
+fn the_line_numbers_of_a_listing_in_the_next_column_are_no_page_numbers() {
+    let full = "The text of this column runs on from line to line and";
+    let left: String = (0..30)
+        .map(|i| {
+            let text = if i == 2 { "ends here." } else { full };
+            at(54, 700 - 10 * i, 9, text)
+        })
+        .collect();
+    let listing: String = [
+        (317, "for each item {"),
+        (336, "if done"),
+        (345, "continue;"),
+        (336, "for each part"),
+        (345, "mark it;"),
+        (326, "}"),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|((x, code), n)| {
+        let y = 701 - 10 * (n - 1);
+        if n == 1 {
+            at(317, y, 9, &format!("1 {code}"))
+        } else {
+            at(317, y, 9, &n.to_string()) + &at(x, y, 9, code)
+        }
+    })
+    .collect();
+    let right: String = (8..30).map(|i| at(317, 701 - 10 * i, 9, full)).collect();
+    let md = markdown(&(left + &listing + &right));
+    let one_line = md.replace('\n', " ");
+    assert!(
+        one_line.contains(&format!("{full} {full} ends here.")),
+        "{md}"
+    );
+}

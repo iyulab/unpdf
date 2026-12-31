@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A listing with numbered lines beside a column of text stays out of it** (#54, since 0.68.0): where a line of the text ended early,
+  the numbers of the listing in the next column were taken for the page numbers of a contents list, and the two columns were read
+  across.
+
 ## 0.69.0 — 2026-12-30
 
 ### Added

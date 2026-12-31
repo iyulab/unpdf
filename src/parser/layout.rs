@@ -1613,10 +1613,35 @@ fn pieces(spans: &[TextSpan]) -> Vec<Piece> {
 
 /// The entries of the contents lists on a page: the end of the title and the number.
 fn contents_numbers(pieces: &[Piece]) -> Vec<(&Piece, &Piece)> {
+    /// How far apart two numbers of the lines of one listing or two notes may stand, in ems.
+    const REACH_EM: f32 = 4.0;
+    // The numbers of what follows them: of the note after one, level with the last line of a note in
+    // the column before, or of a line of a listing.
+    let leading: Vec<&Piece> = pieces
+        .iter()
+        .filter(|number| {
+            page_number(&number.text).is_some()
+                && pieces.iter().any(|t| {
+                    (t.y - number.y).abs() < number.size * LEVEL_EM
+                        && t.x.0 > number.x.0
+                        && t.x.0 - number.x.1 < number.size * NUMBER_ROOM_EM
+                })
+        })
+        .collect();
     let mut found: Vec<((&Piece, &Piece), EntryEnd)> = pieces
         .iter()
         .filter_map(|number| {
             let (value, size) = (page_number(&number.text)?, number.size);
+            // A line set further in stands further from its number, which is in one column with
+            // the others.
+            let one = |a: f32, b: f32| (a - b).abs() < size * LEVEL_EM;
+            let numbers_what_follows = leading.iter().any(|other| {
+                (other.y - number.y).abs() <= size * REACH_EM
+                    && (one(other.x.0, number.x.0) || one(other.x.1, number.x.1))
+            });
+            if numbers_what_follows {
+                return None;
+            }
             let before = || {
                 pieces
                     .iter()
@@ -1624,15 +1649,6 @@ fn contents_numbers(pieces: &[Piece]) -> Vec<(&Piece, &Piece)> {
             };
             let title = before().max_by(|a, b| a.x.0.total_cmp(&b.x.0))?;
             let room = number.x.0 - title.x.1;
-            // The number of the note after it, level with the last line of one in the column before.
-            let numbers_what_follows = pieces.iter().any(|t| {
-                (t.y - number.y).abs() < size * LEVEL_EM
-                    && t.x.0 > number.x.0
-                    && t.x.0 - number.x.1 < size * NUMBER_ROOM_EM
-            });
-            if numbers_what_follows {
-                return None;
-            }
             (ends_a_title(&title.text) && room >= size * NUMBER_ROOM_EM).then(|| {
                 let end = EntryEnd {
                     number: value,
