@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.69.1 — 2027-01-01
+
 ### Fixed
 
 - **A listing with numbered lines beside a column of text stays out of it** (#54, since 0.68.0): where a line of the text ended early,
