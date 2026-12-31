@@ -1066,7 +1066,10 @@ pub(super) fn with_units(runs: Vec<Run>) -> Vec<Run> {
 /// make ([`UNRULED_ROW_MIN_FILL`]). A label over a column may be wider than its figures: the
 /// boundary keeps clear of it where it can, since a cell's text is placed by where it starts.
 pub(super) fn columns_of_figures(lines: &[Vec<Run>]) -> Vec<f32> {
-    let is_value = |run: &Run| is_figure(&run.text) || matches!(&*run.text, "-" | "–" | "—");
+    let boundaries = columns_under_names(lines);
+    if !boundaries.is_empty() {
+        return boundaries;
+    }
     let is_record = |line: &&Vec<Run>| {
         let values = line.iter().filter(|run| is_value(run)).count();
         values >= 2 && values * 2 >= line.len()
@@ -1090,6 +1093,72 @@ pub(super) fn columns_of_figures(lines: &[Vec<Run>]) -> Vec<f32> {
         return boundaries;
     }
     boundaries_between(&alike, lines)
+}
+
+/// Whether `run` is what a column of figures holds: a figure, or the dash that stands for none.
+fn is_value(run: &Run) -> bool {
+    is_figure(run.text.trim_start_matches(['±', '–'])) || matches!(&*run.text, "-" | "–" | "—")
+}
+
+/// The boundaries between the columns that a line of names -- `MIN  TYP  MAX` -- gives the figures
+/// under it, each of which stands under one of them.
+///
+/// The names tell what the figures alone may not: most lines of a table of limits have one, and
+/// no line has all of them. One line with two is asked for, for the names to be of columns and not
+/// words of a title over one.
+///
+/// Under other names every entry is a figure under one of them. Limits may be words, `VDD`, and a
+/// few of a data sheet's entries run across their columns: `8, 16, 32, 64`.
+fn columns_under_names(lines: &[Vec<Run>]) -> Vec<f32> {
+    /// One entry in so many may stand under no name of its own where the names are of limits.
+    const STRAY_ONE_IN: usize = 5;
+
+    let Some(at) = lines.iter().position(|line| line.len() >= 2) else {
+        return Vec::new();
+    };
+    let (names, below) = (&lines[at], &lines[at + 1..]);
+    let named = |run: &Run| run.text.chars().any(char::is_alphabetic);
+    if !names.iter().all(named) {
+        return Vec::new();
+    }
+    let of_limits = names.iter().all(|name| {
+        let text = name.text.to_lowercase();
+        ["min", "typ", "nom", "max"]
+            .iter()
+            .any(|limit| text.starts_with(limit))
+    });
+    let mut columns: Vec<(f32, f32)> = names.iter().map(|n| (n.left, n.right)).collect();
+    let (mut entries, mut values, mut strays, mut beside) = (0, 0, 0, false);
+    for line in below {
+        let mut last = None;
+        for run in line {
+            entries += 1;
+            values += usize::from(is_value(run));
+            let mut over = (0..names.len())
+                .filter(|&n| run.left < names[n].right && run.right > names[n].left);
+            match (over.next(), over.next()) {
+                (Some(n), None) if last != Some(n) => {
+                    beside |= last.is_some();
+                    last = Some(n);
+                    columns[n] = (columns[n].0.min(run.left), columns[n].1.max(run.right));
+                }
+                _ => strays += 1,
+            }
+        }
+    }
+    let apart = columns.windows(2).all(|pair| pair[0].1 < pair[1].0);
+    let fits = if of_limits {
+        values * 2 >= entries && strays * STRAY_ONE_IN <= entries
+    } else {
+        below.len() >= UNRULED_ROW_MIN_LINES && values == entries && strays == 0
+    };
+    if !beside || !apart || !fits {
+        return Vec::new();
+    }
+    columns
+        .windows(2)
+        .map(|pair| (pair[0].1 + pair[1].0) / 2.0)
+        .collect()
 }
 
 /// The boundaries between the columns `records`, some of the `lines` of a ruled column, make.
@@ -2576,6 +2645,37 @@ mod tests {
         assert_eq!(found.len(), 5, "{found:?}");
         assert!(found[2] > 180.0 && found[2] < 222.0, "{found:?}");
         assert!(found[3] > 245.0 && found[3] < 280.0, "{found:?}");
+    }
+
+    /// Most lines of a data sheet have one limit, which the names say is which.
+    #[test]
+    fn a_limit_stands_in_the_column_of_its_name() {
+        let names: &[(&str, f32)] = &[("MIN", 162.0), ("TYP(2)", 222.0), ("MAX", 302.0)];
+        let typical: &[(&str, f32)] = &[("±95", 225.0)];
+        let least: &[(&str, f32)] = &[("–40", 162.0), ("125", 302.0)];
+        let found = divided(&[&[("LTC2228", 215.0)], names, typical, typical, least]);
+        assert_eq!(found.len(), 5, "{found:?}");
+        assert!(found[2] > 177.0 && found[2] < 222.0, "{found:?}");
+        assert!(found[3] > 252.0 && found[3] < 302.0, "{found:?}");
+        // A limit in words, and one entry in five or fewer across the columns.
+        let supply: &[(&str, f32)] = &[("GND", 162.0), ("VDD", 302.0)];
+        let across: &[(&str, f32)] = &[("8, 16, 32, 64, 128, 250", 175.0)];
+        assert_eq!(
+            divided(&[names, typical, typical, least, supply, across]).len(),
+            5
+        );
+        // The names are enough where the lines are few.
+        assert_eq!(divided(&[names, typical, least]).len(), 5);
+        // Under other names an entry that is no figure, or under two of them, leaves one column.
+        let whole = vec![50.0, 150.0, 400.0];
+        let other: &[(&str, f32)] = &[("Oct", 162.0), ("Nov", 222.0), ("Dec", 302.0)];
+        assert_eq!(divided(&[other, typical, typical, least]).len(), 5);
+        assert_eq!(divided(&[other, typical, least]), whole);
+        for odd in [supply, across] {
+            assert_eq!(divided(&[other, typical, typical, least, odd]), whole);
+        }
+        // No line with two: the words may be of one title.
+        assert_eq!(divided(&[names, typical, typical, typical]), whole);
     }
 
     /// The columns are those of most of the lines: a few of another make over them are not asked.

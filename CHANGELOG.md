@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`MIN`, `TYP` and `MAX` of a data sheet are columns of their own** where no rule parts them. A line with one limit gave `95`, and one
+  with two `82 95`, with nothing to say which they were. Other columns of figures under a line of names are told apart the same way.
+
 ## 0.69.1 — 2027-01-01
 
 ### Fixed
