@@ -1315,7 +1315,7 @@ const TITLE_STEP: f32 = 0.7;
 
 /// The shortest line of running text that fills its column, in multiples of the font size: the
 /// labels of an axis and the parts of an equation are as long as one another too.
-const RUNNING_LINE_EM: f32 = 18.0;
+pub(super) const RUNNING_LINE_EM: f32 = 18.0;
 
 /// Whether nothing wider than a word space parts the text of `line`: the labels of a table's
 /// columns stand further apart.

@@ -2414,7 +2414,19 @@ fn set_off_grids(rows: &[TableRowData]) -> Vec<(Vec<TableRowData>, Vec<f32>)> {
                 .filter(|row| is_figure(&row[c].text));
             figures.count() * 5 >= (end - first) * AT_PLACE_OF_5
         };
-        let is_list = (0..columns).all(|c| at_left(c) || set_off(c))
+        // Lines of running text all as wide as their column: a justified paragraph, whose indented
+        // first lines leave its left edge for it to look flush right.
+        let is_justified = |c: usize| {
+            let (left, right) = extents[c];
+            let full = |row: &&Vec<Run>| {
+                let slack = size * SAME_PLACE_EM;
+                row[c].left - left <= slack && right - row[c].right <= slack
+            };
+            right - left >= size * super::layout::RUNNING_LINE_EM
+                && runs[first..end].iter().filter(full).count() * 2 >= end - first
+        };
+        let is_list = !(0..columns).any(is_justified)
+            && (0..columns).all(|c| at_left(c) || set_off(c))
             && (1..columns).any(|c| !at_left(c) || holds_figures(c))
             && (at_left(0) || (1..columns).all(holds_figures));
         if is_list {
@@ -4528,6 +4540,30 @@ mod tests {
         let rows = TableDetector::new().group_into_rows(&spans);
         assert_eq!(rows.len(), 4);
         assert!(set_off_grids(&rows).is_empty());
+    }
+
+    /// Two columns of justified text, the paragraphs of the second opening further in: its lines
+    /// end at one place and do not all begin at one.
+    #[test]
+    fn two_columns_of_justified_text_are_no_list() {
+        let line = "처음부터 끝까지 이어지는 글의 한 줄";
+        let page = |indent: f32| -> Vec<TextSpan> {
+            (0..8)
+                .flat_map(|row| {
+                    let y = 700.0 - 14.0 * row as f32;
+                    let set_in = if row % 3 == 0 { indent } else { 0.0 };
+                    [
+                        measured(line, 60.0, y, 230.0),
+                        measured(line, 310.0 + set_in, y, 230.0 - set_in),
+                    ]
+                })
+                .collect()
+        };
+        for indent in [10.0, 20.0] {
+            let rows = TableDetector::new().group_into_rows(&page(indent));
+            assert_eq!(rows.len(), 8);
+            assert!(set_off_grids(&rows).is_empty(), "{indent}");
+        }
     }
 
     /// The parts before a book's first page, whose pages are numbered in roman numerals.

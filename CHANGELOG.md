@@ -7,6 +7,8 @@
 - **A listing with numbered lines beside a column of text stays out of it** (#54, since 0.68.0): where a line of the text ended early,
   the numbers of the listing in the next column were taken for the page numbers of a contents list, and the two columns were read
   across.
+- **Two columns of justified text are not a table** (since 0.69.0). Where paragraphs open further in, the lines of the second column
+  share a right edge and not a left one, as the cells of a column set flush right do.
 
 ## 0.69.0 — 2026-12-30
 
