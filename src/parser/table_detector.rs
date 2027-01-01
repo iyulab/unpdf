@@ -252,25 +252,28 @@ impl TableDetector {
         }
         for region in std::mem::take(&mut table_regions) {
             let local = local_regions.remove(&region);
-            let kept = without_lines_past_cuts(&rows, region.0..region.1 + 1, cuts);
-            if kept.len() >= self.config.min_rows {
-                let region = (kept.start, kept.end - 1);
-                table_regions.push(region);
-                if local {
-                    local_regions.insert(region);
+            for part in parts_between_cuts(&rows, region.0..region.1 + 1, cuts) {
+                if part.len() >= self.config.min_rows {
+                    let part = (part.start, part.end - 1);
+                    table_regions.push(part);
+                    if local {
+                        local_regions.insert(part);
+                    }
                 }
             }
         }
         table_regions.sort_unstable();
         log::debug!("TableDetector: found {} table regions", table_regions.len());
 
-        let grids = placed_grids(&rows)
-            .into_iter()
-            .map(|(range, starts)| (rows[range].to_vec(), starts))
-            .chain(centred_grids(&rows))
-            .chain(set_off_grids(&rows));
-        let grids: Vec<(Vec<TableRowData>, Vec<f32>)> = grids.collect();
-        let banded = banded_grids(&rows);
+        let mut grids: Vec<(Vec<TableRowData>, Vec<f32>)> = Vec::new();
+        let mut banded = Vec::new();
+        for rows in rows.chunk_by(|a, b| !parted_by_a_cut(a, b, cuts)) {
+            let placed = placed_grids(rows).into_iter();
+            grids.extend(placed.map(|(range, starts)| (rows[range].to_vec(), starts)));
+            grids.extend(centred_grids(rows));
+            grids.extend(set_off_grids(rows));
+            banded.extend(banded_grids(rows));
+        }
         if table_regions.is_empty() && grids.is_empty() && banded.is_empty() {
             log::debug!("TableDetector: no table regions found");
             return (vec![], spans);
@@ -1266,27 +1269,38 @@ impl TableDetector {
         }
         super::table_header::mark(&mut table);
         let header = usize::from(table.header_rows);
-        if header > 1 && are_lines_of_one_row(&rows[..header], &contents[header..]) {
+        let tiers = header_tiers(&rows, header, &contents);
+        // A table of names and values: lines that hold both, as far apart as its rows are, are rows
+        // themselves, and no name that wraps, unless they go on in small letters.
+        let opens_small = |cell: &Vec<TextSpan>| {
+            let first = cell.first().and_then(|s| s.text.trim().chars().next());
+            first.is_some_and(char::is_lowercase)
+        };
+        let are_pairs = tiers.len() > 1
+            && contents[..header].iter().enumerate().all(|(i, line)| {
+                line.len() == 2
+                    && line
+                        .iter()
+                        .all(|cell| cell.iter().any(|s| !s.text.trim().is_empty()))
+                    && !(i > 0 && line.iter().all(opens_small))
+            });
+        if header > 1 && !are_pairs && are_lines_of_one_row(&rows[..header], &contents[header..]) {
             table.rows.splice(..header, [row_of(&contents[..header])]);
             table.header_rows = 1;
             table.rows[0].is_header = true;
-        } else if header > 1 {
-            let tiers = header_tiers(&rows, header, &contents);
-            if tiers.len() < header {
-                let named = tiers.iter().map(|tier| {
-                    let mut row = row_of(&contents[tier.clone()]);
-                    row.is_header = true;
-                    row
-                });
-                let named: Vec<TableRow> = named.collect();
-                table.rows.splice(..header, named);
-                table.header_rows = tiers.len() as u8;
-            }
+        } else if tiers.len() < header {
+            let named = tiers.iter().map(|tier| {
+                let mut row = row_of(&contents[tier.clone()]);
+                row.is_header = true;
+                row
+            });
+            let named: Vec<TableRow> = named.collect();
+            table.rows.splice(..header, named);
+            table.header_rows = tiers.len() as u8;
         }
 
         if table.header_rows > 1 {
             // The rows of the table, each as the range of its lines.
-            let tiers = header_tiers(&rows, header, &contents);
             let lines = tiers
                 .into_iter()
                 .chain((header..contents.len()).map(|i| i..i + 1));
@@ -2526,6 +2540,37 @@ fn set_off_grids(rows: &[TableRowData]) -> Vec<(Vec<TableRowData>, Vec<f32>)> {
     grids
 }
 
+/// Whether a height of `cuts` lies between two rows.
+fn parted_by_a_cut(above: &TableRowData, below: &TableRowData, cuts: &[f32]) -> bool {
+    cuts.iter().any(|&y| above.y > y && y > below.y)
+}
+
+/// The rows `range` between the heights of `cuts`, without the parts that hold no rows of cells: a
+/// title over a ruled table is no row of the table under that one, also where its words stand as
+/// far apart as cells. Rows of cells on both sides are two tables, one over and one under it.
+fn parts_between_cuts(
+    rows: &[TableRowData],
+    range: std::ops::Range<usize>,
+    cuts: &[f32],
+) -> Vec<std::ops::Range<usize>> {
+    let mut parts = Vec::new();
+    let mut start = range.start;
+    for i in range.start + 1..range.end {
+        if parted_by_a_cut(&rows[i - 1], &rows[i], cuts) {
+            parts.push(start..i);
+            start = i;
+        }
+    }
+    parts.push(start..range.end);
+    if parts.len() > 1 {
+        parts.retain(|part| {
+            let of_cells = rows[part.clone()].iter();
+            of_cells.filter(|row| separated_runs(row) >= 2).count() >= 2
+        });
+    }
+    parts
+}
+
 /// Whether `text` could name a group of rows: four words at most, one of them a word of
 /// four letters or more. A fragment of a formula («n», «k=1») or a leader of dots is not a
 /// name, and neither is a line of running text.
@@ -2666,33 +2711,6 @@ fn is_number_marker(text: &str) -> bool {
     // but produce only 1 element in the chars vec, causing index-out-of-bounds.
     let chars: Vec<char> = cleaned.chars().collect();
     chars.len() == 2 && chars[0].is_alphabetic() && (chars[1] == '.' || chars[1] == ')')
-}
-
-/// The rows `range` without those at either end that stand past a height of `cuts` and are not
-/// rows of cells: a title over a ruled table is no row of the table under that one, also where
-/// its words stand as far apart as cells. Rows of cells on both sides are one table, of which a
-/// part is ruled.
-fn without_lines_past_cuts(
-    rows: &[TableRowData],
-    range: std::ops::Range<usize>,
-    cuts: &[f32],
-) -> std::ops::Range<usize> {
-    let (mut start, mut end) = (range.start, range.end);
-    let holds_cells = |part: std::ops::Range<usize>| {
-        let of_cells = rows[part].iter().filter(|row| separated_runs(row) >= 2);
-        of_cells.count() >= 2
-    };
-    for i in range.start + 1..range.end {
-        if !cuts.iter().any(|&y| rows[i - 1].y > y && y > rows[i].y) {
-            continue;
-        }
-        if !holds_cells(range.start..i) {
-            start = i;
-        } else if !holds_cells(i..range.end) {
-            end = end.min(i);
-        }
-    }
-    start..end.max(start)
 }
 
 /// Group spans into rows by baseline, top row first and left to right within a
@@ -4843,6 +4861,50 @@ mod tests {
         // Too few rows to tell from text, and values too far off to be read with their names.
         assert_eq!(found(3, 114.0), 0);
         assert_eq!(found(4, 300.0), 0);
+    }
+
+    /// The second line of a table of names and values is a pair of its own; over three columns of
+    /// figures it is where the names of the columns go on.
+    #[test]
+    fn the_second_pair_of_names_and_values_is_a_row() {
+        let first_row = |rows: &[&[(&str, f32, f32)]]| -> (usize, Vec<String>) {
+            let detector = TableDetector::new();
+            let (tables, _) = detector.detect(cell_rows(rows));
+            assert_eq!(tables.len(), 1);
+            let table = detector.to_table_model(&tables[0]);
+            let cells = table.rows[0].cells.iter();
+            let cells = cells.map(|c| c.plain_text().trim().to_string()).collect();
+            (table.rows.len(), cells)
+        };
+        let pairs = first_row(&[
+            &[("Author", 72.0, 32.0), ("Stores", 150.0, 30.0)],
+            &[("Owner", 72.0, 30.0), ("Site office", 150.0, 48.0)],
+            &[("Keep for", 72.0, 38.0), ("3", 150.0, 6.0)],
+            &[("Line", 72.0, 20.0), ("821", 150.0, 18.0)],
+        ]);
+        assert_eq!(pairs, (4, vec!["Author".to_string(), "Stores".to_string()]));
+        let figures: &[(&str, f32, f32)] = &[
+            ("1,200", 72.0, 26.0),
+            ("840", 190.0, 18.0),
+            ("70", 290.0, 12.0),
+        ];
+        let (rows, names) = first_row(&[
+            &[
+                ("Earned", 72.0, 32.0),
+                ("Incurred", 190.0, 38.0),
+                ("Loss", 290.0, 22.0),
+            ],
+            &[
+                ("Premium", 72.0, 40.0),
+                ("Claims", 190.0, 34.0),
+                ("Ratio", 290.0, 26.0),
+            ],
+            figures,
+            figures,
+            figures,
+        ]);
+        assert_eq!(names, ["Earned Premium", "Incurred Claims", "Loss Ratio"]);
+        assert_eq!(rows, 4);
     }
 
     #[test]

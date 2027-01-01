@@ -1023,6 +1023,8 @@ const HEADER_LABEL_MAX_WORDS: usize = 4;
 
 /// How far above a grid's top rule a header row may stand, in multiples of its font size.
 const HEADER_ABOVE_MAX_GAP: f32 = 2.0;
+/// How far over the last row of a table the row before it stands at most, in multiples of the size.
+const ROW_OVER_MAX_GAP: f32 = 3.0;
 
 /// `grid` with a header row added above its top rule, when the line just above it is one.
 ///
@@ -1035,9 +1037,13 @@ const HEADER_ABOVE_MAX_GAP: f32 = 2.0;
 /// word gap of it falls on a column boundary, so the labels must also stand apart
 /// ([`stands_apart`]). The lines above it that belong to the header come with it
 /// ([`header_lines_over`]).
+///
+/// Nor is a line of figures, set as the line over it is, a header over a first row of names, of those
+/// `inside` the grid: it is the last row of a table that ends there.
 pub(crate) fn with_header_above(
     grid: &LatticeGrid,
     spans: &[TextSpan],
+    inside: &[TextSpan],
     bars: &[Bar],
 ) -> LatticeGrid {
     let within_width = |s: &TextSpan| {
@@ -1083,7 +1089,31 @@ pub(crate) fn with_header_above(
             cs.len() >= 2 && words_fit
         })
         && stands_apart(&line.spans);
-    if !is_header {
+    let names = |line: &TableRowData| {
+        super::table_header::name_columns(inked_runs_of(line).iter().map(|run| run.text.as_str()))
+    };
+    let has_names = || {
+        let first: Vec<TextSpan> = inside
+            .iter()
+            .filter(|s| grid.row_bounds.len() > 2 && !s.text.trim().is_empty())
+            .filter(|s| (grid.row_bounds[1]..grid.row_bounds[0]).contains(&letters_middle(s)))
+            .filter(|s| s.x < grid.right_x && s.x + s.width > grid.left_x)
+            .cloned()
+            .collect();
+        let rows = group_into_rows(&first, CELL_LINE_TOLERANCE);
+        !rows.is_empty() && rows.iter().all(names)
+    };
+    // Cells that start where those of the line over them do.
+    let goes_on = lines.get(1).is_some_and(|over| {
+        let (own, before) = (inked_runs_of(line), inked_runs_of(over));
+        over.y - line.y <= size * ROW_OVER_MAX_GAP
+            && own.len() == before.len()
+            && own
+                .iter()
+                .zip(&before)
+                .all(|(a, b)| (a.left - b.left).abs() <= CELL_BOUNDARY_TOLERANCE)
+    });
+    if !is_header || goes_on && !names(line) && has_names() {
         return grid.clone();
     }
     // The bottom line first; each further bound is the top of a row.
@@ -3326,7 +3356,7 @@ mod tests {
             span("one", 130.0, 280.0),
             span("two", 280.0, 280.0),
         ];
-        let grid = with_header_above(grid, &spans, &[]);
+        let grid = with_header_above(grid, &spans, &spans, &[]);
         let (table, _) = build_table(&grid, &spans).unwrap();
         assert_eq!(table.rows[0].cells.len(), 3);
         assert!(!table.has_merged_cells());
@@ -3359,7 +3389,7 @@ mod tests {
             span("one", 130.0, 280.0),
             span("two", 280.0, 280.0),
         ];
-        let grid = with_header_above(grid, &spans, &[]);
+        let grid = with_header_above(grid, &spans, &spans, &[]);
         assert_eq!(grid.row_count(), 3);
         let (table, consumed) = build_table(&grid, &spans).unwrap();
         assert_eq!(consumed.len(), 5);
@@ -3380,7 +3410,7 @@ mod tests {
                 span("1.7", 130.0, 230.0),
                 span("2.7", 280.0, 230.0),
             ]);
-            let grid = with_header_above(grid, &spans, &[]);
+            let grid = with_header_above(grid, &spans, &spans, &[]);
             let (table, _) = build_table(&grid, &spans).unwrap();
             let cells = |row: &TableRow| -> Vec<(String, u8)> {
                 let cells = row.cells.iter();
@@ -3456,7 +3486,7 @@ mod tests {
             left: 125.0,
             right: 340.0,
         };
-        let grid = with_header_above(grid, &spans, &[bar]);
+        let grid = with_header_above(grid, &spans, &spans, &[bar]);
         let (table, _) = build_table_under(&grid, &spans, &[bar]).unwrap();
         assert_eq!(table.header_rows, 2);
         let first = &table.rows[0].cells;
@@ -3480,7 +3510,17 @@ mod tests {
             span("1.5", 130.0, 306.0),
             span("2.5", 280.0, 306.0),
         ];
-        let rows = with_header_above(grid, &spans, &[]).row_count();
+        let rows = with_header_above(grid, &spans, &spans, &[]).row_count();
+        assert_eq!(rows, grid.row_count() + 1);
+        // Over the names of a table it is the last row of the table before.
+        let inside = [
+            span("Item", 30.0, 280.0),
+            span("Low", 130.0, 280.0),
+            span("High", 280.0, 280.0),
+        ];
+        assert_eq!(with_header_above(grid, &spans, &inside, &[]), *grid);
+        // With nothing of its kind over it, it is the first line of a form.
+        let rows = with_header_above(grid, &spans[3..], &inside, &[]).row_count();
         assert_eq!(rows, grid.row_count() + 1);
     }
 
@@ -3492,7 +3532,7 @@ mod tests {
             span("Table 1. Results of the trial", 30.0, 306.0),
             span("Alpha", 30.0, 280.0),
         ];
-        assert_eq!(with_header_above(grid, &spans, &[]), *grid);
+        assert_eq!(with_header_above(grid, &spans, &spans, &[]), *grid);
     }
 
     /// A title above a table whose word gap happens to fall on a column boundary is still one
@@ -3507,7 +3547,7 @@ mod tests {
             span("one", 130.0, 280.0),
             span("two", 280.0, 280.0),
         ];
-        assert_eq!(with_header_above(grid, &spans, &[]), *grid);
+        assert_eq!(with_header_above(grid, &spans, &spans, &[]), *grid);
     }
 
     /// A label starting a few points before a column boundary, in a row without the rule

@@ -1302,7 +1302,7 @@ fn extract_page_with_tables_fn(
             })
             .cloned()
             .collect();
-        let ruled = &super::lattice::with_header_above(grid, &over, &rulings.bars);
+        let ruled = &super::lattice::with_header_above(grid, &over, &spans, &rulings.bars);
         let grid = &super::lattice::with_unruled_columns(ruled, &spans);
         let grid = &super::lattice::with_unruled_rows(grid, &spans);
         if let Some((mut table, consumed)) =

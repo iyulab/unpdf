@@ -498,6 +498,56 @@ fn a_unit_past_the_edge_of_the_last_table_is_read_before_it() {
     );
 }
 
+/// A table without rules on either side of a ruled one: three tables, in their order, and each row
+/// of words alone a row of its own.
+#[test]
+fn tables_without_rules_around_a_ruled_one_are_read_in_order() {
+    let list = |top: i32, rows: [[&str; 2]; 4]| -> String {
+        rows.iter()
+            .enumerate()
+            .map(|(i, [name, count])| {
+                let y = top - 24 * i as i32;
+                lines_at(&[(69, y, name), (219, y, count)])
+            })
+            .collect()
+    };
+    let first = [
+        ["Item", "Count"],
+        ["Bolt", "120"],
+        ["Nut", "80"],
+        ["Washer", "300"],
+    ];
+    let last = [
+        ["Part", "State"],
+        ["Belt", "worn"],
+        ["Chain", "sound"],
+        ["Hose", "split"],
+    ];
+    let ruled = ruled_pairs(
+        [63, 213, 330],
+        650,
+        &[["Test", "Limit"], ["Heat", "40"], ["Damp", "60"]],
+    );
+    let content = list(760, first) + &ruled + &list(550, last);
+    let doc = page_pdf("", A4, content.as_bytes());
+    assert_eq!(
+        reading_order(&doc),
+        ["[table: Item]", "[table: Test]", "[table: Part]"]
+    );
+    let doc = parse_bytes(&doc).unwrap();
+    for block in &doc.pages[0].elements {
+        let Block::Table(table) = block else {
+            unreachable!()
+        };
+        let rows = if table.rows[0].cells[0].plain_text().trim() == "Test" {
+            3
+        } else {
+            4
+        };
+        assert_eq!(table.rows.len(), rows, "{table:#?}");
+    }
+}
+
 /// A title over a ruled table is no row of the table without rules under that one, whichever of
 /// its columns the title stands over.
 #[test]
