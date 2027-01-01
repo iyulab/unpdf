@@ -743,14 +743,6 @@ fn margin_strip(blocks: &[Block], min_x: f32, max_x: f32, config: &XyCutConfig) 
     if range <= 0.0 {
         return None;
     }
-    // Text on one line shares its baseline to within a point or two, whatever its size; a
-    // block's bottom stands just under its baseline, by a share of its height small enough
-    // for the bottoms of one line's blocks to agree as closely.
-    let on_a_baseline_of = |b: &Block, others: &[&Block]| {
-        others
-            .iter()
-            .any(|o| (o.bottom() - b.bottom()).abs() <= b.height.max(o.height) * 0.2)
-    };
     let channels = vertical_channels(blocks, config.min_gutter);
     channels.into_iter().find(|&channel| {
         let (left, right): (Vec<&Block>, Vec<&Block>) =
@@ -772,6 +764,17 @@ fn margin_strip(blocks: &[Block], min_x: f32, max_x: f32, config: &XyCutConfig) 
     })
 }
 
+/// Whether `b` stands on one line with any of `others`.
+///
+/// Text on one line shares its baseline to within a point or two, whatever its size; a
+/// block's bottom stands just under its baseline, by a share of its height small enough
+/// for the bottoms of one line's blocks to agree as closely.
+fn on_a_baseline_of(b: &Block, others: &[&Block]) -> bool {
+    others
+        .iter()
+        .any(|o| (o.bottom() - b.bottom()).abs() <= b.height.max(o.height) * 0.2)
+}
+
 /// The centres of the vertical whitespace channels at least `min_width` wide that run
 /// through `blocks` — no block reaches into them — widest first.
 fn vertical_channels(blocks: &[Block], min_width: f32) -> Vec<f32> {
@@ -789,6 +792,9 @@ fn vertical_channels(blocks: &[Block], min_width: f32) -> Vec<f32> {
     channels.sort_by(|a, b| b.1.total_cmp(&a.1));
     channels.into_iter().map(|(centre, _)| centre).collect()
 }
+
+/// The fewest lines of an aside set in a narrow column beside the text.
+const ASIDE_MIN_LINES: usize = 6;
 
 /// Whether lines of these widths fill a column `width` wide as running text does: at least
 /// [`GUTTER_MIN_SIDE_BLOCKS`] of them span [`NARROW_COLUMN_LINE_FILL`] of it, and those carry
@@ -898,14 +904,38 @@ fn find_best_vertical_gap(
         // enough for one, its lines filling it. Two columns of unequal width stay declined.
         let narrow_is_left = left_width < right_width;
         let narrow_width = left_width.min(right_width);
+        let wide_width = left_width.max(right_width);
         if right_width.max(left_width) < min_side
             || narrow_width < config.min_gutter * NARROW_COLUMN_MIN_GUTTERS
         {
             return false;
         }
+        let beside_text = |narrow: &[Block], wide: &[Block]| {
+            let lines = |side: &[Block]| lines_of(side, config.min_gutter * SIDE_JOIN_GUTTERS);
+            let widths = |lines: &[Line]| lines.iter().map(|l| l.extent.width).collect::<Vec<_>>();
+            let (narrow, wide) = (lines(narrow), lines(wide));
+            let text: Vec<&Block> = wide.iter().map(|l| &l.extent).collect();
+            let level = narrow
+                .iter()
+                .filter(|l| on_a_baseline_of(&l.extent, &text))
+                .count();
+            narrow.len() >= ASIDE_MIN_LINES
+                && level * 2 < narrow.len()
+                && fills_its_column(&widths(&narrow), narrow_width)
+                && fills_its_column(&widths(&wide), wide_width)
+        };
+        // An aside is narrower than the text it stands beside and is lines of its own: most of
+        // them are on no line of the text. The names beside the lines of a table are.
+        let (narrow, wide) = if narrow_is_left {
+            (&left, &right)
+        } else {
+            (&right, &left)
+        };
+        if beside_text(narrow, wide) {
+            return true;
+        }
         // A box or a heading set across the other side's columns closes its gutters on its
         // own lines; the gutter is looked for among the blocks no wider than half that side.
-        let wide_width = left_width.max(right_width);
         let wide_columns: Vec<Block> = blocks
             .iter()
             .filter(|b| (b.x + b.width / 2.0 < center) != narrow_is_left)
@@ -1472,6 +1502,26 @@ mod tests {
         assert!(!split(660.0, 1));
         assert!(!split(640.0, 1), "one line with a part at either edge");
         assert!(split(640.0, 2));
+    }
+
+    /// An aside of short lines beside the text is read on its own, whatever its width; names on
+    /// the lines of what they name are read with them.
+    #[test]
+    fn an_aside_beside_the_text_is_a_column() {
+        let page = |offset: f32| {
+            let mut blocks = column(57.0, 700.0, 30, 159.0, 9.0);
+            let pitch = blocks[0].y - blocks[1].y;
+            let mut aside = column(246.0, 700.0 + pitch * offset, 25, 62.0, 9.0);
+            blocks.append(&mut aside);
+            blocks
+        };
+        let config = XyCutConfig {
+            min_x_gap: 60.0,
+            min_y_gap: 36.0,
+            min_gutter: 4.5,
+        };
+        assert_eq!(xycut_segment(&page(0.4), &config).len(), 2);
+        assert_eq!(xycut_segment(&page(0.0), &config).len(), 1);
     }
 
     /// Two names at one edge and their figures at the other are two lines; three are left to be
