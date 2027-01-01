@@ -3269,6 +3269,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 && line.is_uppercase()
                 && (3..=100).contains(&visible)
                 && !opens_a_list_item(line.text().trim_start())
+                && !names_a_figure(&line.text())
             {
                 let mut block = TextBlock::new(lines, BlockType::Heading);
                 block.heading_level = 2;
@@ -7912,7 +7913,7 @@ mod tests {
         let stats = body_12pt_stats(&[16.0]);
         let lines = || {
             vec![
-                line_at("Table 13.2. Effect of cations", 700.0, 16.0, "Helvetica"),
+                line_at("Activity 3. Estimating CEC", 700.0, 16.0, "Helvetica"),
                 line_at("Activity 4. Determining CEC", 560.0, 16.0, "Helvetica"),
                 line_at("Body text follows the title.", 540.0, 12.0, "Helvetica"),
             ]
@@ -8114,6 +8115,170 @@ mod tests {
             let result = LayoutAnalyzer::detect_headings(&stats, lines);
             assert!(!result[0].is_heading && !result[1].is_heading, "{first} / {second}");
         }
+    }
+
+    /// The headings among `lines`, each a text, its left edge, width, baseline and size.
+    fn headings_of(body: f32, lines: &[(&str, f32, f32, f32, f32)]) -> Vec<bool> {
+        let mut stats = FontStatistics::default();
+        stats.add_chars(body, 1000);
+        lines.iter().for_each(|l| stats.add_chars(l.4, 10));
+        stats.analyze();
+        let lines = lines
+            .iter()
+            .map(|&(text, x, width, y, size)| {
+                let mut span = TextSpan::new(text.to_string(), x, y, size, "Body".to_string());
+                span.width = width;
+                TextLine::from_spans(vec![span])
+            })
+            .collect();
+        let found = LayoutAnalyzer::detect_headings(&stats, lines);
+        found.iter().map(|l| l.is_heading).collect()
+    }
+
+    /// A title broken after a full line, its second line opening with a capital, is one title;
+    /// two lines as long as each other, or two short ones, are two of a kind.
+    #[test]
+    fn a_title_goes_on_in_a_shorter_line_that_opens_with_a_capital() {
+        let title = |second: &'static str, width: f32| {
+            let left = 300.0 - width / 2.0;
+            headings_of(
+                11.0,
+                &[
+                    (
+                        "Measuring the Flow of Water through Porous",
+                        75.0,
+                        450.0,
+                        700.0,
+                        14.3,
+                    ),
+                    (second, left, width, 684.0, 14.3),
+                    (
+                        "The text of the paper follows here.",
+                        75.0,
+                        450.0,
+                        640.0,
+                        11.0,
+                    ),
+                ],
+            )
+        };
+        assert_eq!(title("Rock and Sand", 110.0), [true, true, false]);
+        assert_eq!(
+            title("Another Line of the Same Length as It", 440.0),
+            [false; 3]
+        );
+    }
+
+    /// A numbered title in the text's own size and bold goes on where its first line is full.
+    #[test]
+    fn a_numbered_title_in_bold_goes_on_in_the_next_line() {
+        let found = |width: f32, second: &str| {
+            let line = |text: &str, width: f32, y: f32, font: &str| {
+                let mut span = TextSpan::new(text.to_string(), 94.0, y, 9.5, font.to_string());
+                span.is_bold = font.contains("Bold");
+                span.width = width;
+                TextLine::from_spans(vec![span])
+            };
+            let mut stats = FontStatistics::default();
+            stats.add_chars(9.5, 1000);
+            stats.analyze();
+            let bold = "Body-Bold";
+            let lines = vec![
+                line("9.5. Adapting to the Change: New", width, 400.0, bold),
+                line(second, 77.0, 388.0, bold),
+                line(
+                    "In each of the surveys several of the",
+                    229.0,
+                    364.0,
+                    "Body",
+                ),
+                line("firms said that they had changed.", 220.0, 352.0, "Body"),
+            ];
+            let found = LayoutAnalyzer::detect_headings(&stats, lines);
+            (found[0].is_heading, found[1].is_heading)
+        };
+        assert_eq!(found(225.0, "Business Models"), (true, true));
+        assert_eq!(found(120.0, "Business Models"), (true, false));
+        assert_eq!(found(225.0, "• Business Models"), (true, false));
+    }
+
+    /// What is set at both edges of the page, and the name of a table, title nothing.
+    #[test]
+    fn a_page_head_and_a_caption_are_no_titles() {
+        let text = (
+            "The text of the page follows here.",
+            72.0,
+            450.0,
+            640.0,
+            11.0,
+        );
+        let found =
+            |line: &'static str| headings_of(11.0, &[(line, 72.0, 450.0, 700.0, 16.0), text])[0];
+        assert!(found("Cellular Replication"));
+        assert!(!found("Table 13.2. Effect of cations"));
+        // The name goes on in the next line, and ends before a line further down.
+        let under = |y: f32| {
+            let name = (
+                "TABLE 28: BREAKDOWN OF THE PENALTIES IN",
+                72.0,
+                400.0,
+                780.0,
+                16.0,
+            );
+            headings_of(11.0, &[name, ("STATE LAWS", 72.0, 90.0, y, 16.0), text])[1]
+        };
+        assert!(!under(761.0));
+        assert!(under(690.0));
+        assert!(!found(
+            "ANNUAL REPORT                              Chapter 3"
+        ));
+        // The number of a section may stand as far from its title.
+        let apart = |first: &str| {
+            let mut stats = FontStatistics::default();
+            stats.add_chars(11.0, 1000);
+            stats.add_chars(16.0, 30);
+            stats.analyze();
+            let run = |text: &str, x: f32, width: f32| {
+                let mut span = TextSpan::new(text.to_string(), x, 700.0, 16.0, "Body".to_string());
+                span.width = width;
+                span
+            };
+            let line =
+                TextLine::from_spans(vec![run(first, 72.0, 90.0), run("Results", 400.0, 60.0)]);
+            LayoutAnalyzer::detect_headings(&stats, vec![line])[0].is_heading
+        };
+        assert!(apart("4.2"));
+        assert!(!apart("Annual Report"));
+    }
+
+    /// A title a step above the text may be centred over it.
+    #[test]
+    fn a_centred_title_stands_over_the_text() {
+        let over = |left: f32| {
+            headings_of(
+                10.5,
+                &[
+                    ("The text before it ends here.", 66.0, 200.0, 360.0, 10.5),
+                    ("Introduction to the Texts", left, 120.0, 314.0, 12.5),
+                    (
+                        "Two of the stories are of foreign origin, but",
+                        66.0,
+                        314.0,
+                        290.0,
+                        10.5,
+                    ),
+                    (
+                        "their origins are not the same. In one case,",
+                        66.0,
+                        314.0,
+                        276.0,
+                        10.5,
+                    ),
+                ],
+            )[1]
+        };
+        assert!(over(163.0));
+        assert!(!over(200.0));
     }
 
     /// A section number set as a line of its own is not a same-size sibling of its title.

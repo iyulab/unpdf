@@ -8,6 +8,10 @@
   with two `82 95`, with nothing to say which they were. Other columns of figures under a line of names are told apart the same way.
 - **A drop capital opens the word it was set for.** The large first letter of a text that hangs beside two lines or more came out on
   its own inside a later line (`ndia … I the way`); it now joins the line its top stands at (`India … the way`).
+- **Titles and what only looks like one are told apart better.** A title wrapped over two or three lines is one heading also where
+  each line opens with a capital, in large type or as a numbered title in bold. A title a step above the text is found where it is
+  centred over it. The name of a table or a figure, its second line included, and the head of a page set at both edges
+  (`Annual Report        Chapter 3`) are no headings, whatever their size.
 
 ## 0.69.1 — 2027-01-01
 

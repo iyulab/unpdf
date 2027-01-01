@@ -66,6 +66,8 @@ pub(super) fn detect(
             code[i] && (i > 0 && next_to(i - 1) || i + 1 < ys.len() && next_to(i + 1))
         })
         .collect();
+    let in_a_caption = captions(&texts, &ys, &settings);
+    let in_a_wrapped_title = wrapped_titles(&texts, &ys, &settings, body_size);
     // Whether each line, once reached, was made a heading: a bold line under a larger heading
     // is a heading's heading-chain, not a bold neighbour.
     let mut titled = vec![false; lines.len()];
@@ -84,6 +86,11 @@ pub(super) fn detect(
         }
         // What is filled in or stamped on a page titles nothing on it, however large.
         if only_annotations(&line.spans) || in_a_listing[i] {
+            continue;
+        }
+        // Nor does what is set at both ends of its line, as the head of a page is, or the name of
+        // a table or a figure, which says what stands beside it and opens no text.
+        if is_spread_out(line) || in_a_caption[i] {
             continue;
         }
 
@@ -271,6 +278,7 @@ pub(super) fn detect(
                         .any(|t| t.ruled && t.parts(&places[at], &places[j]))
                     && !next_section_after_a_table(upper, lower)
                     && !is_bare_section_number(&texts[j])
+                    && !in_a_caption[j]
                     && !wraps_into(
                         &texts[upper],
                         ys[upper],
@@ -291,7 +299,10 @@ pub(super) fn detect(
             let last = (i..sizes.len()).find(|&j| !opens(j)).unwrap_or(i);
             let matches_prev = first > 0 && sibling(first, first - 1);
             let matches_next = last + 1 < sizes.len() && sibling(last, last + 1);
-            if (matches_prev || matches_next) && line.font_size < body_size + 6.0 {
+            if (matches_prev || matches_next)
+                && line.font_size < body_size + 6.0
+                && !(sign == HeadingSign::Size && in_a_wrapped_title[i])
+            {
                 if sign == HeadingSign::Size || !runs_in {
                     continue;
                 }
@@ -313,6 +324,7 @@ pub(super) fn detect(
     }
 
     join_wrapped_capitals(&mut lines);
+    join_wrapped_numbered(&mut lines);
 
     // A chapter or section number set on a line of its own above its title ("4" over
     // "Basis Fields", as book classes lay out a chapter opening) is part of that title —
@@ -437,6 +449,133 @@ pub(super) fn sits_over_within(number: &TextLine, title: &TextLine, reach: f32) 
     gap > 0.0 && gap <= number.font_size * reach && aligned
 }
 
+/// The widest leading of a title of several lines, in multiples of its size. A slide opens them
+/// wider than a page does.
+const TITLE_LEADING: f32 = 2.0;
+
+/// The most characters a line of a title has: a longer one is a line of text.
+const TITLE_LINE: usize = 70;
+
+/// Whether `line` is set in pieces that stand far apart: a name at one edge of the page and a
+/// number or a date at the other. The space between is that of the page, not one a title has,
+/// but after the number it opens with.
+fn is_spread_out(line: &TextLine) -> bool {
+    /// The least of it, in ems.
+    const SPREAD_EM: f32 = 5.0;
+    /// As many spaces in a row, where it is typed.
+    const SPREAD_SPACES: &str = "            ";
+    let mut before = String::new();
+    let mut right: Option<f32> = None;
+    for span in line.spans.iter().filter(|s| !s.text.trim().is_empty()) {
+        let apart = right.is_some_and(|right| span.x - right > line.font_size * SPREAD_EM);
+        if apart && !is_bare_section_number(&before) {
+            return true;
+        }
+        before.push_str(&span.text);
+        right = Some(span.ink_extent().1);
+    }
+    before.trim().contains(SPREAD_SPACES)
+}
+
+/// Whether `text` is the name of a table or a figure: `Table 13.2. Effect of …`. An exhibit is a
+/// document of its own, and its number the title of one.
+pub(super) fn names_a_figure(text: &str) -> bool {
+    let exhibit = text
+        .trim_start()
+        .get(..7)
+        .is_some_and(|word| word.eq_ignore_ascii_case("exhibit"));
+    opens_a_caption(text) && !exhibit
+}
+
+/// Which lines are the name of a table or a figure, or go on with one: the next line, set as the
+/// name is and no longer than it, where the name does not end.
+fn captions(texts: &[String], ys: &[f32], settings: &[LineSetting]) -> Vec<bool> {
+    let mut named: Vec<bool> = texts.iter().map(|text| names_a_figure(text)).collect();
+    for i in 1..named.len() {
+        let (above, line) = (&settings[i - 1], &settings[i]);
+        let gap = ys[i - 1] - ys[i];
+        let centre = |l: &LineSetting| (l.left + l.right) / 2.0;
+        named[i] |= named[i - 1]
+            && !texts[i - 1].ends_with('.')
+            && (above.size - line.size).abs() < 0.5
+            && above.bold == line.bold
+            && gap > 0.0
+            && gap <= line.size * 1.6
+            && line.right - line.left <= (above.right - above.left) * 1.1
+            && ((above.left - line.left).abs() <= line.size * 0.5
+                || (centre(above) - centre(line)).abs() <= line.size * 0.5)
+            && section_number_depth(&texts[i]).is_none();
+    }
+    named
+}
+
+/// Which lines are parts of one title broken over two lines or three: set alike and well above
+/// the text, a title's leading apart, centred on one another or flush left, every line but the
+/// last about as long as the longest, and no other line of their size next to them. Where each
+/// line opens with a capital, [`wraps_into`] cannot tell them from two titles; that the first is
+/// full and the last is not can.
+fn wrapped_titles(
+    texts: &[String],
+    ys: &[f32],
+    settings: &[LineSetting],
+    body_size: f32,
+) -> Vec<bool> {
+    /// The most lines of a title.
+    const MOST_LINES: usize = 3;
+    /// How much above the body a title is set to be one by its size alone.
+    const ABOVE_BODY: f32 = 2.5;
+    /// The shortest line, in ems, that a title is broken after.
+    const FULL_EM: f32 = 15.0;
+    let mut wrapped = vec![false; texts.len()];
+    let follows = |i: usize| {
+        let (a, b) = (&settings[i], &settings[i + 1]);
+        let gap = ys[i] - ys[i + 1];
+        (a.size - b.size).abs() < 0.5 && gap > 0.0 && gap <= a.size * 4.0
+    };
+    let mut start = 0;
+    while start < texts.len() {
+        let mut end = start;
+        while end + 1 < texts.len() && follows(end) {
+            end += 1;
+        }
+        let run = start..end + 1;
+        start = end + 1;
+        if run.len() < 2 || run.len() > MOST_LINES {
+            continue;
+        }
+        let lines = &settings[run.clone()];
+        let (size, width) = (lines[0].size, |l: &LineSetting| l.right - l.left);
+        let full = lines.iter().map(width).fold(0.0, f32::max);
+        let (last, upper) = (&lines[lines.len() - 1], &lines[..lines.len() - 1]);
+        let set_together = lines.windows(2).all(|pair| {
+            let centre = |l: &LineSetting| (l.left + l.right) / 2.0;
+            (pair[0].left - pair[1].left).abs() <= size * 0.5
+                || (centre(&pair[0]) - centre(&pair[1])).abs() <= size
+        });
+        let one_title = size >= body_size + ABOVE_BODY
+            && full >= size * FULL_EM
+            && upper.iter().all(|l| width(l) >= full * 0.8)
+            && width(last) < full * 0.8
+            && lines.iter().all(|l| l.bold == last.bold)
+            && run
+                .clone()
+                .all(|i| count_visible_chars(&texts[i]) <= TITLE_LINE)
+            && set_together
+            && run
+                .clone()
+                .skip(1)
+                .all(|i| ys[i - 1] - ys[i] <= size * TITLE_LEADING)
+            && run.clone().all(|i| {
+                !texts[i].ends_with(['.', ';', ':'])
+                    && (i == run.start || section_number_depth(&texts[i]).is_none())
+            });
+        if one_title {
+            wrapped[run].fill(true);
+        }
+    }
+    wrapped
+}
+
 /// Whether `lower` carries on the text of `upper` as the next line of one wrapped title, both
 /// set at `size`: stacked one line apart, short (the second line no longer than the first), and joined mid-phrase — the lower
 /// line opens in lowercase or with a bracket, or the upper one breaks after a comma, a hyphen
@@ -448,11 +587,11 @@ pub(super) fn wraps_into(upper: &str, upper_y: f32, lower: &str, lower_y: f32, s
         "with", "&",
     ];
     let gap = upper_y - lower_y;
-    let stacked = gap >= size * 0.6 && gap <= size * 1.8;
+    let stacked = gap >= size * 0.6 && gap <= size * TITLE_LEADING;
     let visible = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
     // A title wraps short and its second line runs no longer than its first; a body line that
     // happens to start in lowercase under a long line is a paragraph going on.
-    let short = visible(upper) <= 70 && visible(lower) <= visible(upper);
+    let short = visible(upper) <= TITLE_LINE && visible(lower) <= visible(upper);
     let lower_continues = lower
         .chars()
         .next()
@@ -464,6 +603,66 @@ pub(super) fn wraps_into(upper: &str, upper_y: f32, lower: &str, lower_y: f32, s
             .next()
             .is_some_and(|w| OPEN_ENDED.contains(&w.to_lowercase().as_str()));
     stacked && short && (lower_continues || upper_open)
+}
+
+/// Make the whole of a numbered title in bold a heading where it is wrapped: the line below it, set
+/// alike and under it, goes on with it where the one above runs as far as the text of the page does.
+/// That it opens with a capital says nothing: every word of a title may.
+pub(super) fn join_wrapped_numbered(lines: &mut [TextLine]) {
+    /// The most lines of a title.
+    const MOST_LINES: usize = 3;
+    for first in 0..lines.len() {
+        let title = &lines[first];
+        let numbered = title
+            .heading_mark
+            .is_some_and(|mark| mark.sign == HeadingSign::Number);
+        if !title.is_heading || !numbered {
+            continue;
+        }
+        let size = title.font_size;
+        let bold_as_it = |l: &TextLine| l.is_all_bold() && (l.font_size - size).abs() < 0.5;
+        // The bold lines one leading apart from here on, this one included.
+        let run = 1 + lines[first..]
+            .windows(2)
+            .take_while(|pair| {
+                let gap = pair[0].y - pair[1].y;
+                bold_as_it(&pair[1]) && gap >= size * 0.6 && gap <= size * 1.8
+            })
+            .count();
+        if !(2..=MOST_LINES).contains(&run) {
+            continue;
+        }
+        let (parts, below) = lines[first..].split_at(run);
+        // Where the text under it ends, among the next few lines.
+        let end = below
+            .iter()
+            .take(6)
+            .filter(|l| l.y < title.y && (l.x - title.x).abs() <= size && !l.is_bold())
+            .map(TextLine::ink_right)
+            .fold(0.0, f32::max);
+        let wrapped = end > 0.0
+            && parts[..run - 1]
+                .iter()
+                .all(|l| (l.ink_right() - end).abs() <= (end - title.x) * 0.15)
+            && parts[run - 1].ink_right() < end
+            && parts[1..].iter().all(|l| {
+                let text = l.text();
+                !l.is_heading
+                    && (-size..=size * 4.0).contains(&(l.x - title.x))
+                    && section_number_depth(text.trim()).is_none()
+                    && !opens_a_list_item(text.trim_start())
+                    && !names_a_figure(&text)
+            });
+        if !wrapped {
+            continue;
+        }
+        let (level, mark) = (title.heading_level, title.heading_mark);
+        for line in &mut lines[first + 1..first + run] {
+            line.is_heading = true;
+            line.heading_level = level;
+            line.heading_mark = mark;
+        }
+    }
 }
 
 /// Make both lines of a title in bold capitals headings where one of them is: the length of a
@@ -791,8 +990,18 @@ pub(super) fn is_plain_title(
             .filter(|s| !s.text.trim().is_empty())
             .all(|s| (s.font_size - size).abs() < 0.3)
     };
+    let right = line.ink_right();
+    // It starts where the text does, or is centred over it with room at both ends.
     let is_body = |l: &LineSetting| {
-        (l.size - body_size).abs() < 0.3 && !l.bold && (l.left - line.x).abs() <= size
+        let centred = || {
+            let off = (l.left + l.right - line.x - right) / 2.0;
+            off.abs() <= size * 0.5
+                && line.x - l.left >= size * 2.0
+                && l.right - l.left >= body_size * RUNNING_LINE_EM
+        };
+        (l.size - body_size).abs() < 0.3
+            && !l.bold
+            && ((l.left - line.x).abs() <= size || centred())
     };
     size >= body_size + TITLE_STEP
         && count_visible_chars(text) <= 40
