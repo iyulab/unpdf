@@ -54,6 +54,33 @@ impl PageTurn {
         }
     }
 
+    /// This turn, and then the page as shown turned by `degrees` (a multiple of 90, clockwise).
+    pub fn then(&self, degrees: u16) -> Self {
+        let next = Self::new(self.shown, degrees);
+        let [a, b, c, d, e, f] = self.ctm;
+        let [na, nb, nc, nd, _, _] = next.ctm;
+        let (e, f) = next.apply((e, f));
+        Self {
+            ctm: [
+                a * na + b * nc,
+                a * nb + b * nd,
+                c * na + d * nc,
+                c * nb + d * nd,
+                e,
+                f,
+            ],
+            shown: next.shown,
+        }
+    }
+
+    /// The point that [`apply`](Self::apply) takes to `(x, y)`.
+    pub fn undo(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        let [a, b, c, d, e, f] = self.ctm;
+        let (x, y) = (x - e, y - f);
+        // A turn: its inverse is its transpose.
+        (a * x + b * y, c * x + d * y)
+    }
+
     /// Where a point of the page's user space lies on the page as shown.
     pub fn apply(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let [a, b, c, d, e, f] = self.ctm;
@@ -72,6 +99,19 @@ mod tests {
         urx: 110.0,
         ury: 220.0,
     };
+
+    #[test]
+    fn turns_add_up_and_can_be_undone() {
+        let point = (31.0, 47.0);
+        for (first, second) in [(0, 90), (0, 270), (90, 90), (270, 180), (180, 90)] {
+            let both = PageTurn::new(BOX, first).then(second);
+            assert_eq!(
+                both.apply(point),
+                PageTurn::new(BOX, first + second).apply(point)
+            );
+            assert_eq!(both.undo(both.apply(point)), point);
+        }
+    }
 
     /// The corners of the box go where a viewer shows them: turned clockwise, the lower left
     /// corner goes to the upper left, and so on round.

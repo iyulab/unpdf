@@ -1235,6 +1235,68 @@ fn extract_page_with_tables_fn(
         analyzer.place_on_shown_page(kept, page_num);
     }
 
+    let sideways = take_sideways_text(analyzer, page_num, &mut spans);
+    blocks_of_page(analyzer, page_num, spans, rulings, sideways)
+}
+
+/// Take the text set sideways out of `spans` and read it upright: where it stands on the page, and
+/// its blocks (see [`sideways`](super::sideways)).
+fn take_sideways_text(
+    analyzer: &super::layout::LayoutAnalyzer,
+    page_num: u32,
+    spans: &mut Vec<super::layout::TextSpan>,
+) -> Vec<(Extent, Vec<Element>)> {
+    use super::sideways;
+    let turns: Vec<u16> = sideways::turns_to_try(spans).collect();
+    let mut found = Vec::new();
+    for degrees in turns {
+        let Some(turn) = analyzer.turn_of_shown_page(page_num, degrees) else {
+            continue;
+        };
+        let mut turned = analyzer.turned(degrees);
+        let Ok((mut text, rulings)) = turned.extract_page_spans_and_lattice_grids(page_num) else {
+            continue;
+        };
+        text.retain(|span| !span.is_rotated());
+        if !sideways::is_body(&text) {
+            continue;
+        }
+        let area = sideways::area_on_page(&text, &turn);
+        if !sideways::stands_apart(&text, &area, spans) {
+            continue;
+        }
+        let Ok((blocks, _)) = blocks_of_page(&mut turned, page_num, text, rulings, Vec::new())
+        else {
+            continue;
+        };
+        analyzer.note_sideways(&turned);
+        spans.retain(|span| sideways::quarter_turn(span) != Some(degrees));
+        let extent = Extent {
+            top: area.top,
+            bottom: area.bottom,
+            left: area.left,
+            right: area.right,
+        };
+        let elements = blocks.into_iter().map(|(block, heading)| Element {
+            heading,
+            y: area.top,
+            single_line: false,
+            block,
+            source: None,
+        });
+        found.push((extent, elements.collect()));
+    }
+    found
+}
+
+/// The blocks of a page's `spans`, with those of its `sideways` text where it stands.
+fn blocks_of_page(
+    analyzer: &mut super::layout::LayoutAnalyzer,
+    page_num: u32,
+    mut spans: Vec<super::layout::TextSpan>,
+    rulings: super::layout::PageRulings,
+    sideways: Vec<(Extent, Vec<Element>)>,
+) -> Result<(Vec<MarkedBlock>, PageEnds)> {
     // Apply header/footer filter before table detection so page numbers
     // in margins don't end up as spurious table rows or body paragraphs.
     let drawn: Vec<_> = rulings.grids.iter().chain(&rulings.strips).collect();
@@ -1244,7 +1306,7 @@ fn extract_page_with_tables_fn(
     let listings = super::listing::take_listings(&mut spans, &rulings.grids);
     spans.extend(in_cells);
 
-    if spans.is_empty() && listings.is_empty() {
+    if spans.is_empty() && listings.is_empty() && sideways.is_empty() {
         return Ok(Default::default());
     }
 
@@ -1401,6 +1463,7 @@ fn extract_page_with_tables_fn(
         || !ruled_lines.is_empty()
         || !detected_tables.is_empty()
         || !listings.is_empty()
+        || !sideways.is_empty()
     {
         log::debug!(
             "Detected {} lattice + {} stream tables on page {}",
@@ -1419,6 +1482,9 @@ fn extract_page_with_tables_fn(
             .map(|(extent, table)| extent.taken_table(true, &first_row(table)))
             .collect();
         taken.extend(ruled_lines.iter().map(|(at, _)| at.taken_table(false, &[])));
+
+        taken.extend(sideways.iter().map(|(at, _)| at.taken_table(true, &[])));
+        tables.extend(sideways);
 
         tables.extend(ruled_lines.into_iter().map(|(at, line)| (at, vec![line])));
         for (extent, table) in lattice_tables {

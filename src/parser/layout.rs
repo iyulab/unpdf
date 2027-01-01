@@ -942,6 +942,11 @@ pub struct LayoutAnalyzer<'a> {
     /// The numbers of the document's pages, shared by the analyzers of its pages.
     folios: std::sync::Arc<Folios>,
     links: RefCell<Option<PageLinks>>,
+    /// How far the page as shown is turned to be read, clockwise in degrees
+    /// (see [`sideways`](super::sideways)).
+    turn: u16,
+    /// Whether the links of text read from the page turned have no place in it.
+    sideways_links_lost: Cell<bool>,
 }
 
 /// What a page's content stream says about how its text was produced.
@@ -1661,6 +1666,8 @@ impl<'a> LayoutAnalyzer<'a> {
             omitted: RefCell::new(Vec::new()),
             folios: std::sync::Arc::default(),
             links: RefCell::new(None),
+            turn: 0,
+            sideways_links_lost: Cell::new(false),
         }
     }
 
@@ -1669,6 +1676,31 @@ impl<'a> LayoutAnalyzer<'a> {
     pub fn with_unseen_text_omission(mut self, omit: bool) -> Self {
         self.omit_unseen_text = omit;
         self
+    }
+
+    /// An analyzer that reads the page turned by `degrees`, clockwise.
+    pub(crate) fn turned(&self, degrees: u16) -> LayoutAnalyzer<'a> {
+        let mut turned = LayoutAnalyzer::new(self.backend)
+            .with_ocr_suppression(self.suppress_low_confidence_ocr)
+            .with_unseen_text_omission(self.omit_unseen_text);
+        turned.turn = degrees;
+        turned
+    }
+
+    /// Take in what the analyzer of the page's sideways text found.
+    pub(crate) fn note_sideways(&self, turned: &LayoutAnalyzer<'_>) {
+        if turned.clear_page_links() {
+            self.sideways_links_lost.set(true);
+        }
+        let mut facts = self.page_facts.get();
+        facts.ruled_tables += turned.page_facts.get().ruled_tables;
+        self.page_facts.set(facts);
+    }
+
+    /// Where the page as shown, turned by `degrees`, has the points of the page as shown.
+    pub(crate) fn turn_of_shown_page(&self, page_num: u32, degrees: u16) -> Option<PageTurn> {
+        let page_id = *self.backend.pages().get(&page_num)?;
+        Some(PageTurn::new(self.page_turn(page_id).shown, degrees))
     }
 
     /// Enable or disable dropping of low-confidence OCR text layers.
@@ -1779,10 +1811,12 @@ impl<'a> LayoutAnalyzer<'a> {
     }
 
     pub(crate) fn clear_page_links(&self) -> bool {
-        self.links
-            .borrow()
-            .as_ref()
-            .is_some_and(PageLinks::clear_all_links)
+        self.sideways_links_lost.get()
+            || self
+                .links
+                .borrow()
+                .as_ref()
+                .is_some_and(PageLinks::clear_all_links)
     }
 
     fn links_for_run(
@@ -1953,6 +1987,7 @@ impl<'a> LayoutAnalyzer<'a> {
             self.backend.crop_box(page_id),
             self.backend.page_rotation(page_id),
         )
+        .then(self.turn)
     }
 
     /// Measure `spans` from the lower left corner of the page as shown, where a crop box may stand

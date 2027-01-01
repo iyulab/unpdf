@@ -61,6 +61,7 @@ pub mod raw;
 mod replacement;
 mod ruled_rows;
 pub(crate) mod sanitize;
+mod sideways;
 #[cfg(feature = "standard-fonts")]
 mod standard_fonts;
 pub mod stream;

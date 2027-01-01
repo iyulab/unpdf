@@ -15,6 +15,12 @@
 
 - `UnseenText` has a new field, `image_layer`, and `PageStreamOptions` a new field, `omit_unseen_text`.
 
+### Fixed
+
+- **A table set sideways on an upright page is read the way it runs.** A table too wide for the page, turned a quarter by its text
+  matrix while the page keeps `/Rotate 0`, came out in pieces with its rows for columns. Such text is now read from the page turned to
+  stand it upright, with its rules, and put where it stands on the page. Labels of a chart and notes in a margin stay as they were.
+
 ## 0.70.0 — 2027-01-02
 
 ### Fixed
