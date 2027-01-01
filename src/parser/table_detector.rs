@@ -1908,10 +1908,15 @@ impl TableDetector {
 /// or more start every one of their runs at the same places and yet the runs before them end at
 /// different ones, the places were given: the rows are cells, however narrow the columns and
 /// however small the room between them -- a table without rules or padding leaves none beside its
-/// widest cell. Three columns at least: a term and the text beside it start at two places too.
+/// widest cell. Three columns at least, since a term and the text beside it start at two places
+/// too -- or four rows or more of a name and a short value right beside the names, as letters and
+/// forms begin with (`Date | 3 May`): read a column at a time, the values lose their names.
 fn placed_grids(rows: &[TableRowData]) -> Vec<(std::ops::Range<usize>, Vec<f32>)> {
     const MIN_ROWS: usize = 3;
-    const MIN_COLUMNS: usize = 3;
+    const MIN_COLUMNS: usize = 2;
+    const MIN_ROWS_OF_TWO: usize = 4;
+    // The furthest the values start from where their names do, in ems.
+    const NAMES_MAX_EMS: f32 = 12.0;
     // The widest a column's cells may be on average, in ems: a column of text is wider.
     const CELL_MAX_EMS: f32 = 8.0;
     // How far apart the ends before a column must lie, in ems.
@@ -1934,6 +1939,12 @@ fn placed_grids(rows: &[TableRowData]) -> Vec<(std::ops::Range<usize>, Vec<f32>)
     let is_placed = |grid: &[TableRowData]| {
         let size = grid[0].spans[0].font_size;
         let columns = grid[0].spans.len();
+        if columns == 2
+            && (grid.len() < MIN_ROWS_OF_TWO
+                || grid[0].spans[1].x - grid[0].spans[0].x > size * NAMES_MAX_EMS)
+        {
+            return false;
+        }
         let mut placed = false;
         for c in 0..columns {
             let widths = grid.iter().map(|r| r.spans[c].ink_extent());
@@ -4802,6 +4813,25 @@ mod tests {
             0.4
         ))
         .is_empty());
+    }
+
+    /// The names and values a letter or a form begins with.
+    #[test]
+    fn short_values_beside_their_names_are_a_grid() {
+        let found = |rows: usize, at: f32| {
+            let cells = [
+                [("Date", 72.0, 22.0), ("3 May", at, 28.0)],
+                [("To", 72.0, 12.0), ("Site office", at, 48.0)],
+                [("Keep for", 72.0, 38.0), ("3 years", at, 34.0)],
+                [("From", 72.0, 24.0), ("Stores", at, 30.0)],
+            ];
+            let cells: Vec<&[(&str, f32, f32)]> = cells[..rows].iter().map(|r| &r[..]).collect();
+            placed_grids(&group_into_rows(&cell_rows(&cells), 0.4)).len()
+        };
+        assert_eq!(found(4, 114.0), 1);
+        // Too few rows to tell from text, and values too far off to be read with their names.
+        assert_eq!(found(3, 114.0), 0);
+        assert_eq!(found(4, 300.0), 0);
     }
 
     #[test]
