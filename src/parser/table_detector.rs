@@ -314,6 +314,12 @@ impl TableDetector {
             // cells on shared rows ([`wrapped_row_starts`]): a table whose cells wrap reads as
             // two flows where two of its columns of wrapped text meet, but it is one grid.
             let table_columns = self.detect_columns(&table_rows);
+            if heads_text_in_columns(&table_rows, &table_columns, &rows) {
+                log::debug!(
+                    "TableDetector: skipping region [{start_row}..{end_row}] — it heads text set in columns"
+                );
+                continue;
+            }
             let wrapped = wrapped_row_starts(&table_rows, &table_columns);
             if let Some(boundary) = column_context
                 .boundary_straddled_by(&table_rows, &spans)
@@ -417,10 +423,16 @@ impl TableDetector {
         }
 
         for (grid, starts) in grids {
+            if heads_text_in_columns(&grid, &starts, &rows) {
+                continue;
+            }
             self.read_placed_grid(&grid, starts, &mut detected_tables, &mut used_span_indices);
         }
 
         for (grid, starts) in banded {
+            if heads_text_in_columns(&grid, &starts, &rows) {
+                continue;
+            }
             self.read_banded_grid(&grid, starts, &mut detected_tables, &mut used_span_indices);
         }
 
@@ -3371,6 +3383,62 @@ pub(crate) fn without_heading_ends(rows: &[TableRowData]) -> std::ops::Range<usi
         end -= 1;
     }
     start..end
+}
+
+/// Whether the few rows of `region` are the first lines of columns of text rather than a table: the
+/// headings and opening lines of cards side by side on a slide. Each column goes on under them on
+/// lines of its own, and nothing down to the foot of the `page` crosses the wide channels between.
+///
+/// Under a table stands text that takes no notice of its columns, or further rows that begin where
+/// they do.
+fn heads_text_in_columns(region: &[TableRowData], columns: &[f32], page: &[TableRowData]) -> bool {
+    /// The most lines that level out by chance at the head of columns of text.
+    const MAX_ROWS: usize = 5;
+    /// How wide the channels are, at the least, in ems.
+    const CHANNEL_EM: f32 = 5.0;
+    /// How far from its column's start a cell may begin, in points.
+    const AT_COLUMN: f32 = 5.0;
+
+    if region.len() > MAX_ROWS || columns.len() < 2 {
+        return false;
+    }
+    let Some(foot) = region.last().map(|row| row.y) else {
+        return false;
+    };
+    let under: Vec<Vec<Run>> = page
+        .iter()
+        .filter(|row| row.y < foot)
+        .map(inked_runs_of)
+        .collect();
+    let own: Vec<Vec<Run>> = region.iter().map(inked_runs_of).collect();
+    if under.len() < region.len() || own.iter().flatten().any(|run| is_figure(&run.text)) {
+        return false;
+    }
+    let size = region
+        .iter()
+        .flat_map(|row| &row.spans)
+        .map(|span| span.font_size)
+        .fold(0.0, f32::max);
+    let channels_stay_open = columns[1..].iter().all(|&start| {
+        let ends = own.iter().chain(&under).flatten();
+        let end = ends
+            .filter(|run| run.left < start - AT_COLUMN)
+            .map(|run| run.right)
+            .fold(f32::MIN, f32::max);
+        start - end >= size * CHANNEL_EM
+    });
+    let rows_go_on = under
+        .iter()
+        .filter(|runs| {
+            let at_column = |run: &&Run| columns.iter().any(|&c| (run.left - c).abs() <= AT_COLUMN);
+            runs.iter().filter(at_column).count() > 1
+        })
+        .count();
+    let past_the_first = under
+        .iter()
+        .flatten()
+        .any(|run| run.left >= columns[1] - AT_COLUMN);
+    channels_stay_open && past_the_first && rows_go_on * 3 < under.len()
 }
 
 /// The top, bottom, left and right of a table's rows.

@@ -210,6 +210,19 @@ fn partition_recursive(
         }
     }
 
+    // What stands over wide columns -- the title of a slide whose text is set in cards -- is cut
+    // off them before a band that runs through the columns is, which would read them in turns.
+    if v_gap.is_none() {
+        let tallest = h_gap.map_or(0.0, |(_, height)| height);
+        let over = head_over_columns(&blocks, tallest, config).map(split_h);
+        if let Some(parts) = over.filter(|parts| !parts.is_empty()) {
+            for part in parts {
+                partition_recursive(all, &part, config, out);
+            }
+            return;
+        }
+    }
+
     let parts: Vec<Vec<usize>> = match (v_gap, h_gap) {
         (Some((v_pos, v_width)), Some((_, h_height))) if v_width >= h_height => split_v(v_pos),
         (_, Some((h_pos, _))) => split_h(h_pos),
@@ -348,6 +361,36 @@ fn divided_head(blocks: &[Block], channel: f32, config: &XyCutConfig) -> Option<
         apart.abs() <= config.min_gutter
     };
     (!aligned(0) && !aligned(1) && !centred).then_some(under_top)
+}
+
+/// The height to cut `blocks` at to set apart the lines over columns that stand as far apart as
+/// [`XyCutConfig::min_x_gap`]: the highest white band at least a line tall under which a channel of
+/// that width, and no narrower than the `tallest` band of the region, divides all that is left.
+fn head_over_columns(blocks: &[Block], tallest: f32, config: &XyCutConfig) -> Option<f32> {
+    /// The most lines that are a head. Longer text over columns is a part of the page of its own.
+    const HEAD_LINES: usize = 6;
+
+    let em = type_size(blocks, config);
+    let mut lines = lines_of(blocks, config.min_gutter);
+    lines.sort_by(|a, b| b.extent.y.total_cmp(&a.extent.y));
+    let mut floor = f32::MAX;
+    for (over, line) in lines.iter().enumerate().take(HEAD_LINES + 1) {
+        let top = line.extent.y;
+        if over > 0 && floor - top >= em {
+            let under: Vec<Block> = lines[over..]
+                .iter()
+                .flat_map(|l| l.members.iter().map(|&i| blocks[i]))
+                .collect();
+            let left = under.iter().map(|b| b.x).fold(f32::MAX, f32::min);
+            let right = under.iter().map(Block::right).fold(f32::MIN, f32::max);
+            let channel = find_best_vertical_gap(&under, left, right, config);
+            if channel.is_some_and(|(_, width)| width >= config.min_x_gap.max(tallest)) {
+                return Some((floor + top) / 2.0);
+            }
+        }
+        floor = floor.min(line.extent.bottom());
+    }
+    None
 }
 
 /// `indices` split into those whose block satisfies `first` and the rest, in that order.
