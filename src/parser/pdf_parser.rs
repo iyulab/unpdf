@@ -735,6 +735,42 @@ struct Element {
     source: Option<Source>,
 }
 
+/// `blocks` with a paragraph that runs over the foot of a column into the next as one. `sources`
+/// says which of the page's `text` each of them is.
+fn join_over_columns<H>(
+    blocks: Vec<(Block, H)>,
+    sources: &[Option<Source>],
+    text: &[super::layout::TextBlock],
+) -> Vec<(Block, H)> {
+    let text_of = |source: &Option<Source>| match source {
+        Some(Source::Text(i)) => text.get(*i),
+        _ => None,
+    };
+    let mut joined: Vec<(Block, H)> = Vec::with_capacity(blocks.len());
+    for (i, (block, mark)) in blocks.into_iter().enumerate() {
+        let goes_on = i
+            .checked_sub(1)
+            .and_then(|above| text_of(&sources[above]).zip(text_of(&sources[i])))
+            .and_then(|(above, below)| {
+                super::page_break::goes_on_in_next_column(above, below, text)
+            });
+        match (goes_on, joined.last_mut(), block) {
+            (Some(goes_on), Some((Block::Paragraph(above), _)), Block::Paragraph(below)) => {
+                let separator = goes_on.separator();
+                if !separator.is_empty() {
+                    above.content.push(InlineContent::Text(TextRun {
+                        text: separator.to_string(),
+                        style: TextStyle::default(),
+                    }));
+                }
+                above.content.extend(below.content);
+            }
+            (_, _, block) => joined.push((block, mark)),
+        }
+    }
+    joined
+}
+
 /// What an element is as a whole: which of the page's text blocks, or of its numbered listings.
 #[derive(Debug, Clone, Copy)]
 enum Source {
@@ -1536,7 +1572,7 @@ fn extract_page_with_tables_fn(
     };
     let ends = PageEnds::of(&text_blocks, block_at(first), block_at(last))
         .with_listings(listing_at(first), listing_at(last));
-    Ok((blocks, ends))
+    Ok((join_over_columns(blocks, &sources, &text_blocks), ends))
 }
 
 fn fallback_text_extraction_fn(

@@ -12,6 +12,9 @@
   came out between those of the text.
 - **The notes at the foot of a column are read after the text of the columns**, not between a sentence and its end at the head of the
   next column.
+- **A paragraph that runs over the foot of a column into the next is one paragraph**, as one that runs over a page already was: where
+  the last line of the column ends no sentence and the next column opens with a small letter, or, in Korean, Chinese and Japanese,
+  under a full line. The space some writers end a line with is no longer doubled at such a seam, between pages too.
 - **The names of a table's columns that wrap are one row each** also where names of groups stand over them, and a column or a line with
   nothing in it, the strip between two frames among them, is no part of the table.
 - **Titles and what only looks like one are told apart better.** A title wrapped over two or three lines is one heading also where

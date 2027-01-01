@@ -194,8 +194,12 @@ pub(crate) fn line(line: &TextLine, styled: bool) -> Text<'_> {
     super::bidi::reorder_tagged(output)
 }
 
+/// The text of a block, without the spaces some writers end a line with: what goes on with it in
+/// another column or on another page brings its own.
 pub(crate) fn block(block: &TextBlock) -> Paragraph {
-    paragraph(block_text(block, true))
+    let text = block_text(block, true);
+    let end = text.text.trim_end().len();
+    paragraph(text.slice(0..end))
 }
 
 /// The block's text with its ownership ranges. Unstyled keeps only fonts and link targets: a

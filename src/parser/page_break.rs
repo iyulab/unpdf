@@ -162,6 +162,40 @@ impl PageEnds {
     }
 }
 
+/// Whether `below` goes on with the paragraph or the item `above` ends with, `below` being read
+/// after it at the head of another column. `blocks` are the page's. The head of a column tells
+/// what the head of a page does ([`PageEnds`]).
+pub(crate) fn goes_on_in_next_column(
+    above: &TextBlock,
+    below: &TextBlock,
+    blocks: &[TextBlock],
+) -> Option<Continuation> {
+    let (last, first) = (above.lines.last()?, below.lines.first()?);
+    // A column beside the other, and up the page from where that one ends.
+    let beside = first.x
+        >= above
+            .lines
+            .iter()
+            .map(TextLine::ink_right)
+            .fold(f32::MIN, f32::max);
+    if !beside || first.y <= last.y || last.is_rotated() || first.is_rotated() {
+        return None;
+    }
+    let ends = |block| PageEnds::of(blocks, Some(block), Some(block));
+    let (closes, mut opens) = (ends(above), ends(below));
+    // Where a line starts is told within its own column, which here is not the other's.
+    if let Some(opens) = &mut opens.opens {
+        let lines = blocks.iter().flat_map(|b| &b.lines);
+        let own = lines.filter(|l| l.x < first.ink_right() && l.ink_right() > first.x);
+        let edge = own
+            .filter(|l| (l.font_size - first.font_size).abs() <= SAME_SIZE)
+            .map(|l| l.x)
+            .fold(first.x, f32::min);
+        opens.second_line.get_or_insert(edge);
+    }
+    closes.goes_on(&opens)
+}
+
 /// The lines of `content`, each that is not empty after `columns` spaces.
 fn set_in(content: &str, columns: usize) -> String {
     let space = " ".repeat(columns);

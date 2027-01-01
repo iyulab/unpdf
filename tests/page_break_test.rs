@@ -237,3 +237,69 @@ fn listings_that_are_not_one_stay_apart() {
     let md = markdown(&fenced, &options);
     assert!(md.contains("````\necho ```\nmake four\n````"), "{md}");
 }
+
+/// A page of two columns of these lines each, a line every 14 points down to y 100.
+fn columns(left: &[&str], right: &[&str]) -> Document {
+    let column = |x: u32, lines: &[&str], top: usize| -> String {
+        let lines = lines.iter().enumerate().filter(|(_, l)| !l.is_empty());
+        lines
+            .map(|(n, line)| {
+                let y = top - 14 * n;
+                format!("BT /F1 9 Tf {x} {y} Td ({line}) Tj ET\n")
+            })
+            .collect()
+    };
+    document(&[column(72, left, 700) + &column(320, right, 700)])
+}
+
+const FOOT: &[&str] = &[
+    "The valve is opened only after the pressure in the",
+    "line has been read twice, and the reading is set",
+    "down in the log by the person who took it, with the",
+    "time and the number of the gauge. The log stays by",
+    "the machine until the shift that follows signs it,",
+    "and a copy of it goes to the office with each of the",
+];
+
+#[test]
+fn a_paragraph_that_runs_over_the_foot_of_a_column_is_one() {
+    let head = &[
+        "reports that the shift has made out that day, so",
+        "that the two can be read side by side.",
+        "",
+        "The second paragraph starts here and it says other",
+        "things, about the way the valve is closed again at",
+        "the end of the day and who is to be told of that.",
+    ];
+    let document = columns(FOOT, head);
+    let out = markdown(&document, &RenderOptions::default());
+    assert!(
+        out.contains("with each of the reports that the shift"),
+        "{out}"
+    );
+    assert!(out.contains("side by side.\n\nThe second"), "{out}");
+}
+
+#[test]
+fn a_column_that_opens_with_a_capital_opens_a_paragraph() {
+    let head = &[
+        "Reports are made out by each shift at the end of",
+        "its day, and the two are read side by side by the",
+        "office, which keeps them for as long as the plant",
+        "is in use and for the three years that follow it,",
+        "as the rules of the trade ask of every plant that",
+        "runs under pressure.",
+    ];
+    let document = columns(FOOT, head);
+    let out = markdown(&document, &RenderOptions::default());
+    assert!(out.contains("each of the\n\nReports are"), "{out}");
+}
+
+#[test]
+fn a_space_that_ends_a_line_is_not_doubled_where_its_paragraph_goes_on() {
+    let spaced: Vec<String> = FIRST.iter().map(|line| format!("{line} ")).collect();
+    let spaced: Vec<&str> = spaced.iter().map(String::as_str).collect();
+    let document = parse(&[&spaced, SECOND]);
+    let out = markdown(&document, &RenderOptions::default());
+    assert!(out.contains(JOINED), "{out}");
+}
