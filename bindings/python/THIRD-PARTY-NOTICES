@@ -153,7 +153,7 @@ Rust crates
 
 The native libraries, command-line tools and WebAssembly packages built from this
 repository link the crates below, for the targets they are published for.
-Generated from the Cargo.lock with SHA-256 54460a2016c7c14215abfd722b63f235738607fbc1b45f9b8bdbb87e53f7e920.
+Generated from the Cargo.lock with SHA-256 f65ff0785171d97c0271cf1eca4e1db992dbe444043b25eea33099468ebe16b4.
 
 ------------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
@@ -1067,7 +1067,7 @@ limitations under the License.
 Apache License 2.0 (Apache-2.0)
 
 Used by:
-  constant_time_eq 0.6.1
+  constant_time_eq 0.6.2
 
 Apache License
 Version 2.0, January 2004
@@ -2145,7 +2145,7 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ISC License (ISC)
 
 Used by:
-  rustls-webpki 0.103.16
+  rustls-webpki 0.103.17
 
 Except as otherwise noted, this project is licensed under the following
 (ISC-style) terms:
@@ -2240,12 +2240,12 @@ MIT License (MIT)
 
 Used by:
   cfg-if 1.0.5
-  filetime 0.2.29
-  js-sys 0.3.107
-  wasm-bindgen-macro-support 0.2.130
-  wasm-bindgen-macro 0.2.130
-  wasm-bindgen-shared 0.2.130
-  wasm-bindgen 0.2.130
+  filetime 0.2.30
+  js-sys 0.3.109
+  wasm-bindgen-macro-support 0.2.132
+  wasm-bindgen-macro 0.2.132
+  wasm-bindgen-shared 0.2.132
+  wasm-bindgen 0.2.132
 
 Copyright (c) 2014 Alex Crichton
 
@@ -2278,7 +2278,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  errno 0.3.14
+  errno 0.3.15
 
 Copyright (c) 2014 Chris Wong
 
@@ -2311,11 +2311,11 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  bitflags 2.13.2
+  bitflags 2.13.4
   log 0.4.35
-  regex-automata 0.4.18
-  regex-syntax 0.8.11
-  regex 1.13.1
+  regex-automata 0.4.19
+  regex-syntax 0.8.12
+  regex 1.13.2
 
 Copyright (c) 2014 The Rust Project Developers
 
@@ -2348,7 +2348,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  flate2 1.1.11
+  flate2 1.2.0
 
 Copyright (c) 2014-2026 Alex Crichton
 
@@ -2576,7 +2576,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  hashbrown 0.17.1
+  hashbrown 0.17.2
 
 Copyright (c) 2016 Amanieu d'Antras
 
@@ -2642,7 +2642,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  rustls 0.23.46
+  rustls 0.23.49
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 
@@ -2675,7 +2675,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  indexmap 2.14.2
+  indexmap 2.15.0
 
 Copyright (c) 2016--2017
 
@@ -2774,7 +2774,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  cipher 0.5.2
+  cipher 0.5.3
 
 Copyright (c) 2016-2025 RustCrypto Developers
 
@@ -2808,7 +2808,7 @@ MIT License (MIT)
 
 Used by:
   md-5 0.11.0
-  sha2 0.11.1
+  sha2 0.11.3
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers
 Copyright (c) 2016 Artyom Pavlov
@@ -2876,7 +2876,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  http 1.5.0
+  http 1.6.0
 
 Copyright (c) 2017 http-rs authors
 
@@ -2976,7 +2976,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  bytes 1.12.1
+  bytes 1.12.2
 
 Copyright (c) 2018 Carl Lerche
 
@@ -3042,7 +3042,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  smallvec 1.16.5
+  smallvec 1.16.8
 
 Copyright (c) 2018 The Servo Project Developers
 
@@ -3177,7 +3177,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  block-buffer 0.12.1
+  block-buffer 0.12.3
   block-padding 0.4.2
 
 Copyright (c) 2018-2025 The RustCrypto Project Developers
@@ -3211,7 +3211,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  zeroize 1.9.1
+  zeroize 1.9.2
 
 Copyright (c) 2018-2026 The RustCrypto Project Developers
 
@@ -3244,7 +3244,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  getrandom 0.4.3
+  getrandom 0.4.4
 
 Copyright (c) 2018-2026 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
@@ -3346,7 +3346,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  bumpalo 3.20.3
+  bumpalo 3.20.4
 
 Copyright (c) 2019 Nick Fitzgerald
 
@@ -3413,7 +3413,7 @@ MIT License (MIT)
 
 Used by:
   const-oid 0.10.3
-  cpufeatures 0.3.1
+  cpufeatures 0.3.2
 
 Copyright (c) 2020-2026 The RustCrypto Project Developers
 
@@ -3540,7 +3540,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  hybrid-array 0.4.15
+  hybrid-array 0.4.16
   rc4 0.2.0
 
 Copyright (c) 2022-2026 The RustCrypto Project Developers
@@ -3694,18 +3694,18 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  anstream 1.0.0
-  anstyle-parse 1.0.0
-  anstyle-query 1.1.5
-  anstyle-wincon 3.0.11
-  anstyle 1.0.14
-  clap 4.6.7
-  clap_builder 4.6.7
-  clap_derive 4.6.7
-  clap_lex 1.1.1
-  colorchoice 1.0.5
-  env_filter 2.0.0
-  env_logger 0.11.12
+  anstream 1.0.1
+  anstyle-parse 1.0.1
+  anstyle-query 1.1.6
+  anstyle-wincon 3.0.12
+  anstyle 1.0.15
+  clap 4.6.10
+  clap_builder 4.6.10
+  clap_derive 4.6.9
+  clap_lex 1.1.2
+  colorchoice 1.0.6
+  env_filter 2.1.0
+  env_logger 0.11.13
   is_terminal_polyfill 1.70.2
   once_cell_polyfill 1.70.2
 
@@ -3805,7 +3805,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
 MIT License (MIT)
 
 Used by:
-  libc 0.2.191
+  libc 0.2.192
 
 Copyright (c) The Rust Project Developers
 
@@ -3838,7 +3838,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  tar 0.4.46
+  tar 0.4.47
 
 Copyright (c) The tar-rs Project Contributors
 
@@ -3871,7 +3871,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  arrayvec 0.7.8
+  arrayvec 0.7.9
 
 Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
 
@@ -3919,7 +3919,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 MIT License (MIT)
 
 Used by:
-  ureq-proto 0.7.1
+  ureq-proto 0.7.3
 
 Copyright 2022 Martin Algesten
 
@@ -3969,7 +3969,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  self_update 1.3.4
+  self_update 1.4.0
 
 MIT License
 
@@ -3998,7 +3998,7 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  crc32fast 1.5.5
+  crc32fast 1.5.6
 
 MIT License
 
@@ -4166,7 +4166,9 @@ MIT License (MIT)
 
 Used by:
   unpdf-wasm 0.70.0
+  windows-link 0.101.0
   windows-link 0.2.1
+  windows-sys 0.101.0
   windows-sys 0.61.2
 
 MIT License
@@ -4222,8 +4224,8 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  zune-core 0.5.3
-  zune-jpeg 0.5.15
+  zune-core 0.5.6
+  zune-jpeg 0.5.19
 
 MIT License
 
@@ -4350,18 +4352,18 @@ Used by:
   once_cell 1.21.4
   pin-project-lite 0.2.19
   portable-atomic 1.15.0
-  proc-macro2 1.0.107
+  proc-macro2 1.0.113
   quote 1.0.47
-  rustix 1.1.6
+  rustix 1.1.7
   semver 1.0.28
   serde 1.0.230
   serde_core 1.0.230
   serde_derive 1.0.230
-  serde_json 1.0.157
+  serde_json 1.0.158
   syn 2.0.119
-  syn 3.0.10
-  thiserror-impl 2.0.21
-  thiserror 2.0.21
+  syn 3.0.15
+  thiserror-impl 2.0.31
+  thiserror 2.0.31
   typed-path 0.13.0
   unicode-ident 1.0.27
   utf8-zero 0.8.1
@@ -4463,7 +4465,7 @@ THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  zip 9.5.1
+  zip 9.10.1
 
 The MIT License (MIT)
 
@@ -4522,9 +4524,9 @@ MIT License (MIT)
 
 Used by:
   aho-corasick 1.1.5
-  jiff-core 1.0.2
-  jiff 1.0.3
-  memchr 2.8.3
+  jiff-core 1.1.2
+  jiff 1.2.0
+  memchr 2.8.4
 
 The MIT License (MIT)
 
@@ -4553,7 +4555,7 @@ THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  nix 0.31.3
+  nix 0.32.0
 
 The MIT License (MIT)
 
@@ -4613,7 +4615,7 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  console 0.16.6
+  console 0.16.8
   indicatif 0.18.6
 
 The MIT License (MIT)
@@ -5254,7 +5256,7 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 zlib License (Zlib)
 
 Used by:
-  zlib-rs 0.6.8
+  zlib-rs 0.6.10
 
 (C) 2024 Trifecta Tech Foundation
 
