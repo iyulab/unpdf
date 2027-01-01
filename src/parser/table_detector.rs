@@ -3530,10 +3530,10 @@ fn attach_script_rows(rows: Vec<TableRowData>) -> Vec<TableRowData> {
     fn is_script_of(script: &TableRowData, text: &TableRowData) -> bool {
         let size = largest(text);
         let ratio = largest(script) / size;
-        // Scripts are set at roughly 55-75% of the text size. Text at a fifth of the
-        // size of the row next to it is ordinary text beside a display line or a
-        // watermark, not a mark on it.
-        if !(0.45..=0.8).contains(&ratio) || (script.y - text.y).abs() > size * 0.6 {
+        // Scripts are set at roughly 55-75% of the text size, and by browsers, which make them
+        // `smaller`, at five sixths of it. Text at a fifth of the size of the row next to it is
+        // ordinary text beside a display line or a watermark, not a mark on it.
+        if !(0.45..=0.85).contains(&ratio) || (script.y - text.y).abs() > size * 0.6 {
             return false;
         }
         // Set against a span of the text row, or against another mark that is (`1•2`).
@@ -3889,6 +3889,21 @@ mod tests {
             texts,
             vec![vec!["IM", "0.31*", "0.77**"], vec!["IBE", "0.302"],]
         );
+    }
+
+    /// A browser sets `sup` at five sixths of the text.
+    #[test]
+    fn a_superscript_little_smaller_than_its_text_belongs_to_it() {
+        let spans = vec![
+            sized("24 m", 10.0, 400.0, 12.0),
+            sized("2", 34.0, 405.5, 10.0),
+            sized("and 60 m", 42.0, 400.0, 12.0),
+            sized("3", 90.0, 405.5, 10.0),
+        ];
+        let rows = TableDetector::new().group_into_rows(&spans);
+        assert_eq!(rows.len(), 1);
+        let texts: Vec<&str> = rows[0].spans.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, ["24 m2", "and 60 m3"]);
     }
 
     /// Words whose baselines differ by a fraction of a point — an OCR layer lifts each by
