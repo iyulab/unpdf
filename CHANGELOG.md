@@ -10,6 +10,8 @@
   its own inside a later line (`ndia … I the way`); it now joins the line its top stands at (`India … the way`).
 - **An aside in a narrow column beside the text is read on its own.** Where it took less than three tenths of the page's text its lines
   came out between those of the text.
+- **The notes at the foot of a column are read after the text of the columns**, not between a sentence and its end at the head of the
+  next column.
 - **Titles and what only looks like one are told apart better.** A title wrapped over two or three lines is one heading also where
   each line opens with a capital, in large type or as a numbered title in bold. A title a step above the text is found where it is
   centred over it. The name of a table or a figure, its second line included, and the head of a page set at both edges

@@ -2974,13 +2974,13 @@ impl<'a> LayoutAnalyzer<'a> {
         // the blocks built from `spans`, one block per span, so each span lands in exactly
         // one group.
         let mut slots: Vec<Option<TextSpan>> = spans.into_iter().map(Some).collect();
-        let mut all_lines = Vec::new();
+        let mut regions = Vec::new();
         for group in &segmentation.groups {
             let group_spans: Vec<TextSpan> =
                 group.iter().filter_map(|&i| slots[i].take()).collect();
-            let lines = self.group_spans_into_lines_single_column(group_spans);
-            all_lines.extend(lines);
+            regions.push(self.group_spans_into_lines_single_column(group_spans));
         }
+        let all_lines = super::column_notes::in_reading_order(regions);
         // A script can be a region of its own: lines set across a gutter are cut off one band
         // at a time, and a superscript raised into the gap above its line has a baseline of its
         // own, so it is a band between its line and the one above. Its owner is then its
@@ -4619,7 +4619,7 @@ fn remove_running_lines(spans: &mut Vec<TextSpan>, page_box: super::backend::Pag
 }
 
 /// Whether a line opens as a footnote does: a number or a mark, then its text.
-fn opens_like_a_footnote(text: &str) -> bool {
+pub(super) fn opens_like_a_footnote(text: &str) -> bool {
     let text = text.trim_start();
     let mark: String = text
         .chars()
