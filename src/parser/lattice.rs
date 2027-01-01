@@ -13,7 +13,7 @@
 
 use super::column_text::ColumnText;
 use super::layout::{TextLine, TextSpan};
-use super::table_detector::{group_into_rows, inked_runs_of, is_figure, Run};
+use super::table_detector::{group_into_rows, inked_runs_of, is_figure, Run, TableRowData};
 use super::vector_graphics::GraphicsLine;
 use crate::model::{Table, TableCell, TableRow};
 
@@ -81,6 +81,32 @@ impl LatticeGrid {
         self.col_bounds.len().saturating_sub(1)
     }
 }
+
+/// A rule across the page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Bar {
+    pub y: f32,
+    pub left: f32,
+    pub right: f32,
+}
+
+/// The rules drawn across a page, the pieces of each joined.
+pub(crate) fn bars(lines: &[GraphicsLine]) -> Vec<Bar> {
+    /// How near the pieces of one rule come: nearer than the rules under two names.
+    const PIECES: f32 = 0.5;
+    let segments = classify_lines(lines, &LatticeConfig::default());
+    joined_edges(&segments, Axis::Horizontal, true, PIECES)
+        .iter()
+        .map(|rule| Bar {
+            y: rule.pos,
+            left: rule.lo,
+            right: rule.hi,
+        })
+        .collect()
+}
+
+/// How far from the bound of a row the rule under its names may be drawn.
+const BAR_REACH: f32 = 5.0;
 
 /// Infer lattice grids from a page's extracted line segments.
 ///
@@ -509,6 +535,15 @@ const MIN_OCCUPANCY: f32 = 0.1;
 const CELL_LINE_TOLERANCE: f32 = 0.4;
 
 pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Table, Vec<usize>)> {
+    build_table_under(grid, spans, &[])
+}
+
+/// [`build_table`], the names of groups of columns told by `bars`, the rules across the page, too.
+pub(crate) fn build_table_under(
+    grid: &LatticeGrid,
+    spans: &[TextSpan],
+    bars: &[Bar],
+) -> Option<(Table, Vec<usize>)> {
     let rows = grid.row_count();
     let cols = grid.column_count();
     if rows == 0 || cols == 0 {
@@ -687,10 +722,32 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
     if grid.rules.is_empty() {
         let joined = with_rows_joined(grid, &cell_spans, usize::from(table.header_rows));
         if joined.row_bounds.len() < grid.row_bounds.len() {
-            return build_table(&joined, spans);
+            return build_table_under(&joined, spans, bars);
         }
-        super::table_detector::drop_blank_columns(&mut table);
     }
+    // Rules down the table say what a name of a group stands over, but not in the rows without.
+    let bars_under: Vec<Option<Vec<(f32, f32)>>> = (0..rows)
+        .map(|r| {
+            let (top, bottom) = (grid.row_bounds[r], grid.row_bounds[r + 1]);
+            let divided = grid.rules.iter().any(|rule| {
+                rule.axis == Axis::Vertical
+                    && rule.pos > grid.left_x + CELL_BOUNDARY_TOLERANCE
+                    && rule.pos < grid.right_x - CELL_BOUNDARY_TOLERANCE
+                    && rule.hi.min(top) - rule.lo.max(bottom) > CELL_BOUNDARY_TOLERANCE
+            });
+            let under = |bar: &&Bar| (bar.y - bottom).abs() <= BAR_REACH;
+            (!divided).then(|| {
+                let under = bars.iter().filter(under);
+                under.map(|bar| (bar.left, bar.right)).collect()
+            })
+        })
+        .collect();
+    let extents: Vec<Vec<super::table_header::Extent>> = cell_spans
+        .iter()
+        .map(|row| row.iter().map(super::table_header::extent).collect())
+        .collect();
+    super::table_header::span_group_names(&mut table, &bars_under, &extents);
+    super::table_header::drop_blank_rows(&mut table);
 
     Some((table, consumed))
 }
@@ -706,12 +763,12 @@ fn with_rows_joined(
         .filter(|&r| cell_spans[r].iter().any(|cell| !cell.is_empty()))
         .collect();
     let header = filled.iter().filter(|&&r| r < header).count();
-    let lines: Vec<super::table_detector::TableRowData> = filled
+    let lines: Vec<TableRowData> = filled
         .iter()
         .map(|&r| {
             let mut spans: Vec<TextSpan> = cell_spans[r].iter().flatten().cloned().collect();
             spans.sort_by(|a, b| a.x.total_cmp(&b.x));
-            super::table_detector::TableRowData {
+            TableRowData {
                 y: spans.iter().map(|s| s.y).sum::<f32>() / spans.len() as f32,
                 spans,
                 sources: Vec::new(),
@@ -976,8 +1033,13 @@ const HEADER_ABOVE_MAX_GAP: f32 = 2.0;
 /// label inside one column and all of them inside the grid's width. A caption or a title
 /// above a table runs across its columns, or is one piece of text -- and stays one when a
 /// word gap of it falls on a column boundary, so the labels must also stand apart
-/// ([`stands_apart`]).
-pub(crate) fn with_header_above(grid: &LatticeGrid, spans: &[TextSpan]) -> LatticeGrid {
+/// ([`stands_apart`]). The lines above it that belong to the header come with it
+/// ([`header_lines_over`]).
+pub(crate) fn with_header_above(
+    grid: &LatticeGrid,
+    spans: &[TextSpan],
+    bars: &[Bar],
+) -> LatticeGrid {
     let within_width = |s: &TextSpan| {
         s.x >= grid.left_x - CELL_BOUNDARY_TOLERANCE
             && s.x + s.width <= grid.right_x + CELL_BOUNDARY_TOLERANCE
@@ -990,10 +1052,9 @@ pub(crate) fn with_header_above(grid: &LatticeGrid, spans: &[TextSpan]) -> Latti
         .filter(|s| s.x < grid.right_x && s.x + s.width > grid.left_x)
         .cloned()
         .collect();
-    let Some(line) = group_into_rows(&above, CELL_LINE_TOLERANCE)
-        .into_iter()
-        .min_by(|a, b| a.y.total_cmp(&b.y))
-    else {
+    let mut lines = group_into_rows(&above, CELL_LINE_TOLERANCE);
+    lines.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let Some(line) = lines.first() else {
         return grid.clone();
     };
     let size = line
@@ -1025,14 +1086,135 @@ pub(crate) fn with_header_above(grid: &LatticeGrid, spans: &[TextSpan]) -> Latti
     if !is_header {
         return grid.clone();
     }
-    let top = line.y + size;
-    let mut row_bounds = vec![top];
+    // The bottom line first; each further bound is the top of a row.
+    let mut tops = header_lines_over(&lines, size, grid.col_bounds[1], bars);
+    tops.reverse();
+    let top = tops[0];
+    let mut row_bounds = tops;
     row_bounds.extend(grid.row_bounds.iter().copied());
     LatticeGrid {
         top_y: top,
         row_bounds,
         ..grid.clone()
     }
+}
+
+/// The tops of the header rows that `lines`, from the one nearest a grid's top rule up, make over
+/// it, the lowest row first. The first line is known to be one, of `size`.
+///
+/// The names of columns wrap, and names of groups of columns stand over them. A line above is the
+/// header's too while it follows closely in the same size and each piece of it stands over one
+/// piece of the lines below, or over several: on a rule of its own, one of `bars`, or centred over
+/// them. One piece over all of them is a title, and a piece that does neither is the text before
+/// the table. So is all that stands over a line of figures, which names no columns.
+fn header_lines_over(
+    lines: &[TableRowData],
+    size: f32,
+    first_column_ends: f32,
+    bars: &[Bar],
+) -> Vec<f32> {
+    /// The most lines a header above the rules has.
+    const MAX_LINES: usize = 5;
+    /// How far the next line up may stand, and how close the lines of one name do, in ems.
+    const MAX_PITCH: f32 = 1.8;
+    const WRAPPED_PITCH: f32 = 1.35;
+    /// How far the middle of a name may lie from the middle of the columns it stands over.
+    const OFF_CENTRE: f32 = 4.0;
+    let middle = |left: f32, right: f32| (left + right) / 2.0;
+    let names = inked_runs_of(&lines[0]);
+    if !super::table_header::name_columns(names.iter().map(|run| run.text.as_str())) {
+        return vec![lines[0].y + size];
+    }
+    let mut below: Vec<(f32, f32)> = names.iter().map(|run| (run.left, run.right)).collect();
+    let mut taken = 1;
+    // Whether the lines are all those of one row of names.
+    let mut wrapped = true;
+    for pair in lines.windows(2).take(MAX_LINES - 1) {
+        let pitch = pair[1].y - pair[0].y;
+        let same_size = |s: &TextSpan| (s.font_size - size).abs() <= size * 0.15;
+        if pitch > size * MAX_PITCH || !pair[1].spans.iter().all(same_size) {
+            break;
+        }
+        let runs = inked_runs_of(&pair[1]);
+        if runs
+            .iter()
+            .any(|run| super::table_header::is_value(&run.text))
+        {
+            break;
+        }
+        // The pieces below that lie under the rule `run` stands on.
+        let under_bar = |run: &Run| {
+            let bar = bars
+                .iter()
+                .filter(|bar| bar.y < pair[1].y && bar.y > pair[0].y)
+                .find(|bar| bar.left <= run.left + 1.0 && bar.right >= run.right - 1.0)?;
+            let alone = |other: &Run| {
+                std::ptr::eq(other, run) || other.right < bar.left || other.left > bar.right
+            };
+            let under = |&i: &usize| {
+                let centre = middle(below[i].0, below[i].1);
+                centre > bar.left && centre < bar.right
+            };
+            let first = (0..below.len()).find(under)?;
+            let last = (0..below.len()).rev().find(under)?;
+            runs.iter().all(alone).then_some((first, last))
+        };
+        // The pieces below that each piece stands over.
+        let places: Option<Vec<(usize, usize)>> = runs
+            .iter()
+            .map(|run| {
+                if run.text.split_whitespace().count() > HEADER_LABEL_MAX_WORDS {
+                    return None;
+                }
+                if let Some(under) = under_bar(run) {
+                    return Some(under);
+                }
+                let over: Vec<usize> = (0..below.len())
+                    .filter(|&i| below[i].0 < run.right && below[i].1 > run.left)
+                    .collect();
+                let centre = middle(run.left, run.right);
+                let off =
+                    |from: usize, to: usize| (middle(below[from].0, below[to].1) - centre).abs();
+                let group = (0..below.len())
+                    .flat_map(|from| (from + 1..below.len()).map(move |to| (from, to)))
+                    .filter(|&(from, to)| over.iter().all(|i| (from..=to).contains(i)))
+                    .filter(|&(from, to)| below[from].0 < centre && below[to].1 > centre)
+                    .filter(|&(from, to)| off(from, to) <= OFF_CENTRE)
+                    .min_by(|a, b| off(a.0, a.1).total_cmp(&off(b.0, b.1)));
+                match (over.as_slice(), group) {
+                    (&[one], Some((from, to))) if off(one, one) > OFF_CENTRE => Some((from, to)),
+                    (&[one], _) => Some((one, one)),
+                    (_, group) => group,
+                }
+            })
+            .collect();
+        let Some(places) = places else {
+            break;
+        };
+        let apart = places.windows(2).all(|w| w[0].1 < w[1].0);
+        let is_title = places == [(0, below.len() - 1)]
+            && (below.len() == 1 || below[0].0 < first_column_ends);
+        // One line of text over the first column is the caption of the table.
+        let is_caption = places == [(0, 0)] && (runs[0].left - below[0].0).abs() <= 1.0;
+        if !apart || is_title || is_caption {
+            break;
+        }
+        wrapped &= pitch <= size * WRAPPED_PITCH && places.iter().all(|(from, to)| from == to);
+        for (run, &(from, to)) in runs.iter().zip(&places) {
+            if from == to {
+                below[from] = (below[from].0.min(run.left), below[from].1.max(run.right));
+            }
+        }
+        taken += 1;
+    }
+    let rows = if wrapped { taken - 1..taken } else { 0..taken };
+    rows.map(|i| {
+        let room = lines[..taken]
+            .get(i + 1)
+            .map_or(size, |next| (next.y - lines[i].y) * 0.75);
+        lines[i].y + room.min(size)
+    })
+    .collect()
 }
 
 /// Whether the pieces of one line stand apart somewhere: two neighbours further apart than a
@@ -1086,6 +1268,19 @@ pub(crate) fn with_unruled_columns(grid: &LatticeGrid, spans: &[TextSpan]) -> La
         col_bounds,
         ..grid.clone()
     }
+}
+
+/// The table of `drawn` with every place its rules make, where `read`, the grid its text is read
+/// on, leaves a column of them out. A table takes no harm from a strip left out; that a frame has
+/// hardly any text in its places is seen only with all of them.
+pub(crate) fn as_drawn(
+    drawn: &LatticeGrid,
+    read: &LatticeGrid,
+    spans: &[TextSpan],
+) -> Option<Table> {
+    let left_out = |x: &f32| !read.col_bounds.contains(x);
+    let drawn = drawn.col_bounds.iter().any(left_out).then_some(drawn)?;
+    build_table(drawn, spans).map(|(table, _)| table)
 }
 
 /// `grid` without its columns too narrow for a word that no text starts in: a frame drawn as two
@@ -2270,6 +2465,24 @@ mod tests {
         assert!(build_table(&grid, &[]).is_none());
     }
 
+    /// A heading on a ribbon over a frame, each a box of its own: the strips between their edges
+    /// are no columns to read, but they tell the frame from a table.
+    #[test]
+    fn a_frame_is_judged_with_the_strips_its_boxes_leave() {
+        let drawn = LatticeGrid {
+            col_bounds: vec![50.0, 65.0, 175.0, 179.0, 368.0],
+            left_x: 50.0,
+            right_x: 368.0,
+            ..two_by_two_grid()
+        };
+        let spans = [span("Ways", 70.0, 290.0), span("Open data", 70.0, 270.0)];
+        let read = with_unruled_columns(&drawn, &spans);
+        assert_eq!(read.col_bounds, [50.0, 179.0, 368.0]);
+        let table = as_drawn(&drawn, &read, &spans).unwrap();
+        assert!(table.rows.iter().all(|row| row.cells.len() == 4));
+        assert!(as_drawn(&read, &read, &spans).is_none());
+    }
+
     #[test]
     fn bin_index_works_for_ascending_and_descending_boundaries() {
         let ascending = [0.0, 10.0, 20.0];
@@ -3113,7 +3326,7 @@ mod tests {
             span("one", 130.0, 280.0),
             span("two", 280.0, 280.0),
         ];
-        let grid = with_header_above(grid, &spans);
+        let grid = with_header_above(grid, &spans, &[]);
         let (table, _) = build_table(&grid, &spans).unwrap();
         assert_eq!(table.rows[0].cells.len(), 3);
         assert!(!table.has_merged_cells());
@@ -3146,12 +3359,129 @@ mod tests {
             span("one", 130.0, 280.0),
             span("two", 280.0, 280.0),
         ];
-        let grid = with_header_above(grid, &spans);
+        let grid = with_header_above(grid, &spans, &[]);
         assert_eq!(grid.row_count(), 3);
         let (table, consumed) = build_table(&grid, &spans).unwrap();
         assert_eq!(consumed.len(), 5);
         assert_eq!(table.rows[0].cells[1].plain_text(), "Name");
         assert_eq!(table.rows[0].cells[2].plain_text(), "Value");
+    }
+
+    /// Names of columns wrap, and names of groups of columns stand over them.
+    #[test]
+    fn the_lines_over_the_header_row_that_belong_to_it_come_with_it() {
+        let grid = &infer_grids(&open_border_lines(), &LatticeConfig::default())[0];
+        let body = |mut spans: Vec<TextSpan>| {
+            spans.extend([
+                span("Alpha", 30.0, 280.0),
+                span("1.5", 130.0, 280.0),
+                span("2.5", 280.0, 280.0),
+                span("Beta", 30.0, 230.0),
+                span("1.7", 130.0, 230.0),
+                span("2.7", 280.0, 230.0),
+            ]);
+            let grid = with_header_above(grid, &spans, &[]);
+            let (table, _) = build_table(&grid, &spans).unwrap();
+            let cells = |row: &TableRow| -> Vec<(String, u8)> {
+                let cells = row.cells.iter();
+                cells.map(|c| (c.plain_text(), c.colspan)).collect()
+            };
+            table.rows[..2].iter().map(cells).collect::<Vec<_>>()
+        };
+        let cell = |text: &str, span| (text.to_string(), span);
+
+        let wrapped = body(vec![
+            span("Name of", 130.0, 318.0),
+            span("Value of", 280.0, 318.0),
+            span("Kind", 30.0, 306.0),
+            span("part", 139.0, 306.0),
+            span("part", 292.0, 306.0),
+        ]);
+        assert_eq!(
+            wrapped[0],
+            [
+                cell("Kind", 1),
+                cell("Name of part", 1),
+                cell("Value of part", 1)
+            ]
+        );
+
+        // `Widths` is centred over `Min` at 130 to 148 and `Max` at 280 to 298.
+        let grouped = body(vec![
+            span("Widths", 196.0, 320.0),
+            span("Kind", 30.0, 306.0),
+            span("Min", 130.0, 306.0),
+            span("Max", 280.0, 306.0),
+        ]);
+        assert_eq!(grouped[0], [cell("", 1), cell("Widths", 2)]);
+        assert_eq!(
+            grouped[1],
+            [cell("Kind", 1), cell("Min", 1), cell("Max", 1)]
+        );
+
+        // A caption at the left edge, and a title over the whole, are no part of it.
+        for (text, x) in [("Parts", 30.0), ("Parts list", 134.0)] {
+            let named = body(vec![
+                span(text, x, 320.0),
+                span("Kind", 30.0, 306.0),
+                span("Min", 130.0, 306.0),
+                span("Max", 280.0, 306.0),
+            ]);
+            assert_eq!(
+                named[0],
+                [cell("Kind", 1), cell("Min", 1), cell("Max", 1)],
+                "{text}"
+            );
+        }
+    }
+
+    /// A name on a rule of its own stands over the columns the rule is drawn over, centred over
+    /// their names or not.
+    #[test]
+    fn a_name_on_a_rule_spans_the_columns_under_the_rule() {
+        let grid = &infer_grids(&open_border_lines(), &LatticeConfig::default())[0];
+        let spans = vec![
+            span("As of May", 205.0, 322.0),
+            span("2024", 130.0, 306.0),
+            span("2023", 280.0, 306.0),
+            span("Alpha", 30.0, 280.0),
+            span("1.5", 130.0, 280.0),
+            span("2.5", 280.0, 280.0),
+            span("Beta", 30.0, 230.0),
+            span("1.7", 130.0, 230.0),
+            span("2.7", 280.0, 230.0),
+        ];
+        let bar = Bar {
+            y: 319.0,
+            left: 125.0,
+            right: 340.0,
+        };
+        let grid = with_header_above(grid, &spans, &[bar]);
+        let (table, _) = build_table_under(&grid, &spans, &[bar]).unwrap();
+        assert_eq!(table.header_rows, 2);
+        let first = &table.rows[0].cells;
+        assert_eq!(first.len(), 2);
+        assert_eq!(
+            (first[1].plain_text(), first[1].colspan),
+            ("As of May".to_string(), 2)
+        );
+    }
+
+    /// The line over a table that goes on from the page before may be a row of it: what stands
+    /// over a line of figures is not drawn into its header.
+    #[test]
+    fn lines_over_a_line_of_figures_are_not_taken_into_the_header() {
+        let grid = &infer_grids(&open_border_lines(), &LatticeConfig::default())[0];
+        let spans = vec![
+            span("Gamma", 30.0, 320.0),
+            span("low", 130.0, 320.0),
+            span("high", 280.0, 320.0),
+            span("Delta", 30.0, 306.0),
+            span("1.5", 130.0, 306.0),
+            span("2.5", 280.0, 306.0),
+        ];
+        let rows = with_header_above(grid, &spans, &[]).row_count();
+        assert_eq!(rows, grid.row_count() + 1);
     }
 
     /// A caption above a table runs across its columns: it stays out of the table.
@@ -3162,7 +3492,7 @@ mod tests {
             span("Table 1. Results of the trial", 30.0, 306.0),
             span("Alpha", 30.0, 280.0),
         ];
-        assert_eq!(with_header_above(grid, &spans), *grid);
+        assert_eq!(with_header_above(grid, &spans, &[]), *grid);
     }
 
     /// A title above a table whose word gap happens to fall on a column boundary is still one
@@ -3177,7 +3507,7 @@ mod tests {
             span("one", 130.0, 280.0),
             span("two", 280.0, 280.0),
         ];
-        assert_eq!(with_header_above(grid, &spans), *grid);
+        assert_eq!(with_header_above(grid, &spans, &[]), *grid);
     }
 
     /// A label starting a few points before a column boundary, in a row without the rule

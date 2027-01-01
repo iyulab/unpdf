@@ -4,8 +4,9 @@
 //! columns and the names of the columns under them. What tells it from the rows below is what the
 //! columns hold there: a column of figures has words over it.
 
+use super::layout::TextSpan;
 use super::table_detector::is_figure;
-use crate::model::{Table, TableCell};
+use crate::model::{Table, TableCell, TableRow};
 
 /// The most rows a header has.
 const MAX_ROWS: usize = 6;
@@ -62,20 +63,20 @@ impl<'a> Positions<'a> {
             .filter(|t| !t.is_empty())
     }
 
-    /// Whether one cell across the whole width is all the row has.
+    /// Whether one cell is all the row has, and the row can be the title of the table: of those of
+    /// two columns only one that spans them.
     fn is_title(&self, row: usize) -> bool {
         self.width > 1
             && self.texts(row).count() == 1
-            && self.rows[row]
-                .iter()
-                .flatten()
-                .any(|(cell, text)| !text.is_empty() && usize::from(cell.colspan) >= self.width)
+            && self.rows[row].iter().flatten().any(|(cell, text)| {
+                !text.is_empty() && (self.width > 2 || usize::from(cell.colspan) >= self.width)
+            })
     }
 
     /// Whether `row` names groups of columns that the row under it names one by one.
     fn names_groups(&self, row: usize) -> bool {
         let below = row + 1;
-        !self.texts(below).any(is_value)
+        name_columns(self.texts(below))
             && self.rows[row].iter().enumerate().any(|(c, slot)| {
                 slot.as_ref().is_some_and(|(cell, text)| {
                     let span = usize::from(cell.colspan);
@@ -91,10 +92,24 @@ impl<'a> Positions<'a> {
     }
 }
 
+/// Whether the texts of a line can be the names of columns: no figures among them but those that
+/// count -- three whole numbers or more, each as far from the one before (`1 | 2 | 3`,
+/// `12 | 24 | 36`).
+pub(super) fn name_columns<'a>(texts: impl Iterator<Item = &'a str>) -> bool {
+    let figures: Option<Vec<i64>> = texts
+        .filter(|text| is_value(text))
+        .map(|text| text.parse().ok())
+        .collect();
+    figures.is_some_and(|n| {
+        n.is_empty()
+            || n.len() >= 3 && n[1] > n[0] && n.windows(2).all(|w| w[1] - w[0] == n[1] - n[0])
+    })
+}
+
 /// Whether a cell holds what a header does not: a figure, with a unit of a letter or two, or the
 /// dash that stands for none. A year is no such figure, nor are the years from one to another --
 /// they head a column as often as not.
-fn is_value(text: &str) -> bool {
+pub(super) fn is_value(text: &str) -> bool {
     if is_dash(text) {
         return true;
     }
@@ -104,7 +119,12 @@ fn is_value(text: &str) -> bool {
             && text.bytes().all(|b| b.is_ascii_digit())
     };
     text.split(|c: char| c.is_whitespace() || "-–/".contains(c))
-        .any(|part| !is_year(part) && part.chars().any(|c| c.is_ascii_digit()))
+        .any(|part| {
+            // `P1` and `Q3` are names, not figures with a unit.
+            let figure = part.find(|c: char| c.is_ascii_digit());
+            !is_year(part)
+                && figure.is_some_and(|at| !part[..at].ends_with(|c: char| c.is_ascii_alphabetic()))
+        })
         && text.chars().filter(|c| c.is_alphabetic()).count() <= 2
 }
 
@@ -134,18 +154,22 @@ pub(super) fn header_rows(table: &Table) -> usize {
     }
 
     // Titles over the whole table are part of its header where the names of columns follow.
-    let titles = (0..rows).take_while(|&r| at.is_title(r)).count();
+    let blank = |r: usize| at.texts(r).next().is_none();
+    let titles = (0..rows)
+        .take_while(|&r| at.is_title(r) || r > 0 && blank(r))
+        .count();
     if titles > 0 {
         let names = titles + 1 < rows
             && titles < MAX_ROWS
             && at.texts(titles).count() >= 2
-            && !at.texts(titles).any(is_value)
+            && name_columns(at.texts(titles))
             && (titles + 1..rows).any(|r| at.texts(r).any(is_value));
-        return if names {
-            titles + names_from(&at, titles)
-        } else {
-            1
-        };
+        if names {
+            return titles + names_from(&at, titles);
+        }
+        if at.rows[0].iter().flatten().count() == 1 {
+            return 1;
+        }
     }
     names_from(&at, 0)
 }
@@ -207,10 +231,134 @@ pub(super) fn mark(table: &mut Table) {
     }
 }
 
+/// The room the text of a cell takes on its line, from its left edge to its right one.
+pub(super) type Extent = Option<(f32, f32)>;
+
+/// The room `spans` take together.
+pub(super) fn extent<'a>(spans: impl IntoIterator<Item = &'a TextSpan>) -> Extent {
+    spans
+        .into_iter()
+        .filter(|s| !s.text.trim().is_empty())
+        .map(TextSpan::ink_extent)
+        .reduce(|(l, r), (left, right)| (l.min(left), r.max(right)))
+}
+
+/// Give each name of a group of columns in the header of `table` the columns it names.
+///
+/// Where no rule says which columns a name stands over, its place does: it is centred over them.
+/// Or it stands on a rule as long as they are wide: `bars` has the ends of the rules under each row,
+/// and `None` for a row that rules divide. A row with a merged cell is left as it is. `extents` has
+/// the room each cell's text takes, row by row.
+pub(super) fn span_group_names(
+    table: &mut Table,
+    bars: &[Option<Vec<(f32, f32)>>],
+    extents: &[Vec<Extent>],
+) {
+    /// How far the middle of a name may lie from the middle of its columns.
+    const OFF_CENTRE: f32 = 4.0;
+    let header = usize::from(table.header_rows);
+    let width = table.column_count();
+    let middle = |(left, right): (f32, f32)| (left + right) / 2.0;
+    for r in 0..header.saturating_sub(1) {
+        let bars = match bars.get(r) {
+            Some(None) => continue,
+            Some(Some(bars)) => bars.as_slice(),
+            None => &[],
+        };
+        let merged = |cell: &TableCell| cell.colspan > 1 || cell.rowspan > 1;
+        if table.rows[r].cells.len() != width || table.rows[r].cells.iter().any(merged) {
+            continue;
+        }
+        let named = |c: usize| extents[r + 1..header].iter().any(|row| row[c].is_some());
+        // The room of columns `from..=to`, by their names and by all that stands in them.
+        let room = |from: usize, to: usize, rows: std::ops::Range<usize>| {
+            extents[rows]
+                .iter()
+                .flat_map(|row| row[from..=to].iter().flatten().copied())
+                .reduce(|(l, r), (left, right)| (l.min(left), r.max(right)))
+        };
+        let off = |name: f32, from: usize, to: usize| {
+            [header, extents.len()]
+                .into_iter()
+                .filter_map(|end| room(from, to, r + 1..end))
+                .map(|room| (middle(room) - name).abs())
+                .fold(f32::MAX, f32::min)
+        };
+        let mut groups: Vec<(usize, usize, usize)> = Vec::new();
+        let mut free = 0;
+        for c in 0..width {
+            let Some((left, right)) = extents[r][c] else {
+                continue;
+            };
+            let name = middle((left, right));
+            let next = (c + 1..width)
+                .find(|&k| extents[r][k].is_some())
+                .unwrap_or(width);
+            // The columns over the rule the name stands on, unless it is under the whole table.
+            let on_bar = bars
+                .iter()
+                .filter(|bar| bar.0 <= left + 1.0 && bar.1 >= right - 1.0)
+                .find_map(|bar| {
+                    let over = |&k: &usize| {
+                        room(k, k, r + 1..extents.len())
+                            .is_some_and(|room| middle(room) > bar.0 && middle(room) < bar.1)
+                    };
+                    let from = (0..width).find(over)?;
+                    let to = (0..width).rev().find(over)?;
+                    (from >= free && from <= c && to >= c && to < next && to - from + 1 < width)
+                        .then_some((from, to))
+                });
+            if let Some((from, to)) = on_bar {
+                if from < to {
+                    groups.push((from, c, to));
+                }
+                free = to + 1;
+                continue;
+            }
+            let group = (free..=c)
+                .rev()
+                .flat_map(|from| (c..next).map(move |to| (from, to)))
+                .filter(|&(from, to)| from < to && (from..=to).all(named))
+                .map(|(from, to)| (off(name, from, to), from, to))
+                .filter(|&(off, ..)| off <= OFF_CENTRE)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            match group {
+                // A name as well centred over its own column is that column's.
+                Some((_, from, to)) if off(name, c, c) > OFF_CENTRE => {
+                    groups.push((from, c, to));
+                    free = to + 1;
+                }
+                _ => free = c + 1,
+            }
+        }
+        let cells = &mut table.rows[r].cells;
+        for &(from, at, to) in groups.iter().rev() {
+            let mut name = cells[at].clone();
+            name.colspan = u8::try_from(to - from + 1).unwrap_or(u8::MAX);
+            cells.splice(from..=to, [name]);
+        }
+    }
+}
+
+/// Drop the rows with nothing in them between the rows of the header of `table`, room left under
+/// its title.
+pub(super) fn drop_blank_rows(table: &mut Table) {
+    let header = usize::from(table.header_rows);
+    let reaches_down = |row: &TableRow| row.cells.iter().any(|cell| cell.rowspan > 1);
+    if table.rows[..header].iter().any(reaches_down) {
+        return;
+    }
+    for r in (1..header).rev() {
+        if table.rows[r].cells.iter().all(TableCell::is_empty) {
+            table.rows.remove(r);
+            table.header_rows -= 1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::TableRow;
 
     fn table(rows: &[&[&str]]) -> Table {
         let mut table = Table::new();
@@ -275,6 +423,44 @@ mod tests {
     }
 
     #[test]
+    fn a_title_in_the_first_cell_and_names_with_numbers_are_the_header() {
+        let t = table(&[
+            &["Base rate", "", "", ""],
+            &["Form", "P1", "P2", "P3"],
+            &["A", "396.7", "51.8", "101.1"],
+            &["B", "426.5", "55.7", "108.8"],
+        ]);
+        assert_eq!(header_rows(&t), 2);
+    }
+
+    #[test]
+    fn room_under_a_title_is_no_row_of_the_header() {
+        let mut t = table(&[
+            &["Issued before 2000>2"],
+            &[">2"],
+            &["Age", "Rate"],
+            &["65", "$195.70"],
+            &["66", "$201.40"],
+        ]);
+        mark(&mut t);
+        assert_eq!(t.header_rows, 3);
+        drop_blank_rows(&mut t);
+        assert_eq!((t.header_rows, t.rows.len()), (2, 4));
+        assert_eq!(t.rows[1].cells[0].plain_text(), "Age");
+    }
+
+    #[test]
+    fn columns_named_by_counting_under_the_name_of_their_group_are_the_header() {
+        let t = table(&[
+            &["", "Number of families>4"],
+            &["Limit", "1", "2", "3", "4"],
+            &["$100,000", "-", "-", "-", "-"],
+            &["$200,000", "$11.00", "$19.00", "$24.00", "$29.00"],
+        ]);
+        assert_eq!(header_rows(&t), 2);
+    }
+
+    #[test]
     fn the_name_of_a_group_of_rows_is_not_in_the_header() {
         let t = table(&[
             &["", "2025", "2024"],
@@ -316,6 +502,78 @@ mod tests {
             &["Notes due 2027", "—"],
         ]);
         assert_eq!(header_rows(&t), 1);
+    }
+
+    /// The rows of a table as `(text, left, right)`, an empty text for an empty cell.
+    fn spanned(header_rows: u8, rows: &[&[(&str, f32, f32)]]) -> Vec<Vec<(String, u8)>> {
+        let texts: Vec<Vec<&str>> = rows
+            .iter()
+            .map(|row| row.iter().map(|cell| cell.0).collect())
+            .collect();
+        let texts: Vec<&[&str]> = texts.iter().map(Vec::as_slice).collect();
+        let mut table = table(&texts);
+        table.header_rows = header_rows;
+        let extents: Vec<Vec<Extent>> = rows
+            .iter()
+            .map(|row| {
+                let extent =
+                    |&(text, l, r): &(&str, f32, f32)| (!text.is_empty()).then_some((l, r));
+                row.iter().map(extent).collect()
+            })
+            .collect();
+        span_group_names(&mut table, &[], &extents);
+        let cells = |row: &TableRow| {
+            let cells = row.cells.iter();
+            cells.map(|c| (c.plain_text(), c.colspan)).collect()
+        };
+        table.rows[..1].iter().map(cells).collect()
+    }
+
+    #[test]
+    fn a_name_centred_over_columns_spans_them() {
+        const NONE: (&str, f32, f32) = ("", 0.0, 0.0);
+        let names = [
+            ("Item", 10.0, 30.0),
+            ("Units", 100.0, 120.0),
+            ("Price", 140.0, 160.0),
+            ("Units", 200.0, 220.0),
+            ("Price", 240.0, 260.0),
+        ];
+        let figures = [
+            ("Bolt", 10.0, 30.0),
+            ("12", 110.0, 120.0),
+            ("0.40", 142.0, 160.0),
+            ("9", 215.0, 220.0),
+            ("0.35", 242.0, 260.0),
+        ];
+        // Whichever of its columns the text of a name begins in.
+        let first = spanned(
+            2,
+            &[
+                &[
+                    NONE,
+                    ("2024", 120.0, 140.0),
+                    NONE,
+                    NONE,
+                    ("2023", 221.0, 241.0),
+                ],
+                &names,
+                &figures,
+            ],
+        );
+        let cell = |text: &str, span| (text.to_string(), span);
+        assert_eq!(first, [[cell("", 1), cell("2024", 2), cell("2023", 2)]]);
+
+        // Over its own column a name is that column's, and a column without a name is no one's.
+        let own = spanned(
+            2,
+            &[
+                &[NONE, ("Sold", 101.0, 119.0), NONE, NONE, NONE],
+                &names,
+                &figures,
+            ],
+        );
+        assert!(own[0].iter().all(|(_, span)| *span == 1), "{own:?}");
     }
 
     #[test]

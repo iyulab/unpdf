@@ -17,6 +17,18 @@
   under a full line. The space some writers end a line with is no longer doubled at such a seam, between pages too.
 - **The names of a table's columns that wrap are one row each** also where names of groups stand over them, and a column or a line with
   nothing in it, the strip between two frames among them, is no part of the table.
+- **Text in a frame is not a table where the frame is drawn as several boxes**, a heading on a ribbon over a box say: it is read as the
+  headings, lists and paragraphs it is.
+- **A list that ends with its page is closed there.** The paragraph that opens the next page was read as part of its last item.
+- **With the HTML option for tables (`table_fallback` `html`) a table whose header has several rows is an HTML table too**, each
+  row of it in the `<thead>`: Markdown has one header row, and the others read as the first rows of the body.
+- **The name of a group of columns spans its columns where no rule parts them** (`2024` over `Units` and `Price`), told by the rule
+  under the name or by its place over the middle of them: in JSON, in the HTML tables and in the document model.
+- **A header above the first rule of a table comes with all its lines**: names of columns that wrap and names of groups over them. Only
+  the line nearest the rule did, so `Attained` over `Age` gave `Age`.
+- **The title in the first row of a table no longer takes the place of its header.** The names of the columns under it are header rows
+  too, also where they hold numbers (`P1`) or count (`12 | 24 | 36`).
+- **The last row of a table is no longer written a second time as the header of the table under it.**
 - **An empty line in a cell no longer cuts an HTML table short.** In Markdown a blank line ends a block of HTML, so the rest of the
   table was read as text.
 - **Titles and what only looks like one are told apart better.** A title wrapped over two or three lines is one heading also where

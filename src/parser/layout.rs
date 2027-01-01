@@ -2843,6 +2843,7 @@ impl<'a> LayoutAnalyzer<'a> {
             super::lattice::infer_grids(&ruling_lines, &super::lattice::LatticeConfig::default());
         let ruled_strips = super::lattice::infer_strips(&ruling_lines);
         let rule_stacks = super::ruled_rows::rule_stacks(&ruling_lines);
+        let bars = super::lattice::bars(&ruling_lines);
         log::debug!(
             "page has {} painted vector line segments; {} lattice grid(s) inferred",
             ruling_lines.len(),
@@ -2916,6 +2917,7 @@ impl<'a> LayoutAnalyzer<'a> {
                 grids: lattice_grids,
                 strips: ruled_strips,
                 rule_stacks,
+                bars,
             },
         ))
     }
@@ -6590,6 +6592,8 @@ pub(crate) struct PageRulings {
     /// Rows of ruled cells that meet no other row.
     pub strips: Vec<super::lattice::LatticeGrid>,
     pub rule_stacks: Vec<super::ruled_rows::RuleStack>,
+    /// Every rule across the page.
+    pub bars: Vec<super::lattice::Bar>,
 }
 
 #[cfg(test)]

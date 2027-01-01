@@ -1289,19 +1289,41 @@ fn extract_page_with_tables_fn(
     // Every row of a ruled table as a block, for the segmentation of the text round it.
     let mut table_rows: Vec<super::xycut::Block> = Vec::new();
     for grid in &lattice_grids {
-        let grid = &super::lattice::with_header_above(grid, &spans);
-        let grid = &super::lattice::with_unruled_columns(grid, &spans);
+        // What stands in another grid is no header of this one.
+        let over: Vec<super::layout::TextSpan> = spans
+            .iter()
+            .filter(|s| s.y > grid.top_y)
+            .filter(|s| {
+                !lattice_grids.iter().any(|other| {
+                    other.bottom_y >= grid.top_y - 1.0
+                        && (other.bottom_y..=other.top_y).contains(&s.y)
+                        && (other.left_x..=other.right_x).contains(&s.x)
+                })
+            })
+            .cloned()
+            .collect();
+        let ruled = &super::lattice::with_header_above(grid, &over, &rulings.bars);
+        let grid = &super::lattice::with_unruled_columns(ruled, &spans);
         let grid = &super::lattice::with_unruled_rows(grid, &spans);
-        if let Some((table, consumed)) = super::lattice::build_table(grid, &spans) {
+        if let Some((mut table, consumed)) =
+            super::lattice::build_table_under(grid, &spans, &rulings.bars)
+        {
             // Rules that hold hardly any cell of text are a frame round text, not a table: the
             // text is the page's own and is read as such, lines as printed -- not as the one
             // run a cell makes of its lines.
-            if is_mostly_empty(&table) {
+            let as_drawn = super::lattice::as_drawn(ruled, grid, &spans);
+            // A name over every column is a table's, however few of its rows are filled in.
+            let named =
+                table.column_count() > 1 && table.rows[0].cells.iter().all(|cell| !cell.is_empty());
+            if is_mostly_empty(&table) || !named && as_drawn.as_ref().is_some_and(is_mostly_empty) {
                 log::debug!(
                     "Ruled grid at y={} holds hardly any cell of text -- left to the page's text",
                     grid.top_y
                 );
                 continue;
+            }
+            if grid.rules.is_empty() {
+                super::table_detector::drop_blank_columns(&mut table);
             }
             // One column of preformatted lines is a listing in a box, each line of it perhaps on a
             // band of its own shade.

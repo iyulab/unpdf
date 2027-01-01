@@ -1284,6 +1284,24 @@ impl TableDetector {
             }
         }
 
+        if table.header_rows > 1 {
+            // The rows of the table, each as the range of its lines.
+            let tiers = header_tiers(&rows, header, &contents);
+            let lines = tiers
+                .into_iter()
+                .chain((header..contents.len()).map(|i| i..i + 1));
+            let extents: Vec<Vec<super::table_header::Extent>> = lines
+                .map(|lines| {
+                    let cell = |c: usize| {
+                        let spans = contents[lines.clone()].iter().flat_map(move |l| &l[c]);
+                        super::table_header::extent(spans)
+                    };
+                    (0..columns.len()).map(cell).collect()
+                })
+                .collect();
+            super::table_header::span_group_names(&mut table, &[], &extents);
+        }
+
         // Calculate column widths
         let widths: Vec<f32> = (0..columns.len())
             .map(|i| {
@@ -3088,23 +3106,25 @@ fn are_lines_of_one_row(header: &[TableRowData], body: &[Vec<Vec<TextSpan>>]) ->
 }
 
 /// Drop the columns of `table` that nothing stands in, a name neither: places where the text of
-/// other columns lined up. None of its cells may be merged.
+/// other columns lined up. A merged cell stands in every column it covers.
 pub(super) fn drop_blank_columns(table: &mut Table) {
-    let filled: Vec<bool> = (0..table.column_count())
-        .map(|c| {
-            table.rows.iter().any(|row| {
-                row.cells
-                    .get(c)
-                    .is_some_and(|cell| !cell.plain_text().trim().is_empty())
-            })
-        })
-        .collect();
+    let columns = table.cell_columns();
+    let mut filled = vec![false; table.column_count()];
+    for (row, columns) in table.rows.iter().zip(&columns) {
+        for (cell, &c) in row.cells.iter().zip(columns) {
+            if !cell.plain_text().trim().is_empty() {
+                let end = (c + usize::from(cell.colspan.max(1))).min(filled.len());
+                filled[c..end].fill(true);
+            }
+        }
+    }
     if !filled.contains(&false) || !filled.contains(&true) {
         return;
     }
-    for row in &mut table.rows {
-        let mut kept = filled.iter();
-        row.cells.retain(|_| *kept.next().unwrap_or(&true));
+    for (row, columns) in table.rows.iter_mut().zip(&columns) {
+        let mut columns = columns.iter();
+        row.cells
+            .retain(|_| columns.next().is_none_or(|&c| filled[c]));
     }
     if let Some(widths) = &mut table.column_widths {
         let mut kept = filled.iter();
