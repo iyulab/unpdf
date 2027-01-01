@@ -6,6 +6,8 @@
 
 - **`MIN`, `TYP` and `MAX` of a data sheet are columns of their own** where no rule parts them. A line with one limit gave `95`, and one
   with two `82 95`, with nothing to say which they were. Other columns of figures under a line of names are told apart the same way.
+- **A drop capital opens the word it was set for.** The large first letter of a text that hangs beside two lines or more came out on
+  its own inside a later line (`ndia … I the way`); it now joins the line its top stands at (`India … the way`).
 
 ## 0.69.1 — 2027-01-01
 

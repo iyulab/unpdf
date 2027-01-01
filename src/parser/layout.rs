@@ -87,7 +87,7 @@ const SPACE_EM: f32 = 0.25;
 pub(crate) const COLUMN_GAP_EM: f32 = 0.8;
 
 impl TextSpan {
-    fn append_span_text(&mut self, other: &Self) {
+    pub(super) fn append_span_text(&mut self, other: &Self) {
         copy_ranges(
             &mut self.links,
             &other.links,
@@ -2111,6 +2111,7 @@ impl<'a> LayoutAnalyzer<'a> {
         let (mut spans, signals, grids) = self.read_operations(*page_id)?;
         settle_page_pitch(&mut spans);
         super::overprint::drop_overprinted_runs(&mut spans);
+        super::drop_capital::join_drop_capitals(&mut spans);
         let spans = join_rtl_marks(spans);
 
         if self.suppress_low_confidence_ocr && signals.is_ocr_layer_over_scan() {

@@ -22,6 +22,7 @@ mod core14;
 mod core14_data;
 mod decoded_run;
 mod dedup;
+mod drop_capital;
 pub(crate) mod encoding;
 pub(crate) mod font;
 mod form_xobject;
