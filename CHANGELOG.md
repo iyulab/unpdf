@@ -17,6 +17,8 @@
   under a full line. The space some writers end a line with is no longer doubled at such a seam, between pages too.
 - **The names of a table's columns that wrap are one row each** also where names of groups stand over them, and a column or a line with
   nothing in it, the strip between two frames among them, is no part of the table.
+- **An empty line in a cell no longer cuts an HTML table short.** In Markdown a blank line ends a block of HTML, so the rest of the
+  table was read as text.
 - **Titles and what only looks like one are told apart better.** A title wrapped over two or three lines is one heading also where
   each line opens with a capital, in large type or as a numbered title in bold. A title a step above the text is found where it is
   centred over it. The name of a table or a figure, its second line included, and the head of a page set at both edges

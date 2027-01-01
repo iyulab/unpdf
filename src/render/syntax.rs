@@ -633,7 +633,7 @@ fn render_html_row(output: &mut String, row: &TableRow, is_header: bool) {
             escape_html(&cell.plain_text())
         };
         output.push_str(&format!("<{}{}>", tag, attrs));
-        output.push_str(&content);
+        output.push_str(&without_blank_lines(&content));
         output.push_str(&format!("</{}>", tag));
     }
 
@@ -731,6 +731,13 @@ fn escape_cell(text: &str) -> String {
 }
 
 /// A cell's text in an HTML table: `&`, `<` and `>` as character references.
+/// `text` without its blank lines, which would end the HTML of a table in Markdown: the rest of
+/// it would be read as Markdown again.
+fn without_blank_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines.join("\n")
+}
+
 fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -1049,6 +1056,23 @@ mod tests {
         ]);
         let flattened = render_table(&table, &RenderOptions::default());
         assert_eq!(repeated(&table).join("\n") + "\n\n", flattened);
+    }
+
+    #[test]
+    fn an_empty_paragraph_does_not_end_an_html_table() {
+        let mut linked = crate::model::Paragraph::new();
+        linked.content.push(InlineContent::Link {
+            text: "second".into(),
+            url: "https://example.com".into(),
+            title: None,
+            style: TextStyle::default(),
+        });
+        let mut cell = TableCell::text("first");
+        cell.content.push(crate::model::Paragraph::new());
+        cell.content.push(linked);
+        let mut output = String::new();
+        render_html_row(&mut output, &TableRow::new(vec![cell]), false);
+        assert!(output.contains("<td>first\n<a href"), "{output}");
     }
 
     #[test]
