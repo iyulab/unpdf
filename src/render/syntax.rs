@@ -17,7 +17,8 @@
 
 use super::{RenderOptions, TableFallback};
 use crate::model::{
-    Alignment, Block, InlineContent, ListStyle, Paragraph, Table, TableCell, TableRow, TextStyle,
+    Alignment, Block, InlineContent, ListStyle, Page, Paragraph, Table, TableCell, TableRow,
+    TextStyle,
 };
 use unparser_shared::markdown::{self, emphasis_span};
 
@@ -33,6 +34,13 @@ fn is_list_item(block: &Block) -> bool {
 /// asks this one question, so the rule cannot drift between them.
 pub(super) fn ends_a_list(previous: Option<&Block>, block: &Block) -> bool {
     previous.is_some_and(is_list_item) && !is_list_item(block)
+}
+
+/// Whether a list ends with `last`, the last block of a page before `next`, and so needs a blank
+/// line after it: nothing else tells its item from what opens the next page. `marked` says that a
+/// marker stands between the pages, which no list goes on over.
+pub(super) fn list_ends_with_page(last: &Block, next: &Page, marked: bool) -> bool {
+    is_list_item(last) && (marked || !next.elements.first().is_some_and(is_list_item))
 }
 
 /// Wrap `text` in the Markdown emphasis markers for `style`, keeping any

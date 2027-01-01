@@ -289,7 +289,18 @@ impl BlockRenderer {
             match &seam {
                 Some(Seam::Text(separator)) => out.push_str(separator),
                 Some(Seam::Code { .. }) => {}
-                None => out.push_str(&held),
+                None => {
+                    out.push_str(&held);
+                    if above.is_some_and(|b| {
+                        super::syntax::list_ends_with_page(
+                            &b,
+                            page,
+                            self.options.page_markers != PageMarkerStyle::None,
+                        )
+                    }) {
+                        out.push('\n');
+                    }
+                }
             }
         }
         let start = out.len();
@@ -441,8 +452,13 @@ impl<'a> Iterator for StreamingRenderer<'a> {
                             let next = self.find_next_page(page_index + 1);
                             let next = next.map(|i| &self.doc.pages[i]);
                             self.seam = next.and_then(|n| self.options().seam(page, n));
+                            let marked = self.options().page_markers != PageMarkerStyle::None;
                             if let Some(seam) = &self.seam {
                                 seam.close(&mut content);
+                            } else if next.is_some_and(|n| {
+                                super::syntax::list_ends_with_page(block, n, marked)
+                            }) {
+                                content.push('\n');
                             }
                         }
 
@@ -550,6 +566,44 @@ mod tests {
         let streamed =
             BlockRenderer::new(RenderOptions::default()).render_block(&Block::Paragraph(para));
         assert!(streamed.contains(expected), "streaming: {streamed:?}");
+    }
+
+    /// A list that ends with its page is closed there: what opens the next page is no part of its
+    /// last item. A list that goes on is one list.
+    #[test]
+    fn a_list_at_the_foot_of_a_page_ends_before_a_paragraph_on_the_next() {
+        let written = |next_is_item: bool, page_markers: PageMarkerStyle| {
+            let item = |text: &str| {
+                let mut p = Paragraph::with_text(text);
+                p.style.list_info = Some(crate::model::ListInfo::bullet(0));
+                Block::Paragraph(p)
+            };
+            let mut doc = Document::new();
+            let mut first = Page::letter(1);
+            first.elements.push(item("one"));
+            let mut second = Page::letter(2);
+            second.elements.push(if next_is_item {
+                item("two")
+            } else {
+                Block::Paragraph(Paragraph::with_text("Text"))
+            });
+            doc.add_page(first);
+            doc.add_page(second);
+            let options = RenderOptions {
+                page_markers,
+                ..Default::default()
+            };
+            let mut blocks = BlockRenderer::new(options.clone());
+            let paged: String = doc.pages.iter().map(|p| blocks.render_page(p)).collect();
+            let whole = collect_content(StreamingRenderer::new(&doc, options).unwrap());
+            (whole, paged)
+        };
+        let (whole, paged) = written(false, PageMarkerStyle::None);
+        assert_eq!((&*whole, &*paged), ("- one\n\nText", "- one\n\nText"));
+        let (whole, paged) = written(true, PageMarkerStyle::None);
+        assert_eq!((&*whole, &*paged), ("- one\n- two", "- one\n- two"));
+        let (whole, _) = written(true, PageMarkerStyle::Comment);
+        assert!(whole.contains("- one\n\n<!-- page 2 -->"), "{whole:?}");
     }
 
     #[test]
