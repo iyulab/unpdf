@@ -527,6 +527,7 @@ pub unsafe extern "C" fn unpdf_parse_bytes(data: *const u8, len: usize) -> *mut 
 ///   "suppress_low_confidence_ocr": bool,
 ///   "omit_running_heads": bool,
 ///   "keep_unconfirmed_page_numbers": bool,
+///   "omit_unseen_text": bool,
 ///   "include_hidden_layers": bool,
 ///   "ai_base_url": string,
 ///   "ai_api_key": string,
@@ -556,6 +557,7 @@ struct FfiParseOptions {
     suppress_low_confidence_ocr: Option<bool>,
     omit_running_heads: Option<bool>,
     keep_unconfirmed_page_numbers: Option<bool>,
+    omit_unseen_text: Option<bool>,
     include_hidden_layers: Option<bool>,
     ai_base_url: Option<String>,
     ai_api_key: Option<String>,
@@ -637,6 +639,9 @@ impl TryFrom<FfiParseOptions> for ParseOptions {
         }
         if let Some(v) = ffi.keep_unconfirmed_page_numbers {
             options.keep_unconfirmed_page_numbers = v;
+        }
+        if let Some(v) = ffi.omit_unseen_text {
+            options.omit_unseen_text = v;
         }
         if let Some(v) = ffi.include_hidden_layers {
             options.include_hidden_layers = v;
@@ -1133,7 +1138,7 @@ unparser_shared::export_string_getter!(
     /// Returns `{"page":N,"rotation":N,"text_op_count":N,"image_op_count":N,"form_op_count":N,
     /// "fill_op_count":N,"stroke_op_count":N,"ocr_text_suppressed":bool,"suppressed_text_runs":N,"unreadable_fonts":[...],
     /// "damaged_fonts":[...],
-    /// "unseen_text":[{"reason":"...","text":"..."}],
+    /// "unseen_text":[{"reason":"...","text":"...","image_layer":bool}],
     /// "suppressed_text_codes":N,"undecoded_text_codes":N,
     /// "undecodable_content_streams":N,"image_coverage":F,"bilevel_image_coverage":F,
     /// "rotated_text_runs":N,
@@ -1218,7 +1223,8 @@ unparser_shared::export_string_getter!(
     ///   Their text is left out.
     /// - `hidden_layer_text_chars`: non-whitespace characters of text in layers the document
     ///   leaves off, left out unless `include_hidden_layers` is set.
-    /// - `unseen_text`: text in the page's text that a viewer does not show, with why:
+    /// - `unseen_text`: text in the page's text that a viewer does not show (left out of it with
+    ///   `omit_unseen_text`, but for what has `image_layer`, the text layer of an image), with why:
     ///   `invisible_mode` (a scan's OCR layer is not listed), `transparent`, `tiny` (at most 1
     ///   point), `background_color` (on a plain background) or `covered` (by a box). Text over an image, a shading or
     ///   a pattern is not judged.

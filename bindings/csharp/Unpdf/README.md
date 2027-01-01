@@ -292,7 +292,8 @@ rendering mode that paints nothing, still counted when the OCR layer was dropped
 one that paints them), `MarginTextChars` (painted characters in the top or bottom tenth
 of the page, where running heads and page numbers sit), `HiddenLayerTextChars` (text of layers the
 document leaves off, left out unless `IncludeHiddenLayers` is set), `UnseenText` (text a
-viewer does not show although it is in the page's text, each with its reason), `ClippedTextRuns` (text the
+viewer does not show although it is in the page's text, each with its reason; `OmitUnseenText` leaves it
+out of the text, except for the text layer of an image, `ImageLayer`), `ClippedTextRuns` (text the
 clipping path hides), `BlankTextRuns` (runs that are only whitespace), `RuledGrids` /
 `RuledTables` (ruling-line grids drawn vs. tables built from them), `ReadingRegions`,
 `ColumnCount` and `AmbiguousLayoutRegions` (regions read across although their text

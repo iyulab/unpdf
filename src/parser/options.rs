@@ -74,6 +74,15 @@ pub struct ParseOptions {
     /// Rendered pages follow the same setting.
     pub include_hidden_layers: bool,
 
+    /// Whether to leave out the text a viewer does not show, which `Page::unseen_text` lists with why.
+    ///
+    /// `false` by default: text drawn in an invisible mode or too small to read is often the text
+    /// layer of a picture, and only the caller knows what it wants of the rest. `true` takes it out
+    /// before lines, paragraphs and tables are made, so that it joins nothing that shows; the list
+    /// stays. The layer of a scan and that of an image on the page
+    /// (`UnseenText::image_layer`) are kept: what they say is seen, in the image.
+    pub omit_unseen_text: bool,
+
     /// Whether to keep each page's text runs, with their positions, in `Page::text_spans`.
     ///
     /// `false` by default: they take memory for as long as the page is held. The blocks are built
@@ -115,6 +124,13 @@ impl ParseOptions {
     /// [`Self::keep_unconfirmed_page_numbers`]).
     pub fn with_unconfirmed_page_numbers(mut self, keep: bool) -> Self {
         self.keep_unconfirmed_page_numbers = keep;
+        self
+    }
+
+    /// Leave out or keep the text a viewer does not show (default: keep; see
+    /// [`Self::omit_unseen_text`]).
+    pub fn with_omit_unseen_text(mut self, enabled: bool) -> Self {
+        self.omit_unseen_text = enabled;
         self
     }
 
@@ -221,6 +237,7 @@ impl Default for ParseOptions {
             omit_running_heads: false,
             keep_unconfirmed_page_numbers: false,
             include_hidden_layers: false,
+            omit_unseen_text: false,
             keep_text_spans: false,
             #[cfg(feature = "ai")]
             ai: None,

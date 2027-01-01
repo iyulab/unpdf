@@ -847,7 +847,15 @@ for text in get_page_stats("report.pdf", 1)["unseen_text"]:
 ```
 
 The layer of a scan -- a page an image covers and nearly all of whose text is unseen -- is not
-listed, however it was hidden. Nor does an empty list prove that everything shows: not judged are
+listed, however it was hidden. The layer of an image that covers less of the page is listed with
+`image_layer` set: what it says may be seen, in the image.
+
+`ParseOptions::with_omit_unseen_text(true)` leaves the listed text out, except what has `image_layer`,
+before lines, paragraphs and tables are made, so that it does not run into text that shows; the list
+stays (`omit_unseen_text` in Python, JSON and the C ABI, `OmitUnseenText` in C#, `withOmitUnseenText` in
+JavaScript, `--omit-unseen-text` on the command line).
+
+An empty list does not prove that everything shows: not judged are
 text over an image, a shading, a pattern or a shape that is not a rectangle, or painted over with
 one, text drawn sideways or only outlined, and glyphs a font draws empty. `invisible_text_chars` counts rendering
 modes 3 and 7 alone: 0 says nothing about the other reasons.

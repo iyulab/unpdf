@@ -408,6 +408,13 @@ public sealed class UnseenText
     /// <summary>The text.</summary>
     [JsonPropertyName("text")]
     public string Text { get; init; } = "";
+
+    /// <summary>
+    /// Whether the text lies on an image, nearly all of whose text is unseen like it: the layer that
+    /// makes a picture of text searchable. <see cref="ParseOptions.OmitUnseenText"/> keeps it.
+    /// </summary>
+    [JsonPropertyName("image_layer")]
+    public bool ImageLayer { get; init; }
 }
 
 /// <summary>A page number left out of a page's text.</summary>

@@ -2,7 +2,9 @@
 //! transparent, too small to be text, in the color of what is under it, or painted over.
 //!
 //! It stays in the page's text -- an OCR layer is such text -- and is listed with the reason, for
-//! the caller to judge ([`Page::unseen_text`](crate::model::Page::unseen_text)).
+//! the caller to judge ([`Page::unseen_text`](crate::model::Page::unseen_text)). On request it is
+//! left out of the text, except what lies over an image as its text layer
+//! ([`ParseOptions::omit_unseen_text`](super::ParseOptions::omit_unseen_text)).
 //!
 //! The color of the background is known only where it is plain: the page itself, taken as white,
 //! or a rectangle filled with an opaque color. Over an image, a shading, a pattern or any other
@@ -74,9 +76,18 @@ struct Shape {
     other: bool,
 }
 
+/// The text that does not show.
+pub(crate) struct Unseen {
+    pub listed: Vec<UnseenText>,
+    /// The runs listed that are not the text layer of an image, by [`Run::index`].
+    pub to_omit: Vec<usize>,
+}
+
 /// A run of text as it is placed on the page.
 pub(crate) struct Run<'a> {
     pub text: &'a str,
+    /// What the caller knows the run by.
+    pub index: usize,
     /// Where its baseline starts and ends; no end when its width is not known.
     pub start: (f32, f32),
     pub end: Option<(f32, f32)>,
@@ -90,6 +101,7 @@ pub(crate) struct Run<'a> {
 
 /// A run already painted, and why it does not show if so.
 struct Placed {
+    index: usize,
     text: String,
     start: (f32, f32),
     end: Option<(f32, f32)>,
@@ -356,6 +368,7 @@ impl<'a> UnseenTracker<'a> {
         });
         self.runs.push(Placed {
             text: run.text.to_owned(),
+            index: run.index,
             start: run.start,
             end: run.end,
             size: run.size.abs(),
@@ -422,8 +435,9 @@ impl<'a> UnseenTracker<'a> {
 
     /// The text that does not show, runs that follow one another joined. On a page an image
     /// covers (`page_image`) and nearly all of whose text is unseen, that text is the layer of a
-    /// scan, whichever way it was hidden, and is not listed.
-    pub fn finish(mut self, page_image: bool) -> Vec<UnseenText> {
+    /// scan, whichever way it was hidden, and is not listed. `images` are where the page's images
+    /// show.
+    pub fn finish(mut self, page_image: bool, images: &[Bounds]) -> Unseen {
         let is_layer = |run: &Placed| {
             matches!(
                 run.reason,
@@ -444,6 +458,8 @@ impl<'a> UnseenTracker<'a> {
             }
         }
 
+        let on_layer = self.on_image_layers(images);
+
         // What is covered and drawn again on top shows.
         let place = |run: &Placed| (run.start.0.round() as i64, run.start.1.round() as i64);
         let mut shown: HashMap<(i64, i64), Vec<&str>> = HashMap::new();
@@ -451,8 +467,9 @@ impl<'a> UnseenTracker<'a> {
             shown.entry(place(run)).or_default().push(&run.text);
         }
         let mut listed: Vec<UnseenText> = Vec::new();
+        let mut to_omit = Vec::new();
         let mut last: Option<&Placed> = None;
-        for run in &self.runs {
+        for (run, &image_layer) in self.runs.iter().zip(&on_layer) {
             let Some(reason) = run.reason else {
                 last = None;
                 continue;
@@ -463,8 +480,11 @@ impl<'a> UnseenTracker<'a> {
             {
                 continue;
             }
+            if !image_layer {
+                to_omit.push(run.index);
+            }
             match listed.last_mut() {
-                Some(entry) if entry.reason == reason => {
+                Some(entry) if (entry.reason, entry.image_layer) == (reason, image_layer) => {
                     if !last.is_some_and(|last| last.runs_into(run))
                         && !entry.text.ends_with(' ')
                         && !run.text.starts_with(' ')
@@ -476,11 +496,41 @@ impl<'a> UnseenTracker<'a> {
                 _ => listed.push(UnseenText {
                     reason,
                     text: run.text.clone(),
+                    image_layer,
                 }),
             }
             last = Some(run);
         }
-        listed
+        Unseen { listed, to_omit }
+    }
+
+    /// Which runs are the text layer of an image: nearly all the text on the image is unseen, and
+    /// none of it because something was painted over it.
+    fn on_image_layers(&self, images: &[Bounds]) -> Vec<bool> {
+        let mut on_layer = vec![false; self.runs.len()];
+        let unseen = |run: &Placed| !matches!(run.reason, None | Some(UnseenReason::Covered));
+        if images.len() * self.runs.len() > MAX_COMPARED || !self.runs.iter().any(unseen) {
+            return on_layer;
+        }
+        for image in images {
+            let holds = |(x, y): (f32, f32)| {
+                (image.x0..=image.x1).contains(&x) && (image.y0..=image.y1).contains(&y)
+            };
+            let on_it = |run: &Placed| holds(run.start) && run.end.is_none_or(holds);
+            let on: Vec<usize> = (0..self.runs.len())
+                .filter(|&i| on_it(&self.runs[i]))
+                .collect();
+            let chars = |keep: &dyn Fn(&Placed) -> bool| {
+                let kept = on.iter().map(|&i| &self.runs[i]).filter(|run| keep(run));
+                kept.map(|run| run.text.len()).sum::<usize>() as f32
+            };
+            if chars(&unseen) >= SCAN_LAYER * chars(&|_| true) {
+                for i in on {
+                    on_layer[i] = unseen(&self.runs[i]);
+                }
+            }
+        }
+        on_layer
     }
 }
 

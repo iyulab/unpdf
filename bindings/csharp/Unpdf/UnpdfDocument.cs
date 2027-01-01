@@ -241,6 +241,14 @@ public class ParseOptions
     public bool? KeepUnconfirmedPageNumbers { get; set; }
 
     /// <summary>
+    /// Leave out the text a viewer does not show, which <see cref="PageStats.UnseenText"/> lists
+    /// with why. It is taken out before paragraphs and tables are made; the list stays. The text
+    /// layer of a scan, and of an image on the page (<see cref="UnseenText.ImageLayer"/>), is kept:
+    /// what it says is seen, in the image. Default: <see langword="false"/>.
+    /// </summary>
+    public bool? OmitUnseenText { get; set; }
+
+    /// <summary>
     /// Read the layers (optional content) the document leaves off as if they were on. By default
     /// they are left out, as a viewer does not show them when it opens the file, and
     /// <see cref="PageStats.HiddenLayerTextChars"/> counts their text.
@@ -281,7 +289,7 @@ public class ParseOptions
             || MinImageDimension.HasValue || Parallel.HasValue || Password is not null
             || SuppressLowConfidenceOcr.HasValue || OmitRunningHeads.HasValue
             || KeepUnconfirmedPageNumbers.HasValue
-            || IncludeHiddenLayers.HasValue || Pages is not null || AiBaseUrl is not null
+            || OmitUnseenText.HasValue || IncludeHiddenLayers.HasValue || Pages is not null || AiBaseUrl is not null
             || AiApiKey is not null || AiModel is not null || AiImageScope.HasValue;
         if (!set) return null;
 
@@ -296,6 +304,7 @@ public class ParseOptions
             SuppressLowConfidenceOcr = SuppressLowConfidenceOcr,
             OmitRunningHeads = OmitRunningHeads,
             KeepUnconfirmedPageNumbers = KeepUnconfirmedPageNumbers,
+            OmitUnseenText = OmitUnseenText,
             IncludeHiddenLayers = IncludeHiddenLayers,
             Pages = Pages is null ? null : new PageListPayload { Pages = Pages.ToArray() },
             AiBaseUrl = AiBaseUrl,

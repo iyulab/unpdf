@@ -314,6 +314,7 @@ pub(crate) fn parse_single_page(
             .with_ocr_suppression(options.suppress_low_confidence_ocr)
             .with_running_head_omission(options.omit_running_heads)
             .with_unconfirmed_page_numbers(options.keep_unconfirmed_page_numbers)
+            .with_unseen_text_omission(options.omit_unseen_text)
             .with_folios(folios.clone());
 
         let mut kept = Vec::new();

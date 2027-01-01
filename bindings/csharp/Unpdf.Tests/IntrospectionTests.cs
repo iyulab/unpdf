@@ -56,6 +56,7 @@ public class IntrospectionTests
         var unseen = Assert.Single(doc.GetPageStats(1).UnseenText);
         Assert.Equal("background_color", unseen.Reason);
         Assert.Equal("White", unseen.Text);
+        Assert.False(unseen.ImageLayer);
     }
 
     [Fact]

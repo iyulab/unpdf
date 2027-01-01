@@ -57,6 +57,19 @@ public class ParseOptionsTests
     }
 
     [Fact]
+    public void ParseBytes_OmitUnseenText_LeavesItOutAndListsIt()
+    {
+        var pdf = PdfFixtures.LayeredPdf();
+        using var all = UnpdfDocument.ParseBytes(pdf);
+        using var seen = UnpdfDocument.ParseBytes(pdf, new ParseOptions { OmitUnseenText = true });
+
+        Assert.Contains("White", all.ToText());
+        Assert.DoesNotContain("White", seen.ToText());
+        Assert.Contains("Shown", seen.ToText());
+        Assert.Equal("White", Assert.Single(seen.GetPageStats(1).UnseenText).Text);
+    }
+
+    [Fact]
     public void ParseBytes_ExtractResources_PopulatesResourceInventory()
     {
         using var doc = UnpdfDocument.ParseBytes(

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`omit_unseen_text` leaves out the text a viewer does not show**: what `unseen_text` lists is taken out before lines, paragraphs and
+  tables are made, so that an old sentence in the color of the page no longer runs into the title set over it. The list stays. Off by
+  default. In Rust `ParseOptions::with_omit_unseen_text`, in Python, JSON and the C ABI `omit_unseen_text`, in C# `OmitUnseenText`, in
+  WebAssembly `withOmitUnseenText`, on the command line `--omit-unseen-text`.
+- **`unseen_text` tells the text layer of an image**: `image_layer` is set on text over an image nearly all of whose text is unseen.
+  `omit_unseen_text` keeps it, as it keeps the layer of a scan: what it says is seen, in the image.
+
+### Changed
+
+- `UnseenText` has a new field, `image_layer`, and `PageStreamOptions` a new field, `omit_unseen_text`.
+
 ## 0.70.0 — 2027-01-02
 
 ### Fixed

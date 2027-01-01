@@ -52,6 +52,11 @@ pub struct UnseenText {
 
     /// The text, runs that follow one another joined.
     pub text: String,
+
+    /// Whether the text lies on an image, nearly all of whose text is unseen like it: the layer that
+    /// makes a picture of text searchable. What it says may well be seen -- in the image.
+    /// `ParseOptions::omit_unseen_text` keeps such text.
+    pub image_layer: bool,
 }
 
 /// Why text does not show.

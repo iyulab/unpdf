@@ -370,7 +370,13 @@ class TestTextAViewerDoesNotShow:
 
     def test_unseen_text_is_listed_with_why(self):
         stats = unpdf.get_page_stats(_layered_pdf(), 1)
-        assert stats["unseen_text"] == [{"reason": "background_color", "text": "White"}]
+        white = {"reason": "background_color", "text": "White", "image_layer": False}
+        assert stats["unseen_text"] == [white]
+
+    def test_unseen_text_is_left_out_on_request(self):
+        pdf = _layered_pdf()
+        assert unpdf.to_text(pdf).split() == ["Shown", "White"]
+        assert unpdf.to_text(pdf, options={"omit_unseen_text": True}).split() == ["Shown"]
 
 
 class TestResourceAccessors:

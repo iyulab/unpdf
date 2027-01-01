@@ -905,6 +905,7 @@ pub struct LayoutAnalyzer<'a> {
     suppress_low_confidence_ocr: bool,
     omit_running_heads: bool,
     keep_unconfirmed_page_numbers: bool,
+    omit_unseen_text: bool,
     /// Set when a page's text layer was dropped by that gate.
     ocr_text_suppressed: Cell<bool>,
     /// 마지막으로 분석한 페이지의 텍스트 쇼잉 오퍼레이터(Tj/TJ/'/") 수.
@@ -1645,6 +1646,7 @@ impl<'a> LayoutAnalyzer<'a> {
             suppress_low_confidence_ocr: true,
             omit_running_heads: false,
             keep_unconfirmed_page_numbers: false,
+            omit_unseen_text: false,
             ocr_text_suppressed: Cell::new(false),
             text_op_count: Cell::new(0),
             image_op_count: Cell::new(0),
@@ -1660,6 +1662,13 @@ impl<'a> LayoutAnalyzer<'a> {
             folios: std::sync::Arc::default(),
             links: RefCell::new(None),
         }
+    }
+
+    /// Leave out the text a viewer does not show (see
+    /// [`ParseOptions::omit_unseen_text`](super::ParseOptions::omit_unseen_text)).
+    pub fn with_unseen_text_omission(mut self, omit: bool) -> Self {
+        self.omit_unseen_text = omit;
+        self
     }
 
     /// Enable or disable dropping of low-confidence OCR text layers.
@@ -2742,6 +2751,7 @@ impl<'a> LayoutAnalyzer<'a> {
                                     &text_state.font_resource,
                                     super::unseen::Run {
                                         text: &text,
+                                        index: spans.len(),
                                         start: (x, y),
                                         end,
                                         ink_end: advance.map(|_| {
@@ -2869,7 +2879,16 @@ impl<'a> LayoutAnalyzer<'a> {
                 .any(|r| r.area() / page_area >= PageTextLayerSignals::PAGE_COVERAGE);
         }
         *self.image_placements.borrow_mut() = image_placements;
-        *self.unseen_text.borrow_mut() = unseen.finish(signals.has_page_covering_image);
+        let unseen = unseen.finish(signals.has_page_covering_image, &clipped);
+        *self.unseen_text.borrow_mut() = unseen.listed;
+        if self.omit_unseen_text {
+            let omitted: std::collections::HashSet<usize> = unseen.to_omit.into_iter().collect();
+            run_gaps.retain(|gap| !omitted.contains(&gap.span));
+            // A span without text is dropped below; the place of the others stays what it is.
+            for &at in &omitted {
+                spans[at].text.clear();
+            }
+        }
         let coverage = |rects: &[Bounds]| {
             if visible_area > 0.0 {
                 (union_area(rects) / visible_area).clamp(0.0, 1.0) as f32

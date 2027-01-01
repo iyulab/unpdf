@@ -143,7 +143,8 @@ def _native_error(lib: ctypes.CDLL) -> "UnpdfError":
 #: ``omit_running_heads`` (bool), ``keep_unconfirmed_page_numbers`` (bool, off by default —
 #: keep a number beside text at the top or foot of the page that no other page of the
 #: document confirms as a page number, such as the total of a one-page invoice),
-#: ``include_hidden_layers`` (bool).
+#: ``omit_unseen_text`` (bool, off by default — leave out the text a viewer does not show,
+#: except the text layer of a scan or an image), ``include_hidden_layers`` (bool).
 #: A key outside this list raises :class:`UnpdfError` with
 #: ``kind == ErrorKind.INVALID_ARGUMENT`` — a misspelled option fails rather than
 #: quietly keeping the default.
@@ -538,7 +539,9 @@ def get_page_stats(
         ``hidden_layer_text_chars`` (characters of text in layers the document
         leaves off, left out unless ``include_hidden_layers`` is set),
         ``unseen_text`` (text a viewer does not show although it is in the page's
-        text: ``{"reason", "text"}`` each, ``reason`` being ``"invisible_mode"`` --
+        text, unless ``omit_unseen_text`` leaves it out: ``{"reason", "text",
+        "image_layer"}`` each, ``image_layer`` telling the text layer of an image,
+        which stays, ``reason`` being ``"invisible_mode"`` --
         a scan's OCR layer is not listed --, ``"transparent"``, ``"tiny"`` (at most 1
         point), ``"background_color"`` or ``"covered"`` (by a box); text over an image, a shading or a pattern
         is not judged), ``blank_text_runs``

@@ -153,6 +153,11 @@ pub struct ConvertArgs {
     #[arg(long)]
     pub keep_unconfirmed_page_numbers: bool,
 
+    /// Leave out text a viewer does not show: invisible, transparent, in the color of its
+    /// background, painted over, or too small to read. The text layer of a picture is kept
+    #[arg(long)]
+    pub omit_unseen_text: bool,
+
     /// Include the layers the document leaves off, which a viewer does not show
     #[arg(long)]
     pub include_hidden_layers: bool,
@@ -575,6 +580,7 @@ fn main() {
                     keep_ocr_text: false,
                     omit_running_heads: false,
                     keep_unconfirmed_page_numbers: false,
+                    omit_unseen_text: false,
                     include_hidden_layers: false,
                     image_dir: None,
                     min_image_size: 64,
@@ -693,6 +699,7 @@ fn cmd_convert(args: &ConvertArgs) -> Result<bool, Box<dyn std::error::Error>> {
         .with_ocr_suppression(!args.keep_ocr_text)
         .with_omit_running_heads(args.omit_running_heads)
         .with_unconfirmed_page_numbers(args.keep_unconfirmed_page_numbers)
+        .with_omit_unseen_text(args.omit_unseen_text)
         .with_hidden_layers(args.include_hidden_layers);
     if image_dir.is_some() {
         parse_options = parse_options.with_resources(true);
@@ -728,6 +735,7 @@ fn cmd_convert(args: &ConvertArgs) -> Result<bool, Box<dyn std::error::Error>> {
         suppress_low_confidence_ocr: !args.keep_ocr_text,
         omit_running_heads: args.omit_running_heads,
         keep_unconfirmed_page_numbers: args.keep_unconfirmed_page_numbers,
+        omit_unseen_text: args.omit_unseen_text,
         ..PageStreamOptions::default()
     };
     if let Some(w) = args.window {

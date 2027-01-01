@@ -135,7 +135,7 @@ UnpdfDocument* unpdf_parse_bytes(const uint8_t* data, size_t len);
  *     "pages": "all" | { "range": { "from": n, "to": n } } | { "pages": [n, ...] },
  *     "password": string, "suppress_low_confidence_ocr": bool,
  *     "omit_running_heads": bool, "keep_unconfirmed_page_numbers": bool,
- *     "include_hidden_layers": bool,
+ *     "omit_unseen_text": bool, "include_hidden_layers": bool,
  *     "ai_base_url": string, "ai_api_key": string, "ai_model": string,
  *     "ai_image_scope": "all" | "low_confidence_pages_only" }
  *
@@ -366,6 +366,8 @@ char* unpdf_get_extraction_quality(const UnpdfDocument* doc);
  * text, with why: "invisible_mode" (a scan's OCR layer is not listed),
  * "transparent", "tiny" (at most 1 point), "covered" (by a box painted over it)
  * or "background_color" (on a plain background; text over an image, a shading or a pattern is not judged).
+ * image_layer is true for the text layer of an image on the page, which may say
+ * what the image shows. With omit_unseen_text the rest is left out of the text.
  * ruled_grids / ruled_tables: ruling-line grids drawn, tables built from them.
  * reading_regions: text regions read one after another; column_count: the
  * most of them side by side at any height; ambiguous_layout_regions: regions

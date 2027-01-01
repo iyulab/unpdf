@@ -4,7 +4,7 @@ mod common;
 
 use common::{page_pdf, page_pdf_with_xobjects, stream_object};
 use unpdf::model::{Page, UnseenReason, UnseenText};
-use unpdf::parse_bytes;
+use unpdf::{parse_bytes, ParseOptions, PdfParser};
 
 const A4: &str = "/MediaBox[0 0 595 842]";
 
@@ -23,6 +23,7 @@ fn assert_listed(page: &Page, expected: &[(UnseenReason, &str)]) {
         .map(|&(reason, text)| UnseenText {
             reason,
             text: text.into(),
+            image_layer: false,
         })
         .collect();
     assert_eq!(page.unseen_text, expected);
@@ -146,6 +147,55 @@ fn an_invisible_mode_is_listed_unless_it_is_the_layer_of_a_scan() {
         &page(&format!("q 595 0 0 842 0 0 cm /Im0 Do Q {hidden}")),
         &[],
     );
+}
+
+fn without_unseen(pdf: &[u8]) -> Page {
+    let options = ParseOptions::new().with_omit_unseen_text(true);
+    let parser = PdfParser::from_bytes_with_options(pdf, options).unwrap();
+    parser.parse().unwrap().pages.remove(0)
+}
+
+#[test]
+fn on_request_it_is_left_out_before_it_joins_what_shows() {
+    let pdf = page_pdf(
+        "",
+        A4,
+        b"1 g BT /F1 12 Tf 72 700 Td (Old words?) Tj ET 0 g BT /F1 12 Tf 132 700 Td (New title) Tj ET \
+          BT /F1 12 Tf 72 650 Td (Secret) Tj ET 0 g 60 640 200 30 re f \
+          BT 3 Tr /F1 12 Tf 72 600 Td (Not painted) Tj 0 Tr 0 -20 Td (Body) Tj ET",
+    );
+    let listed = |page: &Page| page.unseen_text.clone();
+    let (all, seen) = (only_page(&pdf), without_unseen(&pdf));
+    assert!(all.plain_text().contains("Old words?"));
+    assert_eq!(
+        seen.plain_text().split_whitespace().collect::<Vec<_>>(),
+        ["New", "title", "Body"]
+    );
+    assert_eq!(listed(&seen).len(), 3);
+    assert_eq!(listed(&seen), listed(&all));
+}
+
+#[test]
+fn the_text_layer_of_an_image_is_told_apart_and_stays() {
+    const IMAGE: &str = "q 400 0 0 300 50 400 cm /Im0 Do Q";
+    let layer = "BT /F1 0.9 Tf 72 600 Td (What the picture says) Tj ET";
+    let beside = "BT /F1 0.9 Tf 72 100 Td (Hidden) Tj ET";
+    let pdf = page_pdf("", A4, format!("{IMAGE} {layer} {beside}").as_bytes());
+    let page = without_unseen(&pdf);
+    let told: Vec<(&str, bool)> = page
+        .unseen_text
+        .iter()
+        .map(|entry| (entry.text.as_str(), entry.image_layer))
+        .collect();
+    assert_eq!(told, [("What the picture says", true), ("Hidden", false)]);
+    assert_eq!(page.plain_text().trim(), "What the picture says");
+
+    // Text shows over the image: what does not is not its layer.
+    let shown = "BT /F1 12 Tf 72 500 Td (A caption set on the picture) Tj ET";
+    let pdf = page_pdf("", A4, format!("{IMAGE} {shown} {layer}").as_bytes());
+    let page = without_unseen(&pdf);
+    assert!(!page.unseen_text[0].image_layer);
+    assert_eq!(page.plain_text().trim(), "A caption set on the picture");
 }
 
 #[test]

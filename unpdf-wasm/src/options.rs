@@ -69,6 +69,15 @@ impl ParseOptions {
         self
     }
 
+    /// Leave out text a viewer does not show: invisible, transparent, in the color of its
+    /// background, painted over, or too small to read. The text layer of a scan or of an image on
+    /// the page is kept. Off by default.
+    #[wasm_bindgen(js_name = withOmitUnseenText)]
+    pub fn with_omit_unseen_text(mut self, enabled: bool) -> Self {
+        self.inner = self.inner.with_omit_unseen_text(enabled);
+        self
+    }
+
     /// Read the layers (optional content) the document leaves off as if they were on. Off by
     /// default: a viewer does not show them when it opens the file.
     #[wasm_bindgen(js_name = withHiddenLayers)]
@@ -278,6 +287,13 @@ mod tests {
         assert!(!ParseOptions::new().inner.keep_unconfirmed_page_numbers);
         let opts = ParseOptions::new().with_unconfirmed_page_numbers(true);
         assert!(opts.inner.keep_unconfirmed_page_numbers);
+    }
+
+    #[test]
+    fn test_parse_options_with_omit_unseen_text() {
+        assert!(!ParseOptions::new().inner.omit_unseen_text);
+        let opts = ParseOptions::new().with_omit_unseen_text(true);
+        assert!(opts.inner.omit_unseen_text);
     }
 
     #[test]

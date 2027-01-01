@@ -35,6 +35,9 @@ internal sealed class ParseOptionsPayload
     [JsonPropertyName("keep_unconfirmed_page_numbers")]
     public bool? KeepUnconfirmedPageNumbers { get; init; }
 
+    [JsonPropertyName("omit_unseen_text")]
+    public bool? OmitUnseenText { get; init; }
+
     [JsonPropertyName("include_hidden_layers")]
     public bool? IncludeHiddenLayers { get; init; }
 

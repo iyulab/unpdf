@@ -168,7 +168,8 @@ stay in the text — a `line` like `Total` shows a value taken for a page number
 `hidden_layer_text_chars` (characters of text in layers the document leaves off,
 left out unless `include_hidden_layers` is set), `unseen_text` (text a viewer
 does not show although it is in the page's text, for the caller to judge:
-`{"reason", "text"}` each, `reason` being `"invisible_mode"` — a scan's OCR layer
+`{"reason", "text", "image_layer"}` each, `image_layer` telling the text layer of
+an image on the page, `reason` being `"invisible_mode"` — a scan's OCR layer
 is not listed —, `"transparent"`, `"tiny"` (at most 1 point),
 `"background_color"` or `"covered"` (by a box painted over it)),
 `blank_text_runs` (runs that are only whitespace), `ruled_grids` /
@@ -210,6 +211,7 @@ absent key keeps unpdf's own default:
 | `suppress_low_confidence_ocr` | `bool` | `True` | Drop an invisible OCR text layer whose recognized text is not readable. |
 | `omit_running_heads` | `bool` | `False` | Omit a page's running heads and feet (title, volume or date in the top and bottom margin), judged from that page's own layout; a footnote is kept. For a pipeline that handles one page at a time. |
 | `keep_unconfirmed_page_numbers` | `bool` | `False` | Keep a number at the top or foot of a page, with text on its line, that no other page of the document confirms as a page number: the total of a one-page invoice is set as a running foot and its page number are. A number alone on its line is a page number either way. |
+| `omit_unseen_text` | `bool` | `False` | Leave out the text a viewer does not show (see `unseen_text`), before paragraphs and tables are made; the list stays. The text layer of a scan or of an image on the page (`image_layer`) is kept. |
 | `include_hidden_layers` | `bool` | `False` | Read the layers (optional content) the document leaves off as if they were on. By default they are left out, as a viewer does not show them when it opens the file, and `hidden_layer_text_chars` counts their text. |
 
 ```python
