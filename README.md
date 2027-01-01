@@ -1416,7 +1416,7 @@ cargo add unpdf --features ffi
 ## Benchmarks
 
 <!-- benchmarks:start -->
-On [opendataloader-bench](https://github.com/opendataloader-project/opendataloader-bench) (200 PDFs, official evaluator), unpdf 0.68.0 scores **0.906** overall (NID 0.930 · TEDS 0.878 · MHS 0.849), rank 8 of 23 engines compared (each at its newest version listed; the benchmark's own runs, outputs submitted to it and not merged, plus engines re-measured here), at 21.7 ms per page (AMD Ryzen 5 3500U with Radeon Vega Mobile Gfx (8 threads)). Details, speed against the engines measured on the same machine, olmOCR-Bench results and how to reproduce: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+On [opendataloader-bench](https://github.com/opendataloader-project/opendataloader-bench) (200 PDFs, official evaluator), unpdf 0.70.0 scores **0.917** overall (NID 0.934 · TEDS 0.899 · MHS 0.873), rank 6 of 24 engines compared (each at its newest version listed; the benchmark's own runs, outputs submitted to it and not merged, plus engines re-measured here), at 17.4 ms per page (AMD Ryzen 5 3500U with Radeon Vega Mobile Gfx (8 threads)). Details, speed against the engines measured on the same machine, olmOCR-Bench results and how to reproduce: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 <!-- benchmarks:end -->
 
 ## Performance
