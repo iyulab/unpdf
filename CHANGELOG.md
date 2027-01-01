@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.70.0 — 2027-01-02
 
 ### Fixed
 
@@ -28,6 +28,8 @@
   the line nearest the rule did, so `Attained` over `Age` gave `Age`.
 - **The title in the first row of a table no longer takes the place of its header.** The names of the columns under it are header rows
   too, also where they hold numbers (`P1`) or count (`12 | 24 | 36`).
+- **The first entry of a table is not part of its header** where it starts with the number of its line, or has a word over a column of
+  figures that a row below has too (`standard` over `515A` and `standard`).
 - **The last row of a table is no longer written a second time as the header of the table under it.**
 - **An empty line in a cell no longer cuts an HTML table short.** In Markdown a blank line ends a block of HTML, so the rest of the
   table was read as text.
@@ -35,6 +37,15 @@
   each line opens with a capital, in large type or as a numbered title in bold. A title a step above the text is found where it is
   centred over it. The name of a table or a figure, its second line included, and the head of a page set at both edges
   (`Annual Report        Chapter 3`) are no headings, whatever their size.
+- **Tables without rules before and after a ruled one are two tables, read where they stand.** They came out as one after the ruled
+  table, whose header took the last row of the first.
+- **Names with short values beside them (`Date  3 May`) are a table of two columns** from four rows on. Where the values stood close to
+  the names, all the names came first and the values after them.
+- **A superscript set at five sixths of the text, as browsers set it, stays with its word**: `24 m2` at the foot of a table was `24 m`
+  with the `2` in a row of its own.
+- **Two columns of justified text with a quotation mark hung out of them are not a table** either.
+- **`keep_unconfirmed_page_numbers` keeps a value that equals the place of its page**: `Total  2` on the last line of the second page,
+  where no other page has a number that counts on to it.
 
 ## 0.69.1 — 2027-01-01
 
