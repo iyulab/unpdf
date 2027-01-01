@@ -238,6 +238,7 @@ impl LineReader {
                             bounds,
                             colour: self.fill.clone(),
                             lines: start..self.lines.len(),
+                            on_its_color: false,
                         });
                     }
                 }
@@ -255,6 +256,15 @@ impl LineReader {
         // After the operator: a self.clip a path sets applies to what is painted after it, not to
         // the path's own paint (ISO 32000-1 §8.5.4).
         self.clip.observe(op, &self.ctm);
+    }
+
+    /// Read `op`, which fills a path in the color of all that is under it.
+    pub(crate) fn read_unseen_fill(&mut self, op: &ContentOp) {
+        let first = self.areas.len();
+        self.read(op);
+        for area in &mut self.areas[first..] {
+            area.on_its_color = true;
+        }
     }
 
     pub(crate) fn finish(self) -> Vec<GraphicsLine> {
@@ -282,7 +292,15 @@ struct FilledArea {
     bounds: Bounds,
     colour: Option<Vec<i32>>,
     lines: std::ops::Range<usize>,
+    /// Painted over nothing but its own color: a white box on the bare page.
+    on_its_color: bool,
 }
+
+/// How far apart two filled areas may stand and still be cells of one table (points).
+const CELL_SPACING: f32 = 3.0;
+
+/// How far apart the ends of two cells of one row or column may lie (points).
+const ALIGNED: f32 = 1.0;
 
 /// How far an area may reach past another and still lie within it (points).
 const WITHIN_SLACK: f32 = 0.5;
@@ -292,6 +310,10 @@ const WITHIN_SLACK: f32 = 0.5;
 /// of one colour. A word processor shades a table cell and then shades each line of the cell's
 /// text again over it; those inner edges are no boundaries of the table's rows. Of two areas
 /// that are the same, the later is the unseen one.
+///
+/// So does an area painted in the color already under it, where it is no cell beside another.
+/// Areas that adjoin and line up are the cells of a table, which its maker drew though their edges
+/// do not show: the white rows between shaded ones.
 fn unseen_fills(areas: &[FilledArea]) -> Vec<usize> {
     let within = |a: &Bounds, b: &Bounds| {
         a.x0 >= b.x0 - WITHIN_SLACK
@@ -302,6 +324,9 @@ fn unseen_fills(areas: &[FilledArea]) -> Vec<usize> {
     (0..areas.len())
         .filter(|&i| {
             let a = &areas[i];
+            if a.on_its_color && !is_cell_beside_another(areas, i) {
+                return true;
+            }
             a.colour.is_some()
                 && areas.iter().enumerate().any(|(j, b)| {
                     j != i
@@ -311,6 +336,20 @@ fn unseen_fills(areas: &[FilledArea]) -> Vec<usize> {
                 })
         })
         .collect()
+}
+
+/// Whether the area at `index` and another of `areas` are cells of one row or column: side by side
+/// and as tall as each other, or one over the other and as wide.
+fn is_cell_beside_another(areas: &[FilledArea], index: usize) -> bool {
+    let a = &areas[index].bounds;
+    let same = |a: f32, b: f32| (a - b).abs() <= ALIGNED;
+    let meet = |end: f32, start: f32| (end - start).abs() <= CELL_SPACING;
+    areas.iter().enumerate().any(|(i, area)| {
+        let b = &area.bounds;
+        let row = same(a.y0, b.y0) && same(a.y1, b.y1) && (meet(a.x1, b.x0) || meet(b.x1, a.x0));
+        let column = same(a.x0, b.x0) && same(a.x1, b.x1) && (meet(a.y1, b.y0) || meet(b.y1, a.y0));
+        i != index && (row || column)
+    })
 }
 
 /// A fill colour set by `g`/`rg`/`k`/`sc`/`scn`, as its operands to a thousandth; `None` when

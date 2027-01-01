@@ -28,6 +28,9 @@ const TINY: f32 = 1.0;
 /// How far apart two colors may be, in each component, and still look the same: 5 of 255.
 const SAME_COLOR: f32 = 0.02;
 
+/// The page itself.
+const PAPER: Rgb = Rgb(1.0, 1.0, 1.0);
+
 /// The most painted areas remembered; past it no background is known.
 const MAX_AREAS: usize = 4096;
 
@@ -337,6 +340,41 @@ impl<'a> UnseenTracker<'a> {
         }
     }
 
+    /// Whether the path `op` is about to fill shows nothing: one rectangle in the color of all
+    /// that is under it -- a white box on the bare page. Asked before [`observe`](Self::observe)
+    /// sees `op`.
+    pub fn fills_unseen(&self, op: &ContentOp, clip: &ClipTracker) -> bool {
+        let [rectangle] = self.shape.rectangles[..] else {
+            return false;
+        };
+        matches!(&*op.operator, "f" | "F" | "f*")
+            && !self.shape.other
+            && self.fill.is_opaque()
+            && self.fill.color.is_some_and(|color| {
+                clip.visible_part(&rectangle)
+                    .is_some_and(|shown| self.is_all_under(&shown, color))
+            })
+    }
+
+    /// Whether all that is under `mark` is known to be of `color`, painted in one piece or more.
+    fn is_all_under(&self, mark: &Bounds, color: Rgb) -> bool {
+        if self.areas.len() > MAX_AREAS {
+            return false;
+        }
+        for area in self.areas.iter().rev() {
+            if area.bounds.overlap(mark).is_none() {
+                continue;
+            }
+            if !area.color.is_some_and(|under| look_the_same(under, color)) {
+                return false;
+            }
+            if area.bounds.holds(mark) {
+                return true;
+            }
+        }
+        look_the_same(color, PAPER)
+    }
+
     /// The one color under all of `mark`; `None` when it is not known to be one.
     fn background(&self, mark: &Bounds) -> Option<Rgb> {
         if self.areas.len() > MAX_AREAS {
@@ -348,7 +386,7 @@ impl<'a> UnseenTracker<'a> {
             .rev()
             .find(|area| area.bounds.overlap(mark).is_some())
         else {
-            return Some(Rgb(1.0, 1.0, 1.0));
+            return Some(PAPER);
         };
         area.color.filter(|_| area.bounds.holds(mark))
     }
@@ -417,9 +455,7 @@ impl<'a> UnseenTracker<'a> {
             return None;
         }
         let under = self.background(&mark)?;
-        let same = (color.0 - under.0).abs() <= SAME_COLOR
-            && (color.1 - under.1).abs() <= SAME_COLOR
-            && (color.2 - under.2).abs() <= SAME_COLOR;
+        let same = look_the_same(color, under);
         // The glyphs of a Type 3 font may set colors of their own.
         (same && !self.is_type3(op, font)).then_some(UnseenReason::BackgroundColor)
     }
@@ -532,6 +568,13 @@ impl<'a> UnseenTracker<'a> {
         }
         on_layer
     }
+}
+
+/// Whether two colors look the same side by side.
+fn look_the_same(a: Rgb, b: Rgb) -> bool {
+    (a.0 - b.0).abs() <= SAME_COLOR
+        && (a.1 - b.1).abs() <= SAME_COLOR
+        && (a.2 - b.2).abs() <= SAME_COLOR
 }
 
 /// Whether `ctm` keeps an upright rectangle upright.

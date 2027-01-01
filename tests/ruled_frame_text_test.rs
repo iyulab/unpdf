@@ -103,3 +103,51 @@ fn a_mark_in_a_margin_makes_it_a_column() {
     ));
     assert!(md.contains("| Yes |"), "a table: {md}");
 }
+
+/// Six notices, three abreast, in a frame ruled across its middle, over the `boxes` painted.
+fn notices_over(boxes: &str) -> String {
+    let notices = [
+        ("The garden opens", "late in May."),
+        ("Our library lends", "tools to members."),
+        ("Dogs are welcome", "if on a leash."),
+        ("Ask at the desk", "for a fuller list."),
+        ("Parking is free", "after six o'clock."),
+        ("The bus stops", "by the east gate."),
+    ];
+    let mut content = format!("{boxes} 0 0 0 rg 0.5 w 50 120 300 160 re 50 200 m 350 200 l S ");
+    for (i, (first, second)) in (0..).zip(notices) {
+        let (x, y) = (55 + 100 * (i % 3), 265 - 80 * (i / 3) - 14 * (i % 3));
+        content += &format!("BT /F1 7 Tf {x} {y} Td 10 TL ({first}) Tj T* ({second}) Tj ET ");
+    }
+    content
+}
+
+const WHITE_BOX: &str = "1 1 1 rg 150 120 100 160 re f";
+
+#[test]
+fn a_white_box_alone_on_the_bare_page_rules_nothing() {
+    let md = markdown(&notices_over(WHITE_BOX));
+    assert!(!md.contains('|'), "no table: {md}");
+    assert!(md.contains("by the east gate."), "all text: {md}");
+}
+
+#[test]
+fn a_white_box_on_a_colored_ground_keeps_its_edges() {
+    let ground = "0.6 0.7 0.9 rg 40 110 320 180 re f";
+    let md = markdown(&notices_over(&format!("{ground} {WHITE_BOX}")));
+    assert!(md.contains('|'), "three columns: {md}");
+}
+
+#[test]
+fn white_boxes_that_adjoin_are_cells() {
+    let beside = "50 120 100 160 re f 250 120 100 160 re f";
+    let md = markdown(&notices_over(&format!("{WHITE_BOX} {beside}")));
+    assert!(md.contains('|'), "three columns: {md}");
+}
+
+#[test]
+fn white_boxes_that_touch_out_of_line_are_no_cells() {
+    let over = "40 278 150 20 re f";
+    let md = markdown(&notices_over(&format!("{WHITE_BOX} {over}")));
+    assert!(!md.contains('|'), "no table: {md}");
+}

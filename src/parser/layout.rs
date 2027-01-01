@@ -2296,7 +2296,9 @@ impl<'a> LayoutAnalyzer<'a> {
         let mut replacements = super::replacement::Replacements::new();
         let mut unseen = super::unseen::UnseenTracker::new(self.backend, page_id);
         let mut read = |op: &ContentOp, of_page: bool| {
-            if of_page {
+            if of_page && unseen.fills_unseen(op, &clip) {
+                lines.read_unseen_fill(op);
+            } else if of_page {
                 lines.read(op);
             }
             unseen.observe(op, &ctm, &clip);
