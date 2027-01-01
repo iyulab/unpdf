@@ -41,3 +41,37 @@ fn text_in_a_ruled_frame_keeps_its_lines() {
         "the three lines must stay lines, got {md:?}"
     );
 }
+
+/// A label on a tab over the left end of a box of text. `right_corner` draws the rules round the
+/// place beside the label, which makes it the blank cell of a form.
+fn label_on_a_box(right_corner: &str) -> String {
+    format!(
+        "0.5 w 50 330 m 120 330 l S 50 310 m 350 310 l S 50 250 m 350 250 l S \
+         50 250 m 50 330 l S 120 310 m 120 330 l S 350 250 m 350 310 l S {right_corner} \
+         BT /F1 9 Tf 55 316 Td (Example) Tj ET \
+         BT /F1 9 Tf 55 290 Td 12 TL (The box under the label holds running text) Tj T* \
+         (that goes on over a second line of it.) Tj ET"
+    )
+}
+
+fn markdown(content: &str) -> String {
+    let doc = unpdf::parse_bytes(&courier_page(content)).expect("parses");
+    unpdf::render::to_markdown(&doc, &unpdf::RenderOptions::default()).expect("renders")
+}
+
+#[test]
+fn a_label_standing_on_a_box_is_not_a_table() {
+    let md = markdown(&label_on_a_box(""));
+    assert!(!md.contains('|'), "no table: {md}");
+    let (label, text) = (md.find("Example"), md.find("The box under"));
+    assert!(label.is_some() && label < text, "label first: {md}");
+    assert!(md.contains("second line of it."), "all of the text: {md}");
+}
+
+#[test]
+fn a_blank_cell_ruled_round_beside_a_label_stays_a_cell() {
+    let md = markdown(&label_on_a_box(
+        "120 330 m 350 330 l S 350 310 m 350 330 l S",
+    ));
+    assert!(md.contains("| Example |"), "a form's row: {md}");
+}

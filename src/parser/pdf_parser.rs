@@ -1378,7 +1378,10 @@ fn blocks_of_page(
             // A name over every column is a table's, however few of its rows are filled in.
             let named =
                 table.column_count() > 1 && table.rows[0].cells.iter().all(|cell| !cell.is_empty());
-            if is_mostly_empty(&table) || !named && as_drawn.as_ref().is_some_and(is_mostly_empty) {
+            if is_mostly_empty(&table)
+                || !named && as_drawn.as_ref().is_some_and(is_mostly_empty)
+                || super::lattice::is_label_on_a_box(grid, &table)
+            {
                 log::debug!(
                     "Ruled grid at y={} holds hardly any cell of text -- left to the page's text",
                     grid.top_y

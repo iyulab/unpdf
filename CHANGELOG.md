@@ -26,6 +26,7 @@
   them, came out a second time as tables of their own.
 - **Tables between two long rules of a page are tables of their own.** The rules were taken for one table that held them all, with columns
   that fit none.
+- **A label standing on a box is not a table.** The corner beside the label, which nothing is drawn round, came out as an empty cell.
 
 ## 0.70.0 — 2027-01-02
 

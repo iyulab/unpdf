@@ -1313,6 +1313,26 @@ pub(crate) fn as_drawn(
     build_table(drawn, spans).map(|(table, _)| table)
 }
 
+/// Whether `table`, read on `grid`, is a label standing on a box: no row of it has text in two
+/// cells, and beside the label is a place with no edge over it -- outside what is drawn, where a
+/// blank cell of a table has its rules round it.
+pub(crate) fn is_label_on_a_box(grid: &LatticeGrid, table: &Table) -> bool {
+    let tolerance = LatticeConfig::default().cluster_tolerance;
+    let filled = |row: &crate::model::TableRow| row.cells.iter().filter(|c| !c.is_empty()).count();
+    let covered = |c: usize| {
+        let (left, right) = (grid.col_bounds[c], grid.col_bounds[c + 1]);
+        grid.rules.iter().any(|r| {
+            r.axis == Axis::Horizontal
+                && (r.pos - grid.row_bounds[0]).abs() <= tolerance
+                && r.hi.min(right) - r.lo.max(left) > tolerance
+        })
+    };
+    !grid.rules.is_empty()
+        && table.rows.len() > 1
+        && table.rows.iter().all(|row| filled(row) < 2)
+        && !(0..grid.column_count()).all(covered)
+}
+
 /// `grid` without its columns too narrow for a word that no text starts in: a frame drawn as two
 /// boxes, one a little wider than the other, leaves such a strip between their edges.
 fn without_slivers(grid: &LatticeGrid, inside: &[TextSpan]) -> LatticeGrid {
