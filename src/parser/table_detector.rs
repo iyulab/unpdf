@@ -2443,14 +2443,20 @@ fn set_off_grids(rows: &[TableRowData]) -> Vec<(Vec<TableRowData>, Vec<f32>)> {
         if end - first < MIN_ROWS {
             continue;
         }
-        let stand_together = |place: &dyn Fn(&Run) -> f32, c: usize| {
+        // Where most of a column's cells have their `place`, and how many of them do.
+        let common = |place: &dyn Fn(&Run) -> f32, c: usize| {
             let mut at: Vec<f32> = runs[first..end].iter().map(|row| place(&row[c])).collect();
             at.sort_by(f32::total_cmp);
-            let most = (0..at.len())
-                .map(|i| at[i..].partition_point(|x| x - at[i] <= size * SAME_PLACE_EM))
-                .max()
-                .unwrap_or(0);
-            most * 5 >= at.len() * AT_PLACE_OF_5
+            (0..at.len())
+                .map(|i| {
+                    let most = at[i..].partition_point(|x| x - at[i] <= size * SAME_PLACE_EM);
+                    (at[i], most)
+                })
+                .max_by_key(|&(_, most)| most)
+                .unwrap_or((0.0, 0))
+        };
+        let stand_together = |place: &dyn Fn(&Run) -> f32, c: usize| {
+            common(place, c).1 * 5 >= (end - first) * AT_PLACE_OF_5
         };
         let at_left = |c: usize| stand_together(&|run| run.left, c);
         let set_off = |c: usize| {
@@ -2464,13 +2470,13 @@ fn set_off_grids(rows: &[TableRowData]) -> Vec<(Vec<TableRowData>, Vec<f32>)> {
             figures.count() * 5 >= (end - first) * AT_PLACE_OF_5
         };
         // Lines of running text all as wide as their column: a justified paragraph, whose indented
-        // first lines leave its left edge for it to look flush right.
+        // first lines leave its left edge for it to look flush right. Its edges are where most of
+        // its lines begin and end: an opening quotation mark may hang out of it.
         let is_justified = |c: usize| {
-            let (left, right) = extents[c];
-            let full = |row: &&Vec<Run>| {
-                let slack = size * SAME_PLACE_EM;
-                row[c].left - left <= slack && right - row[c].right <= slack
-            };
+            let (left, _) = common(&|run| run.left, c);
+            let (right, _) = common(&|run| run.right, c);
+            let at = |x: f32, edge: f32| (0.0..=size * SAME_PLACE_EM).contains(&(x - edge));
+            let full = |row: &&Vec<Run>| at(row[c].left, left) && at(row[c].right, right);
             right - left >= size * super::layout::RUNNING_LINE_EM
                 && runs[first..end].iter().filter(full).count() * 2 >= end - first
         };
@@ -4737,6 +4743,11 @@ mod tests {
             assert_eq!(rows.len(), 8);
             assert!(set_off_grids(&rows).is_empty(), "{indent}");
         }
+        // A quotation mark hung out of the first column moves its leftmost ink, not its edge.
+        let mut hung = page(20.0);
+        hung[0] = measured(line, 55.0, 700.0, 235.0);
+        let rows = TableDetector::new().group_into_rows(&hung);
+        assert!(set_off_grids(&rows).is_empty());
     }
 
     /// The parts before a book's first page, whose pages are numbered in roman numerals.
