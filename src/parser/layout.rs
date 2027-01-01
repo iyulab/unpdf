@@ -1375,7 +1375,22 @@ fn opens_a_list_item(text: &str) -> bool {
     let mut chars = text.chars();
     let first = chars.next();
     // A bullet stands alone: the same glyph twice is text (a masked name, `○○○`; a rule, `--`).
-    first.is_some_and(is_list_glyph) && chars.next() != first && !opens_with_signed_number(text)
+    first.is_some_and(is_list_glyph)
+        && chars.next() != first
+        && !opens_with_signed_number(text)
+        && !opens_with_divided_number(text)
+}
+
+/// Whether `text` opens with an enclosed number that a second number divides: `❶-1.`, `①-2`.
+/// The two are one number, and the enclosed part read as a bullet would leave `-1.`.
+fn opens_with_divided_number(text: &str) -> bool {
+    let mut chars = text.chars();
+    let enclosed = chars
+        .next()
+        .is_some_and(|c| c.is_numeric() && !c.is_ascii());
+    enclosed
+        && chars.next().is_some_and(|c| DASHES.contains(&c))
+        && chars.next().is_some_and(|c| c.is_ascii_digit())
 }
 
 /// Whether `text` is a word of two Hangul syllables or ideographs: `보고`, `目的`. In these
@@ -7724,6 +7739,14 @@ mod tests {
         ];
         let result = LayoutAnalyzer::detect_headings(&stats, lines);
         assert!(result[1].is_heading, "the size makes it a heading");
+    }
+
+    #[test]
+    fn an_enclosed_number_divided_by_another_is_not_a_bullet() {
+        assert!(detect_list_marker("❶-1. Two-way encryption").is_none());
+        assert!(detect_list_marker("①-2 Scope").is_none());
+        assert!(detect_list_marker("❶ Encryption").is_some());
+        assert!(detect_list_marker("① - 2 parts").is_some());
     }
 
     #[test]

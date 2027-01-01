@@ -27,6 +27,7 @@
 - **Tables between two long rules of a page are tables of their own.** The rules were taken for one table that held them all, with columns
   that fit none.
 - **A label standing on a box is not a table.** The corner beside the label, which nothing is drawn round, came out as an empty cell.
+- **`❶-1.` at the start of a line keeps its `❶`.** The enclosed number was taken for a bullet, which left `-1.`.
 
 ## 0.70.0 — 2027-01-02
 
