@@ -76,20 +76,14 @@ fn a_justified_runs_ink_ends_before_its_trailing_space() {
 fn justified_columns_with_a_gutter_narrower_than_the_last_space_are_two_columns() {
     let doc = unpdf::parse_bytes(&two_columns()).expect("parses");
     let text = doc.plain_text();
-    let last_left = text
-        .find(&format!("l{LINES:02}c"))
-        .expect("left column text");
-    let first_right = text.find("r01a").expect("right column text");
-    assert!(
-        last_left < first_right,
-        "the left column is read before the right one:\n{text}"
-    );
-    for line in text.lines() {
-        assert!(
-            !(line.contains('l') && line.contains('r')),
-            "a line joins the two columns across the gutter: {line:?}\n{text}"
-        );
-    }
+    // Every word of the left column in its order, then every word of the right one. The text goes on
+    // over the foot of the left column, so the two may be one paragraph.
+    let column = |side: char| {
+        (1..=LINES).flat_map(move |n| ['a', 'b', 'c'].map(|word| format!("{side}{n:02}{word}")))
+    };
+    let expected: Vec<String> = column('l').chain(column('r')).collect();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    assert_eq!(words, expected);
 }
 
 /// `51 – 99 staff` broken after `51`: the next line opens with the en dash, and it is the same
