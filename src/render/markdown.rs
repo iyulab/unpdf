@@ -76,8 +76,15 @@ impl MarkdownRenderer {
         for page in &doc.pages {
             if self.options.page_selection.includes(page.number) {
                 let seam = previous.and_then(|p| self.options.seam(p, page));
+                let marked = self.options.page_markers != PageMarkerStyle::None;
                 if let Some(seam) = &seam {
                     seam.close(&mut output);
+                } else if previous
+                    .and_then(|p| p.elements.last())
+                    .is_some_and(|last| super::syntax::list_ends_with_page(last, page, marked))
+                    && !output.ends_with("\n\n")
+                {
+                    output.push('\n');
                 }
                 let start = output.len();
                 self.render_page(&mut output, page);

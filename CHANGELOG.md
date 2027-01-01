@@ -31,6 +31,8 @@
   came out across the page; the headings of the cards came out as a table of two or three rows.
 - **Text set in the middle one of three ruled columns is text.** Where the columns beside it hold nothing they are its margins, not
   cells. A mark in one of them makes the columns a table again.
+- **A list that ends with its page is closed there in the whole document too.** 0.70.0 closed it only in the output written page by
+  page; in the other the line that opens the next page, a running head say, was still read as part of the last item.
 - **`❶-1.` at the start of a line keeps its `❶`.** The enclosed number was taken for a bullet, which left `-1.`.
 
 ## 0.70.0 — 2027-01-02

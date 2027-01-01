@@ -595,7 +595,9 @@ mod tests {
             };
             let mut blocks = BlockRenderer::new(options.clone());
             let paged: String = doc.pages.iter().map(|p| blocks.render_page(p)).collect();
+            let batch = crate::render::to_markdown(&doc, &options).unwrap();
             let whole = collect_content(StreamingRenderer::new(&doc, options).unwrap());
+            assert_eq!(batch.trim(), whole.trim(), "the whole document at once");
             (whole, paged)
         };
         let (whole, paged) = written(false, PageMarkerStyle::None);
