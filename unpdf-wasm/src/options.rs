@@ -115,7 +115,7 @@ impl RenderOptions {
 
     /// How a table with merged cells, which Markdown cannot express, is written: `"markdown"`
     /// (the default; a merged cell's text in the first position it covers), `"html"` (with
-    /// `rowspan` and `colspan`) or `"repeat"` (the text in every position it covers). Throws on
+    /// `rowspan` and `colspan`, and for a header of several rows too) or `"repeat"` (the text in every position it covers). Throws on
     /// another name.
     #[wasm_bindgen(js_name = withTableFallback)]
     pub fn with_table_fallback(mut self, fallback: &str) -> Result<RenderOptions, JsValue> {

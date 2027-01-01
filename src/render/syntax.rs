@@ -499,7 +499,9 @@ pub(super) fn render_table(table: &Table, options: &RenderOptions) -> String {
     if table.is_empty() {
         return String::new();
     }
-    if table.has_merged_cells() && options.table_fallback == TableFallback::Html {
+    // Markdown has neither merged cells nor a header of more than one row.
+    let beyond_markdown = table.has_merged_cells() || table.header_rows > 1;
+    if beyond_markdown && options.table_fallback == TableFallback::Html {
         render_table_html(table)
     } else {
         render_table_markdown(table, options)
@@ -1084,7 +1086,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_table_uses_html_only_for_merged_cells_with_html_fallback() {
+    fn the_html_fallback_writes_html_only_for_what_markdown_cannot_express() {
         let options = RenderOptions::default().with_table_fallback(TableFallback::Html);
 
         let mut plain = Table::new();
@@ -1098,6 +1100,17 @@ mod tests {
         merged.add_row(TableRow::new(vec![TableCell::text("Merged").colspan(2)]));
         let output = render_table(&merged, &options);
         assert!(output.contains("<table>") && output.contains("colspan=\"2\""));
+
+        let mut tiered = Table::with_header(2);
+        for row in [["Min.", "Max."], ["(mm)", "(mm)"], ["0.7", "0.8"]] {
+            tiered.add_row(TableRow::from_strings(row));
+        }
+        assert_eq!(
+            render_table(&tiered, &options),
+            "<table>\n<thead>\n<tr><th>Min.</th><th>Max.</th></tr>\n\
+             <tr><th>(mm)</th><th>(mm)</th></tr>\n</thead>\n\
+             <tbody>\n<tr><td>0.7</td><td>0.8</td></tr>\n</tbody>\n</table>\n\n"
+        );
     }
 
     /// A merged cell takes one position of its row and leaves the ones it covers empty: every

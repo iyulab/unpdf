@@ -66,7 +66,7 @@ with `UnpdfErrorKind.PageOutOfRange`.
 Markdown has no merged cells. With the default `TableFallback.Markdown` a merged cell's text is in
 the first position it covers and the positions it covers are empty, so a value spanning columns —
 a dimension spanning Min, Typ and Max — reads as the first of them. `TableFallback.Html` writes a
-table with merged cells as an HTML table that keeps `rowspan` and `colspan`; `ToJson` keeps them too.
+table with merged cells, or with a header of several rows, as an HTML table that keeps them; `ToJson` keeps them too.
 `TableFallback.Repeat` writes a Markdown table with a merged cell's text in every position it covers,
 so each row reads on its own -- for search indexes and retrieval chunks that take a row at a time.
 

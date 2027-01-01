@@ -540,10 +540,11 @@ let markdown = render::to_markdown(&doc, &options)?;
 
 A table with merged cells has three renderings. `TableFallback::Markdown` (the default) puts a
 merged cell's text in the first position it covers and leaves the positions it covers empty;
-`TableFallback::Html` writes an HTML table with `rowspan` and `colspan`; `TableFallback::Repeat`
+`TableFallback::Html` writes an HTML table with `rowspan` and `colspan` -- and does so too for a
+table with a header of several rows, of which Markdown has one; `TableFallback::Repeat`
 writes a Markdown table with the merged cell's text in every position it covers, so each row reads
-on its own -- for search indexes and retrieval chunks that take a row at a time. Tables without
-merged cells render the same either way.
+on its own -- for search indexes and retrieval chunks that take a row at a time. Other tables
+render the same either way.
 
 ### Working with Document Structure
 
@@ -1329,7 +1330,7 @@ Structured Markdown with preserved formatting:
 - **Headings**: Document headings (detected from font size/style) -> `#`, `##`, `###`
 - **Paragraphs**: Text blocks with proper spacing
 - **Lists**: Detected ordered and unordered lists
-- **Tables**: Markdown tables (with an HTML fallback for merged cells)
+- **Tables**: Markdown tables (with an HTML fallback for merged cells and headers of several rows)
 - **Inline styles**: Bold (`**`), italic (`*`)
 - **Hyperlinks**: URI annotations become links on covered text; internal PDF destinations stay text. Markdown and HTML activate HTTP(S), FTP, mailto, tel and ordinary relative targets; other URI targets stay in JSON and render as styled labels. A page's `link_annotations_incomplete` marks limited coverage: text and proven links remain unless annotation reading or indexing was incomplete.
 - **Images**: Reference-style image links

@@ -240,7 +240,8 @@ pub enum PageMarkerStyle {
     Comment,
 }
 
-/// How a table with merged cells is written: Markdown has no row or column spans.
+/// How a table that Markdown cannot express is written: it has no row or column spans, and no
+/// header of more than one row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableFallback {
     /// A Markdown table, every row as wide as the table: a merged cell's text is in the first
@@ -249,8 +250,8 @@ pub enum TableFallback {
     /// value in the first of them; [`TableFallback::Html`] keeps the spans, as the JSON does.
     #[default]
     Markdown,
-    /// An HTML table with `rowspan` and `colspan` for a table with merged cells; a table
-    /// without them stays a Markdown table.
+    /// An HTML table for a table with merged cells, which keep their `rowspan` and `colspan`, or
+    /// with a header of several rows, each in the `<thead>`; any other stays a Markdown table.
     Html,
     /// A Markdown table, every row as wide as the table, in which a merged cell's text is in
     /// every position it covers, across rows and columns. Each row then stands on its own --

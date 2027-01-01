@@ -8,7 +8,7 @@ using System.Text.Json;
 namespace Unpdf;
 
 /// <summary>
-/// How a table Markdown cannot express (merged cells) is written.
+/// How a table Markdown cannot express (merged cells, a header of several rows) is written.
 /// </summary>
 public enum TableFallback
 {
@@ -21,8 +21,8 @@ public enum TableFallback
     Markdown,
 
     /// <summary>
-    /// An HTML table that keeps rowspan and colspan, for a table with merged cells; a table
-    /// without them stays a Markdown table.
+    /// An HTML table for a table with merged cells, which keep their rowspan and colspan, or with
+    /// a header of several rows; any other stays a Markdown table.
     /// </summary>
     Html,
 
