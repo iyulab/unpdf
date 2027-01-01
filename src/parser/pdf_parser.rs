@@ -808,6 +808,34 @@ fn is_mostly_empty(table: &crate::model::Table) -> bool {
     !linked && !header_named && (filled as f32) < MIN_FILLED_CELLS * cells.len() as f32
 }
 
+/// Whether the rules of `table` are a box of running text with the width of its margins ruled off:
+/// all it holds is in one column, and the column on either side of that is blank in every row. A
+/// form's blank cells stand on one side of what they are filled in for.
+fn is_text_between_margins(table: &crate::model::Table) -> bool {
+    /// The shortest text that is a line and not a value, in characters.
+    const LINE_OF_TEXT: usize = 30;
+
+    let mut filled = table.rows.iter().flat_map(|row| {
+        let cells = row.cells.iter().enumerate();
+        cells.filter(|(_, cell)| !cell.is_empty())
+    });
+    let Some((column, first)) = filled.next() else {
+        return false;
+    };
+    let is_line = |cell: &crate::model::TableCell| {
+        cell.colspan == 1 && cell.plain_text().chars().count() >= LINE_OF_TEXT
+    };
+    let (mut cells, mut lines) = (1usize, usize::from(is_line(first)));
+    for (at, cell) in filled {
+        if at != column {
+            return false;
+        }
+        cells += 1;
+        lines += usize::from(is_line(cell));
+    }
+    table.rows.len() > 1 && column > 0 && column + 1 < table.column_count() && lines * 2 > cells
+}
+
 /// Whether the rules of `table` hold a program listing and not a table: the text in it, `held`, is
 /// all in a fixed-pitch face and all in one of its columns.
 fn is_boxed_listing<'a>(
@@ -1381,6 +1409,7 @@ fn blocks_of_page(
             if is_mostly_empty(&table)
                 || !named && as_drawn.as_ref().is_some_and(is_mostly_empty)
                 || super::lattice::is_label_on_a_box(grid, &table)
+                || is_text_between_margins(&table)
             {
                 log::debug!(
                     "Ruled grid at y={} holds hardly any cell of text -- left to the page's text",

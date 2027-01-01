@@ -75,3 +75,31 @@ fn a_blank_cell_ruled_round_beside_a_label_stays_a_cell() {
     ));
     assert!(md.contains("| Example |"), "a form's row: {md}");
 }
+
+/// Three columns ruled round two rows, the text in the middle one; `beside` goes in the last.
+fn text_between_ruled_margins(beside: &str) -> String {
+    format!(
+        "0.5 w 50 330 m 350 330 l S 50 290 m 350 290 l S 50 250 m 350 250 l S \
+         50 250 m 50 330 l S 75 250 m 75 330 l S 310 250 m 310 330 l S 350 250 m 350 330 l S \
+         BT /F1 9 Tf 79 312 Td (May a record be shared after that day?) Tj ET \
+         BT /F1 9 Tf 79 272 Td 12 TL (It may, where the one it tells of has) Tj T* \
+         (been asked, and has said that it may.) Tj ET {beside}"
+    )
+}
+
+#[test]
+fn text_between_two_ruled_margins_is_not_a_table() {
+    let md = markdown(&text_between_ruled_margins(""));
+    assert!(!md.contains('|'), "no table: {md}");
+    let (asked, told) = (md.find("May a record"), md.find("It may, where"));
+    assert!(asked.is_some() && asked < told, "in order: {md}");
+    assert!(md.contains("said that it may."), "all of the text: {md}");
+}
+
+#[test]
+fn a_mark_in_a_margin_makes_it_a_column() {
+    let md = markdown(&text_between_ruled_margins(
+        "BT /F1 9 Tf 322 312 Td (Yes) Tj ET",
+    ));
+    assert!(md.contains("| Yes |"), "a table: {md}");
+}

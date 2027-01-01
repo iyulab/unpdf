@@ -29,6 +29,8 @@
 - **A label standing on a box is not a table.** The corner beside the label, which nothing is drawn round, came out as an empty cell.
 - **Cards side by side under a title are read card by card.** A title close over the cards hid the space between them, and their lines
   came out across the page; the headings of the cards came out as a table of two or three rows.
+- **Text set in the middle one of three ruled columns is text.** Where the columns beside it hold nothing they are its margins, not
+  cells. A mark in one of them makes the columns a table again.
 - **`❶-1.` at the start of a line keeps its `❶`.** The enclosed number was taken for a bullet, which left `-1.`.
 
 ## 0.70.0 — 2027-01-02
