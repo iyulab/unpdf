@@ -195,8 +195,13 @@ fn names_from(at: &Positions, first: usize) -> usize {
         header = header.max(deepest);
     }
     // The rows that have words in the columns that hold figures from there on. Rows that each
-    // begin with a name and a colon are entries, whatever they hold.
+    // begin with a name and a colon are entries, whatever they hold; so is a row that has the
+    // number of a line before its words, and one with a word that a row below has too.
     let is_entry = |r: usize| at.text(r, 0).ends_with(':');
+    let is_numbered = |r: usize| is_value(at.text(r, 0)) && !name_columns(at.texts(r));
+    let recurs_from = |k: usize, text: &str| {
+        (first + k..first + rows).any(|r| at.texts(r).any(|below| below == text))
+    };
     let over_figures = (header + 1..=MAX_ROWS.min(rows / 2)).rev().find(|&k| {
         let figures: Vec<usize> = (1..at.width)
             .filter(|&c| {
@@ -216,7 +221,11 @@ fn names_from(at: &Positions, first: usize) -> usize {
                     .map(|&c| at.text(r, c))
                     .filter(|t| !t.is_empty())
                     .collect();
-                !over.is_empty() && !over.iter().any(|t| is_value(t) || stands_for_a_value(t))
+                !over.is_empty()
+                    && !is_numbered(r)
+                    && !over
+                        .iter()
+                        .any(|t| is_value(t) || stands_for_a_value(t) || recurs_from(k, t))
             })
     });
     over_figures.unwrap_or(header)
@@ -458,6 +467,30 @@ mod tests {
             &["$200,000", "$11.00", "$19.00", "$24.00", "$29.00"],
         ]);
         assert_eq!(header_rows(&t), 2);
+    }
+
+    #[test]
+    fn a_first_entry_without_figures_is_not_in_the_header() {
+        // A word stands where the rows below have a number, and further down again.
+        let t = table(&[
+            &["Form", "Number", "File"],
+            &["Auto policy", "standard", "standard"],
+            &["Driver exclusion", "515A", "standard"],
+            &["Rental", "523C", "standard"],
+            &["Towing", "524A", "standard"],
+            &["Misrepresentation", "77", "107794"],
+        ]);
+        assert_eq!(header_rows(&t), 1);
+        // The lines are numbered from the first one on, and a year is not taken for a figure.
+        let t = table(&[
+            &["Line", "Type of data", "Most recent year"],
+            &["(0)", "Calendar year", "2015"],
+            &["(1)", "Claims outstanding", "5"],
+            &["(2)", "Claims during the year", "8"],
+            &["(3)", "Claims closed", "6"],
+            &["(4)", "Unearned premiums", "$215,444"],
+        ]);
+        assert_eq!(header_rows(&t), 1);
     }
 
     #[test]
