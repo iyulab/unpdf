@@ -683,8 +683,56 @@ pub(crate) fn build_table(grid: &LatticeGrid, spans: &[TextSpan]) -> Option<(Tab
             .map(|i| grid.col_bounds[i + 1] - grid.col_bounds[i])
             .collect(),
     );
+    // No rule was drawn between the lines of such a grid, nor between its columns.
+    if grid.rules.is_empty() {
+        let joined = with_rows_joined(grid, &cell_spans, usize::from(table.header_rows));
+        if joined.row_bounds.len() < grid.row_bounds.len() {
+            return build_table(&joined, spans);
+        }
+        super::table_detector::drop_blank_columns(&mut table);
+    }
 
     Some((table, consumed))
+}
+
+/// `grid`, a row of which is a line of text, with the lines of a name in its `header` joined
+/// ([`header_tiers`](super::table_detector::header_tiers)) and its lines of spaces left out.
+fn with_rows_joined(
+    grid: &LatticeGrid,
+    cell_spans: &[Vec<Vec<TextSpan>>],
+    header: usize,
+) -> LatticeGrid {
+    let filled: Vec<usize> = (0..cell_spans.len())
+        .filter(|&r| cell_spans[r].iter().any(|cell| !cell.is_empty()))
+        .collect();
+    let header = filled.iter().filter(|&&r| r < header).count();
+    let lines: Vec<super::table_detector::TableRowData> = filled
+        .iter()
+        .map(|&r| {
+            let mut spans: Vec<TextSpan> = cell_spans[r].iter().flatten().cloned().collect();
+            spans.sort_by(|a, b| a.x.total_cmp(&b.x));
+            super::table_detector::TableRowData {
+                y: spans.iter().map(|s| s.y).sum::<f32>() / spans.len() as f32,
+                spans,
+                sources: Vec::new(),
+            }
+        })
+        .collect();
+    let contents: Vec<Vec<Vec<TextSpan>>> = filled.iter().map(|&r| cell_spans[r].clone()).collect();
+    let mut starts: Vec<usize> = filled.clone();
+    if header > 1 && header < filled.len() {
+        let tiers = super::table_detector::header_tiers(&lines, header, &contents);
+        starts = tiers.iter().map(|tier| filled[tier.start]).collect();
+        starts.extend(&filled[header..]);
+    }
+    // The first row keeps the top of the grid; what a row left out took goes to the one before.
+    let mut row_bounds = vec![grid.row_bounds[0]];
+    row_bounds.extend(starts.iter().skip(1).map(|&r| grid.row_bounds[r]));
+    row_bounds.extend(grid.row_bounds.last());
+    LatticeGrid {
+        row_bounds,
+        ..grid.clone()
+    }
 }
 
 /// Whether the text of two positions side by side, `left` and `right` of the boundary at `x`,
@@ -1019,6 +1067,7 @@ pub(crate) fn with_unruled_columns(grid: &LatticeGrid, spans: &[TextSpan]) -> La
     if grid.column_count() < 2 && preformatted * 2 > inside.len() {
         return grid.clone();
     }
+    let grid = &without_slivers(grid, &inside);
     let mut col_bounds = vec![grid.left_x];
     for c in 0..grid.column_count() {
         let column: Vec<TextSpan> = inside
@@ -1032,6 +1081,35 @@ pub(crate) fn with_unruled_columns(grid: &LatticeGrid, spans: &[TextSpan]) -> La
             .collect();
         col_bounds.extend(columns_of_figures(&lines));
         col_bounds.push(grid.col_bounds[c + 1]);
+    }
+    LatticeGrid {
+        col_bounds,
+        ..grid.clone()
+    }
+}
+
+/// `grid` without its columns too narrow for a word that no text starts in: a frame drawn as two
+/// boxes, one a little wider than the other, leaves such a strip between their edges.
+fn without_slivers(grid: &LatticeGrid, inside: &[TextSpan]) -> LatticeGrid {
+    /// The widest strip, in ems of the text.
+    const SLIVER_EM: f32 = 1.5;
+    let mut sizes: Vec<f32> = inside.iter().map(|s| s.font_size).collect();
+    sizes.sort_by(f32::total_cmp);
+    let Some(&size) = sizes.get(sizes.len() / 2) else {
+        return grid.clone();
+    };
+    let mut col_bounds = grid.col_bounds.clone();
+    for c in (0..grid.column_count()).rev() {
+        let (left, right) = (grid.col_bounds[c], grid.col_bounds[c + 1]);
+        let blank = || {
+            inside
+                .iter()
+                .all(|s| bin_index(&grid.col_bounds, s.x) != Some(c))
+        };
+        if col_bounds.len() > 2 && right - left < size * SLIVER_EM && blank() {
+            // The outer edge of the grid stays.
+            col_bounds.remove(c.max(1));
+        }
     }
     LatticeGrid {
         col_bounds,
@@ -2645,6 +2723,65 @@ mod tests {
         assert_eq!(found.len(), 5, "{found:?}");
         assert!(found[2] > 180.0 && found[2] < 222.0, "{found:?}");
         assert!(found[3] > 245.0 && found[3] < 280.0, "{found:?}");
+    }
+
+    /// Between rules drawn across alone, a row is a line of text, and a name over two lines is one.
+    #[test]
+    fn a_wrapped_name_over_lines_without_rules_is_one_row() {
+        let at = |text: &str, x: f32, y: f32| {
+            let mut span = TextSpan::new(text.to_string(), x, y, 8.0, "Body".to_string());
+            span.width = text.len() as f32 * 4.0;
+            span
+        };
+        let mut spans = vec![
+            at("Slope", 5.0, 90.0),
+            at("Length", 105.0, 90.0),
+            at("(%)", 5.0, 81.0),
+            at("(ft)", 105.0, 81.0),
+        ];
+        let mut row_bounds = vec![100.0, 85.0];
+        for i in 0..4 {
+            let y = 64.0 - 16.0 * i as f32;
+            spans.extend([at("12", 5.0, y), at("400", 105.0, y)]);
+            row_bounds.push(y + 11.0);
+        }
+        row_bounds.push(5.0);
+        let grid = LatticeGrid {
+            top_y: 100.0,
+            bottom_y: 5.0,
+            left_x: 0.0,
+            right_x: 200.0,
+            row_bounds,
+            col_bounds: vec![0.0, 100.0, 200.0],
+            rules: Vec::new(),
+        };
+        let (table, consumed) = build_table(&grid, &spans).unwrap();
+        let names: Vec<String> = table.rows[0].cells.iter().map(|c| c.plain_text()).collect();
+        assert_eq!(names, ["Slope (%)", "Length (ft)"]);
+        assert_eq!((table.rows.len(), consumed.len()), (5, spans.len()));
+    }
+
+    /// The strip between the edges of two boxes is no column; an empty column of a form is.
+    #[test]
+    fn a_strip_too_narrow_for_a_word_is_no_column() {
+        let columns = |last: f32| {
+            let grid = LatticeGrid {
+                top_y: 100.0,
+                bottom_y: 0.0,
+                left_x: 0.0,
+                right_x: last,
+                row_bounds: vec![100.0, 50.0, 0.0],
+                col_bounds: vec![0.0, 100.0, 200.0, last],
+                rules: Vec::new(),
+            };
+            let at = |x: f32, y: f32| {
+                TextSpan::new("Skills".to_string(), x, y, 10.0, "Body".to_string())
+            };
+            let spans = [at(5.0, 70.0), at(105.0, 70.0), at(5.0, 20.0)];
+            with_unruled_columns(&grid, &spans).col_bounds
+        };
+        assert_eq!(columns(211.0), [0.0, 100.0, 211.0]);
+        assert_eq!(columns(260.0), [0.0, 100.0, 200.0, 260.0]);
     }
 
     /// Most lines of a data sheet have one limit, which the names say is which.

@@ -1185,13 +1185,20 @@ impl TableDetector {
         // Store column widths for reference
         let columns = &detected.columns;
 
+        // A line of spaces is no row.
+        let rows: Vec<TableRowData> = detected
+            .rows
+            .iter()
+            .filter(|row| row.spans.iter().any(|s| !s.text.trim().is_empty()))
+            .cloned()
+            .collect();
+
         // Each span by the column it starts in first — unless it starts just short of the
         // next column's boundary, within a font size of it, and most of it lies past the
         // boundary (a header over a column of figures set flush right starts in the channel
         // before them) — so every column's text is known.
         let mut column_text = ColumnText::new(columns.len());
-        let placed: Vec<Vec<(usize, usize)>> = detected
-            .rows
+        let placed: Vec<Vec<(usize, usize)>> = rows
             .iter()
             .enumerate()
             .map(|(row_idx, row_data)| {
@@ -1219,8 +1226,8 @@ impl TableDetector {
             })
             .collect();
 
-        let mut contents: Vec<Vec<Vec<TextSpan>>> = Vec::with_capacity(detected.rows.len());
-        for (row_idx, row_data) in detected.rows.iter().enumerate() {
+        let mut contents: Vec<Vec<Vec<TextSpan>>> = Vec::with_capacity(rows.len());
+        for (row_idx, row_data) in rows.iter().enumerate() {
             // Create a cell content vector for each column
             let mut cell_contents: Vec<Vec<TextSpan>> = vec![Vec::new(); columns.len()];
 
@@ -1259,10 +1266,22 @@ impl TableDetector {
         }
         super::table_header::mark(&mut table);
         let header = usize::from(table.header_rows);
-        if header > 1 && are_lines_of_one_row(&detected.rows, header, &contents) {
+        if header > 1 && are_lines_of_one_row(&rows[..header], &contents[header..]) {
             table.rows.splice(..header, [row_of(&contents[..header])]);
             table.header_rows = 1;
             table.rows[0].is_header = true;
+        } else if header > 1 {
+            let tiers = header_tiers(&rows, header, &contents);
+            if tiers.len() < header {
+                let named = tiers.iter().map(|tier| {
+                    let mut row = row_of(&contents[tier.clone()]);
+                    row.is_header = true;
+                    row
+                });
+                let named: Vec<TableRow> = named.collect();
+                table.rows.splice(..header, named);
+                table.header_rows = tiers.len() as u8;
+            }
         }
 
         // Calculate column widths
@@ -1276,6 +1295,7 @@ impl TableDetector {
             })
             .collect();
         table.column_widths = Some(widths);
+        drop_blank_columns(&mut table);
 
         table
     }
@@ -3020,18 +3040,14 @@ fn runs_ending(row: &TableRowData, end_of: impl Fn(&TextSpan) -> f32) -> Vec<Run
     runs
 }
 
-/// Whether the first `header` rows of a table are the lines of one: names of columns too long for
+/// Whether the rows of `header` over a table's `body` are the lines of one: names of columns too long for
 /// one line, which stand a line's pitch apart, each over its own column. The name of a group of
 /// columns stands over several, and is a row of its own.
-fn are_lines_of_one_row(
-    rows: &[TableRowData],
-    header: usize,
-    contents: &[Vec<Vec<TextSpan>>],
-) -> bool {
+fn are_lines_of_one_row(header: &[TableRowData], body: &[Vec<Vec<TextSpan>>]) -> bool {
     // The furthest the lines of a name stand apart, in ems.
     const PITCH_EM: f32 = 1.6;
 
-    let close = rows[..header].windows(2).all(|pair| {
+    let close = header.windows(2).all(|pair| {
         let size = pair[0]
             .spans
             .iter()
@@ -3043,11 +3059,10 @@ fn are_lines_of_one_row(
         return false;
     }
     // Where the entries of each column lie.
-    let columns = contents.first().map_or(0, Vec::len);
+    let columns = body.first().map_or(0, Vec::len);
     let extents: Vec<(f32, f32)> = (0..columns)
         .map(|c| {
-            contents[header..]
-                .iter()
+            body.iter()
                 .flat_map(|row| &row[c])
                 .filter(|s| !s.text.trim().is_empty())
                 .map(TextSpan::ink_extent)
@@ -3056,7 +3071,7 @@ fn are_lines_of_one_row(
                 })
         })
         .collect();
-    let lines: Vec<Vec<Run>> = rows[..header].iter().map(runs_of).collect();
+    let lines: Vec<Vec<Run>> = header.iter().map(runs_of).collect();
     let under = |run: &Run, extents: &mut dyn Iterator<Item = (f32, f32)>| {
         extents
             .filter(|&(left, right)| run.left < right && run.right > left)
@@ -3070,6 +3085,63 @@ fn are_lines_of_one_row(
                     .all(|below| under(run, &mut below.iter().map(|b| (b.left, b.right))) <= 1)
         })
     })
+}
+
+/// Drop the columns of `table` that nothing stands in, a name neither: places where the text of
+/// other columns lined up. None of its cells may be merged.
+pub(super) fn drop_blank_columns(table: &mut Table) {
+    let filled: Vec<bool> = (0..table.column_count())
+        .map(|c| {
+            table.rows.iter().any(|row| {
+                row.cells
+                    .get(c)
+                    .is_some_and(|cell| !cell.plain_text().trim().is_empty())
+            })
+        })
+        .collect();
+    if !filled.contains(&false) || !filled.contains(&true) {
+        return;
+    }
+    for row in &mut table.rows {
+        let mut kept = filled.iter();
+        row.cells.retain(|_| *kept.next().unwrap_or(&true));
+    }
+    if let Some(widths) = &mut table.column_widths {
+        let mut kept = filled.iter();
+        widths.retain(|_| *kept.next().unwrap_or(&true));
+    }
+}
+
+/// The rows of a table's header, each as the range of its lines among the first `header` of
+/// `rows`: the names of groups of columns and the names of the columns under them may each take two
+/// lines or three. The lines of one row stand closer together than the table's rows do, and than
+/// the row after them; where the table is set as tight as a wrapped name, each line is a row.
+pub(super) fn header_tiers(
+    rows: &[TableRowData],
+    header: usize,
+    contents: &[Vec<Vec<TextSpan>>],
+) -> Vec<std::ops::Range<usize>> {
+    /// How close the lines of a name stand, against the rows of the table.
+    const TIGHT: f32 = 0.75;
+    let step = |i: usize| rows[i].y - rows[i + 1].y;
+    let mut steps: Vec<f32> = (header..rows.len().saturating_sub(1)).map(step).collect();
+    steps.sort_by(f32::total_cmp);
+    let pitch = steps.get(steps.len() / 2).copied().unwrap_or(0.0);
+    let mut tiers: Vec<std::ops::Range<usize>> = Vec::new();
+    for i in 0..header {
+        match tiers.last_mut() {
+            Some(tier) if step(i - 1) <= pitch * TIGHT => tier.end = i + 1,
+            _ => tiers.push(i..i + 1),
+        }
+    }
+    let joined = |tier: &std::ops::Range<usize>| {
+        tier.len() == 1 || are_lines_of_one_row(&rows[tier.clone()], &contents[header..])
+    };
+    if tiers.iter().all(joined) {
+        tiers
+    } else {
+        (0..header).map(|i| i..i + 1).collect()
+    }
 }
 
 /// Whether a cell holds a figure and nothing else: digits with their separators, sign, currency
@@ -3814,6 +3886,61 @@ mod tests {
         assert_eq!(rows.len(), 1);
         let words: Vec<&str> = rows[0].spans.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(words, ["Fifth", "day", "a", "syndrome"]);
+    }
+
+    /// Names of groups and names of columns, each over two lines, are two rows; a column nothing
+    /// stands in, and a line of spaces, are none.
+    #[test]
+    fn a_header_of_wrapped_names_has_a_row_for_each_tier() {
+        let row = |y: f32, cells: &[(f32, &str)]| TableRowData {
+            y,
+            spans: cells
+                .iter()
+                .map(|&(x, text)| {
+                    let mut span = TextSpan::new(text.to_string(), x, y, 8.0, "Body".to_string());
+                    span.width = text.len() as f32 * 4.0;
+                    span
+                })
+                .collect(),
+            sources: Vec::new(),
+        };
+        let model = |pitch: f32| {
+            let mut rows = vec![
+                row(700.0, &[(132.0, "Contour"), (214.0, "Contour Strip")]),
+                row(691.0, &[(132.0, "Farming"), (214.0, "Cropping")]),
+                row(683.0, &[(60.0, " ")]),
+                row(
+                    675.0,
+                    &[(60.0, "Slope"), (132.0, "Length"), (214.0, "Width")],
+                ),
+                row(666.0, &[(60.0, "(%)"), (132.0, "(ft)"), (214.0, "(ft)")]),
+            ];
+            rows.extend((1..6).map(|i| {
+                let y = 666.0 - pitch * i as f32;
+                row(y, &[(60.0, "12"), (132.0, "400"), (214.0, "130")])
+            }));
+            TableDetector::new().to_table_model(&DetectedTable {
+                top_y: 708.0,
+                bottom_y: 500.0,
+                left_x: 60.0,
+                right_x: 300.0,
+                columns: vec![60.0, 132.0, 180.0, 214.0],
+                rows,
+                confidence: 1.0,
+            })
+        };
+        let text = |table: &Table, r: usize| -> Vec<String> {
+            let cells = table.rows[r].cells.iter();
+            cells.map(|c| c.plain_text().trim().to_string()).collect()
+        };
+        let open = model(16.0);
+        assert_eq!(
+            text(&open, 0),
+            ["", "Contour Farming", "Contour Strip Cropping"]
+        );
+        assert_eq!(text(&open, 1), ["Slope (%)", "Length (ft)", "Width (ft)"]);
+        assert_eq!((open.header_rows, open.rows.len()), (2, 7));
+        assert_eq!(model(9.0).rows.len(), 9);
     }
 
     /// Smaller text in the next column, on a baseline a little above, is running
