@@ -991,12 +991,14 @@ pub(super) fn is_plain_title(
             .all(|s| (s.font_size - size).abs() < 0.3)
     };
     let right = line.ink_right();
-    // It starts where the text does, or is centred over it with room at both ends.
+    // It starts where the text does, or is centred over it with room at both ends. The name of an
+    // author is centred over the abstract too, but under lines that are centred as it is.
     let is_body = |l: &LineSetting| {
         let centred = || {
             let off = (l.left + l.right - line.x - right) / 2.0;
             off.abs() <= size * 0.5
                 && line.x - l.left >= size * 2.0
+                && text_above.is_none_or(|above| (above.left - l.left).abs() <= size)
                 && l.right - l.left >= body_size * RUNNING_LINE_EM
         };
         (l.size - body_size).abs() < 0.3
