@@ -1972,14 +1972,15 @@ impl<'a> LayoutAnalyzer<'a> {
                 self.folios
                     .count_on(folio, page_num, count, enough, |p| self.read_folios(p))
             };
+            // A number that only the page's own place speaks for is not confirmed by another page.
             let numbering = Numbering {
-                page: page_num,
+                page: (!self.keep_unconfirmed_page_numbers).then_some(page_num),
                 count_on: &count_on,
             };
             // What a document of one page is held to when its numbers are to be confirmed: pages
             // that confirm none.
             let unconfirmed = Numbering {
-                page: u32::MAX,
+                page: None,
                 count_on: &|_, _| false,
             };
             let numbering = match count {
@@ -4113,7 +4114,8 @@ impl Omitted {
 
 /// How the pages near a page of more than one are numbered.
 struct Numbering<'a> {
-    page: u32,
+    /// The page's place in the document, where that alone makes a number its page number.
+    page: Option<u32>,
     /// Whether so many of the pages near it hold a number that counts on to this one.
     count_on: &'a dyn Fn(Folio, usize) -> bool,
 }
@@ -4342,8 +4344,8 @@ fn is_body_line(spans: &[TextSpan], i: usize, beside: &[usize]) -> bool {
 /// numbers, and count them among the figures of tables' `rows`.
 ///
 /// `Total  1740` is set as `Annual Report  17` is, and one page does not tell the value from the
-/// page number. The pages of a document do: its page number is the page's place in the document,
-/// or counts on from the pages near it. A document of one page has its own lines alone to go by:
+/// page number. The pages of a document do: its page number is the page's place in the document
+/// (unless only other pages are to confirm it), or counts on from the pages near it. A document of one page has its own lines alone to go by:
 /// a line at its foot set as the two over it are, and as far from them as they are from each
 /// other, is one more of them. A number without a word on its line says nothing else than a page number
 /// would, and is one by its place.
@@ -4375,7 +4377,10 @@ fn keep_values(
                     place: Place::Up(place_on_page(&spans[i], page_box)),
                 });
                 !folio.is_some_and(|f: Folio| {
-                    f.value == u64::from(numbering.page) || (numbering.count_on)(f, 1)
+                    numbering
+                        .page
+                        .is_some_and(|page| f.value == u64::from(page))
+                        || (numbering.count_on)(f, 1)
                 })
             }
         };

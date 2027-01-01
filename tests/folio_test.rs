@@ -637,3 +637,25 @@ fn a_total_on_the_only_page_is_kept_where_it_is_set_as_the_body_is_or_asked_for(
     // A number that stands alone says nothing else than a page number would.
     assert!(!read(&at(300, 30, 11, "1740"), true));
 }
+
+/// The value of a page's last line may be the page's place in the document. Where numbers that no
+/// other page confirms are kept, only the numbers of the pages near it make it a page number.
+#[test]
+fn a_value_equal_to_the_place_of_its_page_is_kept() {
+    let sum = at(72, 60, 11, "Total") + &at(500, 60, 11, "2");
+    let numbered = |n: u32| at(72, 60, 11, "Annual Report") + &at(500, 60, 11, &n.to_string());
+    let left_out = |contents: &[String]| {
+        let options = unpdf::ParseOptions::new().with_unconfirmed_page_numbers(true);
+        let doc = unpdf::parse_bytes_with_options(&pages_pdf(contents), options).expect("parses");
+        let pages = doc.pages.iter();
+        pages
+            .map(|p| p.omitted_page_numbers.len())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        left_out(&[BODY.to_string(), format!("{BODY}{sum}")]),
+        [0, 0]
+    );
+    let pages: Vec<String> = (1..=3).map(|n| format!("{BODY}{}", numbered(n))).collect();
+    assert_eq!(left_out(&pages), [1, 1, 1]);
+}
