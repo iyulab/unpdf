@@ -89,8 +89,10 @@ pub(super) fn detect(
             continue;
         }
         // Nor does what is set at both ends of its line, as the head of a page is, or the name of
-        // a table or a figure, which says what stands beside it and opens no text.
-        if is_spread_out(line) || in_a_caption[i] {
+        // a table or a figure, which says what stands beside it and opens no text. The second line
+        // of an entry of the contents, its page number at the far end, goes on with the first.
+        let goes_on = i > 0 && wraps_into(&texts[i - 1], ys[i - 1], &texts[i], ys[i], sizes[i]);
+        if is_spread_out(line) && !goes_on || in_a_caption[i] {
             continue;
         }
 

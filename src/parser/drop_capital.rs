@@ -123,7 +123,7 @@ fn lines_beside(spans: &[TextSpan], at: usize) -> Option<(Vec<usize>, bool)> {
     let indent = spans[first].x - edge;
     let goes_on = spans[first].text.starts_with(char::is_alphabetic);
     (even && stands_on_the_last && goes_on && indent.abs() <= size * EDGE_EM)
-        .then(|| (lines, indent >= size * WORD_SPACE_EM))
+        .then_some((lines, indent >= size * WORD_SPACE_EM))
 }
 
 #[cfg(test)]
