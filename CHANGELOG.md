@@ -20,6 +20,12 @@
 - **A table set sideways on an upright page is read the way it runs.** A table too wide for the page, turned a quarter by its text
   matrix while the page keeps `/Rotate 0`, came out in pieces with its rows for columns. Such text is now read from the page turned to
   stand it upright, with its rules, and put where it stands on the page. Labels of a chart and notes in a margin stay as they were.
+- **A table ruled across whose rows are figures is a table where its header names the columns.** With few words in its rows it was
+  taken for the values of a chart, and read down its columns.
+- **A table ruled across is written once.** Groups of its rows ruled off one by one, and the columns under a header that spans some of
+  them, came out a second time as tables of their own.
+- **Tables between two long rules of a page are tables of their own.** The rules were taken for one table that held them all, with columns
+  that fit none.
 
 ## 0.70.0 — 2027-01-02
 

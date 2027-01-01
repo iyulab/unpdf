@@ -256,8 +256,55 @@ pub(crate) fn grids(
             i = j + 1;
         }
     }
+    let mut out = without_inner_grids(out);
     out.sort_by(|a, b| b.top_y.total_cmp(&a.top_y));
     out
+}
+
+/// The grids without those that are not tables where several share a place. The rule under a header
+/// that spans some of a table's columns makes a stack of its own with a rule drawn in pieces under
+/// the table, or under a later one: a grid narrower than the one it stands in, and what it holds is
+/// the wider table's. A grid that holds several with more columns than its own is no table either:
+/// its rules are those of the page, and its columns fit none of the tables in it. Groups of a
+/// table's rows, each ruled off, have the table's columns.
+fn without_inner_grids(grids: Vec<LatticeGrid>) -> Vec<LatticeGrid> {
+    let tolerance = super::lattice::LatticeConfig::default().cluster_tolerance;
+    let width = |g: &LatticeGrid| g.right_x - g.left_x;
+    let height = |g: &LatticeGrid| g.top_y - g.bottom_y;
+    let as_wide = |k: &LatticeGrid, g: &LatticeGrid| {
+        k.left_x <= g.left_x + tolerance && k.right_x >= g.right_x - tolerance
+    };
+    let holds = |k: &LatticeGrid, g: &LatticeGrid| {
+        k != g
+            && as_wide(k, g)
+            && k.top_y >= g.top_y - tolerance
+            && k.bottom_y <= g.bottom_y + tolerance
+    };
+    let holds_several = |k: &LatticeGrid| {
+        let inner: Vec<&LatticeGrid> = grids
+            .iter()
+            .filter(|g| holds(k, g) && g.column_count() > k.column_count())
+            .collect();
+        inner.iter().any(|a| {
+            inner
+                .iter()
+                .any(|b| a.bottom_y >= b.top_y - tolerance || a.right_x <= b.left_x + tolerance)
+        })
+    };
+    let tables: Vec<&LatticeGrid> = grids.iter().filter(|k| !holds_several(k)).collect();
+    let under_a_spanning_name = |g: &LatticeGrid| {
+        tables.iter().any(|k| {
+            let shared = k.top_y.min(g.top_y) - k.bottom_y.max(g.bottom_y);
+            as_wide(k, g)
+                && width(k) > width(g) + 2.0 * tolerance
+                && shared * 2.0 > height(k).min(height(g))
+        })
+    };
+    tables
+        .iter()
+        .filter(|g| !under_a_spanning_name(g))
+        .map(|g| (*g).clone())
+        .collect()
 }
 
 /// Whether a row is a table's caption — one run of text that begins `Table 4.`, `Figure S2:`
@@ -655,8 +702,9 @@ fn worksheet_gaps(rows: &[&TableRowData], min_gap: f32) -> Vec<(f32, f32)> {
 }
 
 /// Whether rows that line up in columns are a table rather than a chart drawn between rules:
-/// most rows have text on both sides of some column gap, and most carry words — a chart's
-/// data labels are figures alone, its words (axis titles, the legend) sit outside the rules.
+/// most rows have text on both sides of some column gap, and most carry words or a header names
+/// the columns — a chart's data labels are figures alone, its words (axis titles, the legend) sit
+/// outside the rules.
 fn reads_as_table(rows: &[&TableRowData], gaps: &[(f32, f32)]) -> bool {
     let split = rows
         .iter()
@@ -675,8 +723,52 @@ fn reads_as_table(rows: &[&TableRowData], gaps: &[(f32, f32)]) -> bool {
         })
         .count();
     let worksheet = gaps.iter().any(|&gap| is_worksheet(rows, gap));
-    (split * 2 >= rows.len() || worksheet) && worded * 2 >= rows.len()
+    (split * 2 >= rows.len() || worksheet)
+        && (worded * 2 >= rows.len() || header_names_columns(rows, gaps))
 }
+
+/// Whether the rows above the first one of figures alone name the columns: words stand in most of
+/// them. Rows of figures under such a header are a table's, however few words they have.
+fn header_names_columns(rows: &[&TableRowData], gaps: &[(f32, f32)]) -> bool {
+    let worded = |s: &&TextSpan| s.text.chars().filter(|c| c.is_alphabetic()).count() >= 2;
+    let mut named = vec![false; gaps.len() + 1];
+    for row in rows
+        .iter()
+        .take_while(|r| r.spans.iter().any(|s| worded(&s)))
+    {
+        for span in row.spans.iter().filter(worded) {
+            let middle = span.x + span.width / 2.0;
+            named[gaps
+                .iter()
+                .take_while(|g| middle >= (g.0 + g.1) / 2.0)
+                .count()] = true;
+        }
+    }
+    let names = named.iter().filter(|&&n| n).count();
+    names >= MIN_NAMED_COLUMNS && names * 3 >= named.len() * 2 && !names_come_again(rows)
+}
+
+/// Whether a row that names the columns stands among `rows` twice: each time it opens a table of
+/// its own, and the rules over the first and under the last are not those of one.
+fn names_come_again(rows: &[&TableRowData]) -> bool {
+    let names: Vec<Vec<&str>> = rows
+        .iter()
+        .filter(|r| r.spans.len() >= MIN_NAMED_COLUMNS)
+        .map(|r| r.spans.iter().map(|s| s.text.trim()).collect())
+        .filter(|texts: &Vec<&str>| {
+            let worded = |t: &&&str| t.chars().any(char::is_alphabetic);
+            texts.iter().filter(worded).count() >= MIN_NAMED_COLUMNS
+        })
+        .collect();
+    names
+        .iter()
+        .enumerate()
+        .any(|(i, row)| names[i + 1..].contains(row))
+}
+
+/// The fewest columns a header names to show a table by itself: a title over a chart is one run
+/// of text, and a legend of two entries two.
+const MIN_NAMED_COLUMNS: usize = 3;
 
 /// A table to be filled in: a header row naming its columns, and rows under it that fill only
 /// the columns left of `gap` -- the rest is blank for the reader to write in. Only the header
@@ -1710,6 +1802,127 @@ mod tests {
             span("9", 250.0, 430.0),
         ];
         assert!(grids(&rule_stacks(&rules), &spans, &[]).is_empty());
+    }
+
+    /// Rows of figures, most of them without a word: what shows the table is its header. Without
+    /// one, they may be a chart's values.
+    #[test]
+    fn rows_of_figures_under_a_header_that_names_them_are_a_table() {
+        let rules = vec![
+            h(500.0, 100.0, 420.0),
+            h(484.0, 100.0, 420.0),
+            h(400.0, 100.0, 420.0),
+        ];
+        let columns = [105.0, 180.0, 260.0, 340.0];
+        let figures =
+            (0..5).flat_map(|row| columns.map(|x| span("1.25", x, 472.0 - row as f32 * 16.0)));
+        let mut spans: Vec<TextSpan> = figures.collect();
+        assert!(grids(&rule_stacks(&rules[1..]), &spans, &[]).is_empty());
+        for (x, name) in columns
+            .into_iter()
+            .zip(["Level", "Score", "Protein", "Total"])
+        {
+            spans.push(span(name, x, 488.0));
+        }
+        let grids = grids(&rule_stacks(&rules), &spans, &[]);
+        assert_eq!(grids.len(), 1, "{grids:?}");
+        assert_eq!((grids[0].row_count(), grids[0].column_count()), (6, 4));
+    }
+
+    /// Each time the names come again a table of its own begins.
+    #[test]
+    fn figures_under_names_that_come_again_are_not_one_table() {
+        let rules = vec![h(500.0, 100.0, 420.0), h(340.0, 100.0, 420.0)];
+        let columns = [105.0, 180.0, 260.0, 340.0];
+        let block = |top: f32| {
+            let names = columns
+                .into_iter()
+                .zip(["Date", "Score", "Protein", "Total"])
+                .map(move |(x, name)| span(name, x, top));
+            let figures = (1..5)
+                .flat_map(move |row| columns.map(|x| span("1.25", x, top - row as f32 * 14.0)));
+            names.chain(figures)
+        };
+        let one: Vec<TextSpan> = block(488.0).collect();
+        assert_eq!(grids(&rule_stacks(&rules), &one, &[]).len(), 1);
+        let two: Vec<TextSpan> = block(488.0).chain(block(414.0)).collect();
+        assert!(grids(&rule_stacks(&rules), &two, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_grid_that_holds_several_is_not_a_table() {
+        let grid = |top_y: f32, bottom_y: f32, left_x: f32, right_x: f32| LatticeGrid {
+            top_y,
+            bottom_y,
+            left_x,
+            right_x,
+            row_bounds: vec![top_y, bottom_y],
+            col_bounds: vec![left_x, right_x],
+            rules: Vec::new(),
+        };
+        let page = grid(700.0, 200.0, 50.0, 500.0);
+        let cut = |g: LatticeGrid| LatticeGrid {
+            col_bounds: vec![g.left_x, 250.0, g.right_x],
+            ..g
+        };
+        let (first, second) = (
+            cut(grid(600.0, 500.0, 100.0, 450.0)),
+            cut(grid(400.0, 300.0, 100.0, 450.0)),
+        );
+        assert_eq!(
+            without_inner_grids(vec![page.clone(), first.clone(), second.clone()]),
+            [first.clone(), second.clone()]
+        );
+        // Groups of the rows of one table, which has their columns.
+        let table = cut(page.clone());
+        assert_eq!(
+            without_inner_grids(vec![table.clone(), first.clone(), second]),
+            [table]
+        );
+        assert_eq!(
+            without_inner_grids(vec![first.clone(), page.clone()]),
+            [page]
+        );
+        // From the name over some columns of the first table down into the second.
+        let across = grid(580.0, 350.0, 200.0, 450.0);
+        assert_eq!(
+            without_inner_grids(vec![first.clone(), across]),
+            vec![first.clone()]
+        );
+        let beside = grid(620.0, 480.0, 300.0, 550.0);
+        assert_eq!(
+            without_inner_grids(vec![first.clone(), beside.clone()]),
+            [first, beside]
+        );
+    }
+
+    /// `Parental` spans the last three columns with a rule under it, and a rule of the same extent
+    /// ends the table under them: two stacks, and one table.
+    #[test]
+    fn a_rule_under_a_header_over_some_columns_makes_no_table_of_its_own() {
+        let rules = vec![
+            h(516.0, 100.0, 420.0),
+            h(500.0, 170.0, 420.0),
+            h(484.0, 100.0, 420.0),
+            h(404.0, 170.0, 420.0),
+            h(400.0, 100.0, 420.0),
+        ];
+        let columns = [105.0, 180.0, 260.0, 340.0];
+        let mut spans = vec![span("Parental", 250.0, 504.0)];
+        for (x, name) in columns
+            .into_iter()
+            .zip(["Size", "Super", "Bangkok", "Arab"])
+        {
+            spans.push(span(name, x, 488.0));
+        }
+        for row in 0..5 {
+            let y = 472.0 - row as f32 * 15.0;
+            spans.push(span("BeL", columns[0], y));
+            spans.extend(columns[1..].iter().map(|&x| span("1.25", x, y)));
+        }
+        let grids = grids(&rule_stacks(&rules), &spans, &[]);
+        assert_eq!(grids.len(), 1, "{grids:?}");
+        assert_eq!(grids[0].column_count(), 4);
     }
 
     #[test]
