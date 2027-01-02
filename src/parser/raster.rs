@@ -2864,8 +2864,9 @@ fn decode_jpeg_samples(
 /// its encoder turned RGB into YCbCr or CMYK into YCCK (ISO 32000-1 Table 13) -- as its last
 /// Adobe marker says, else as `/ColorTransform` says, else for three components only. `None`
 /// when its markers cannot be followed to its first scan, when an Adobe marker follows that
-/// scan, or when the decoder reads the components otherwise than those markers say, as when
-/// it reads three named R, G and B as RGB though a marker calls them YCbCr, or misses a marker.
+/// scan, or when the decoder reads the components otherwise than those markers say. Three that
+/// a marker calls untransformed it reads as YCbCr beside a JFIF marker; they come out as stored
+/// all the same.
 fn jpeg_decoding(
     data: &[u8],
     input: zune_jpeg::zune_core::colorspace::ColorSpace,
@@ -2875,9 +2876,8 @@ fn jpeg_decoding(
     use zune_jpeg::zune_core::colorspace::ColorSpace;
     let marker = adobe_transform(data)?;
     let read_as_marked = match (components, marker) {
-        (3, Some(0)) => matches!(input, ColorSpace::CMYK | ColorSpace::RGB),
-        (3, Some(_)) => input == ColorSpace::YCbCr,
-        (3, None) => matches!(input, ColorSpace::YCbCr | ColorSpace::RGB),
+        (3, Some(1..)) => input == ColorSpace::YCbCr,
+        (3, _) => matches!(input, ColorSpace::YCbCr | ColorSpace::RGB),
         (4, Some(2)) => input == ColorSpace::YCCK,
         (4, _) => input == ColorSpace::CMYK,
         _ => true,

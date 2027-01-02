@@ -1050,13 +1050,20 @@ fn a_jpeg_is_turned_back_from_ycbcr_as_its_adobe_marker_or_else_its_color_transf
     }
 }
 
+/// The color the samples 191, 64, 204 are once turned back from YCbCr.
+const TURNED_BACK: [u8; 3] = [255, 159, 78];
+
 #[test]
-fn a_jpeg_whose_adobe_marker_says_ycbcr_while_its_ids_spell_rgb_is_counted() {
+fn a_jpeg_marked_ycbcr_is_turned_back_though_its_ids_spell_rgb() {
     let rgb_ids_marked_ycbcr = include_bytes!("fixtures/solid_8x8_rgb_ids_marked_ycbcr.jpg");
     for space in ["/DeviceRGB", "[/DeviceN[/A/B/C]/DeviceRGB 6 0 R]"] {
         let page = identity_jpeg_page(8, space, "", 3, rgb_ids_marked_ycbcr);
-        assert_eq!(page.gaps.images, 1, "{space}: {:?}", page.gaps);
-        assert!(near(px(&page, 150, 742), WHITE), "{space}");
+        assert!(
+            near(px(&page, 150, 742), TURNED_BACK),
+            "{space}: {:?}",
+            px(&page, 150, 742)
+        );
+        assert!(page.gaps.is_empty(), "{space}: {:?}", page.gaps);
     }
 }
 
@@ -1086,13 +1093,17 @@ fn a_jpeg_is_read_by_the_last_of_its_adobe_markers() {
     .concat();
     for space in ["/DeviceRGB", "[/DeviceN[/A/B/C]/DeviceRGB 6 0 R]"] {
         let page = identity_jpeg_page(8, space, "", 3, &marked_untransformed_then_ycbcr);
-        assert_eq!(page.gaps.images, 1, "{space}: {:?}", page.gaps);
-        assert!(near(px(&page, 150, 742), WHITE), "{space}");
+        assert!(
+            near(px(&page, 150, 742), TURNED_BACK),
+            "{space}: {:?}",
+            px(&page, 150, 742)
+        );
+        assert!(page.gaps.is_empty(), "{space}: {:?}", page.gaps);
     }
 }
 
 #[test]
-fn a_jpeg_whose_markers_its_decoder_reads_otherwise_is_counted() {
+fn an_adobe_marker_past_a_short_app0_is_read() {
     let marked = include_bytes!("fixtures/solid_untransformed_8x8.jpg");
     let after_marker = 4 + usize::from(u16::from_be_bytes([marked[4], marked[5]]));
     let short_app0_then_ycbcr_marker = [
@@ -1107,8 +1118,32 @@ fn a_jpeg_whose_markers_its_decoder_reads_otherwise_is_counted() {
     .concat();
     for space in ["/DeviceRGB", "[/DeviceN[/A/B/C]/DeviceRGB 6 0 R]"] {
         let page = identity_jpeg_page(8, space, "", 3, &marked_again_past_a_short_app0);
-        assert_eq!(page.gaps.images, 1, "{space}: {:?}", page.gaps);
-        assert!(near(px(&page, 150, 742), WHITE), "{space}");
+        assert!(
+            near(px(&page, 150, 742), TURNED_BACK),
+            "{space}: {:?}",
+            px(&page, 150, 742)
+        );
+        assert!(page.gaps.is_empty(), "{space}: {:?}", page.gaps);
+    }
+}
+
+/// A JFIF marker says YCbCr, and the Adobe marker beside it is the one a PDF goes by.
+#[test]
+fn a_jpeg_marked_untransformed_is_drawn_as_stored_though_it_is_jfif() {
+    let marked = include_bytes!("fixtures/solid_untransformed_8x8.jpg");
+    let jfif = [
+        0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00,
+        0x01, 0x00, 0x00,
+    ];
+    let both = [&marked[..2], &jfif, &marked[2..]].concat();
+    for space in ["/DeviceRGB", "[/DeviceN[/A/B/C]/DeviceRGB 6 0 R]"] {
+        let page = identity_jpeg_page(8, space, "", 3, &both);
+        assert!(
+            near(px(&page, 150, 742), [191, 64, 204]),
+            "{space}: {:?}",
+            px(&page, 150, 742)
+        );
+        assert!(page.gaps.is_empty(), "{space}: {:?}", page.gaps);
     }
 }
 
