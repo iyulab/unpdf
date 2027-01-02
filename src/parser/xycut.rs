@@ -925,7 +925,7 @@ fn find_best_vertical_gap(
         if width >= config.min_x_gap {
             return true;
         }
-        if is_word_space(blocks, center, config) {
+        if is_word_space(blocks, center, config) || names_beside_values(&left, &right, em) {
             return false;
         }
         // Each side is already one side of the channel, so its runs on one baseline are one
@@ -1090,6 +1090,55 @@ fn two_lines_across(left: &[Block], right: &[Block], gap: f32, em: f32) -> bool 
             && (further().all(|b| b.bottom() > high) || further().all(|b| b.bottom() < low))
     };
     ends(left, right) || ends(right, left)
+}
+
+/// Whether the lines left of a channel name those right of it: `Department` over `Issued on`, each
+/// with its value on its own line. Read as columns, all the names would come before the values.
+///
+/// Every value stands on the line of a name, the names and the values start at one place each, and
+/// both are short; what else the left side has, a heading, is above the first name or below the
+/// last.
+fn names_beside_values(left: &[Block], right: &[Block], em: f32) -> bool {
+    /// The mean length of names, and of values, in ems.
+    const SHORT: f32 = 8.0;
+    /// How far apart names and values start, in ems.
+    const NEAR: f32 = 12.0;
+    /// Two starts, or two baselines, this close, in ems, are at one place.
+    const AT_ONE: f32 = 0.25;
+
+    let sorted = |side: &[Block]| {
+        let mut lines: Vec<Block> = lines_of(side, f32::INFINITY)
+            .into_iter()
+            .map(|l| l.extent)
+            .collect();
+        lines.sort_by(|a, b| b.bottom().total_cmp(&a.bottom()));
+        lines
+    };
+    let (names, values) = (sorted(left), sorted(right));
+    let level = |a: &Block, b: &Block| (a.bottom() - b.bottom()).abs() <= em * AT_ONE;
+    let Some(first) = values
+        .first()
+        .and_then(|v| names.iter().position(|n| level(n, v)))
+    else {
+        return false;
+    };
+    let Some(names) = names.get(first..first + values.len()) else {
+        return false;
+    };
+    let short = |lines: &[Block]| {
+        lines.iter().map(|l| l.width).sum::<f32>() <= em * SHORT * lines.len() as f32
+    };
+    let one_start = |lines: &[Block]| {
+        lines
+            .iter()
+            .all(|l| (l.x - lines[0].x).abs() <= em * AT_ONE)
+    };
+    names.iter().zip(&values).all(|(n, v)| level(n, v))
+        && short(names)
+        && short(&values)
+        && one_start(names)
+        && one_start(&values)
+        && values[0].x - names[0].x <= em * NEAR
 }
 
 /// Baselines at least this many ems apart leave room for a line between them.
@@ -1299,7 +1348,8 @@ const TIGHT_LINES_OVERLAP: f32 = 0.25;
 /// between the line's other words. Only a line of several short pieces shows its word spaces: the
 /// other gaps of a line drawn a column at a time are gutters.
 fn is_word_space(blocks: &[Block], center: f32, config: &XyCutConfig) -> bool {
-    let narrowest = config.min_gutter * (1.0 - GUTTER_EDGE_SLACK);
+    let reach = config.min_gutter * GUTTER_EDGE_SLACK;
+    let narrowest = config.min_gutter - reach;
     let (mut across, mut spaces) = (0, 0);
     for line in lines_of(blocks, f32::INFINITY) {
         // The line's words, a producer that places every letter by itself drawing them in letters.
@@ -1309,9 +1359,14 @@ fn is_word_space(blocks: &[Block], center: f32, config: &XyCutConfig) -> bool {
             .windows(2)
             .map(|w| w[1].extent.x - w[0].extent.right())
             .collect();
-        let Some(at) = words
+        // The channel's edges were read in bins and a little way into the words before it, which
+        // can put its centre just inside the last of their letters.
+        let off = |w: &[Line]| (w[0].extent.right() + w[1].extent.x - center * 2.0).abs();
+        let Some((at, _)) = words
             .windows(2)
-            .position(|w| w[0].extent.right() <= center && w[1].extent.x >= center)
+            .enumerate()
+            .filter(|(_, w)| w[0].extent.right() <= center + reach && w[1].extent.x >= center)
+            .min_by(|(_, a), (_, b)| off(a).total_cmp(&off(b)))
         else {
             continue;
         };
@@ -1565,6 +1620,77 @@ mod tests {
         };
         assert_eq!(xycut_segment(&page(0.4), &config).len(), 2);
         assert_eq!(xycut_segment(&page(0.0), &config).len(), 1);
+    }
+
+    /// Where the lines of a page say the same, their word spaces stand one under the other, and
+    /// with the widths read in bins the middle of one can fall on the letter before it.
+    #[test]
+    fn a_word_space_at_one_place_on_every_line_is_no_gutter() {
+        let config = XyCutConfig {
+            min_x_gap: 60.0,
+            min_y_gap: 36.0,
+            min_gutter: 6.0,
+        };
+        for at in [0.0, 0.5, 1.0, 1.5] {
+            let mut blocks = Vec::new();
+            for line in 0..5 {
+                let top = 769.0 - 33.0 * line as f32;
+                let mut x = 57.0;
+                for word in [1, 4, 14, 9, 3] {
+                    for _ in 0..word {
+                        blocks.push(Block {
+                            x,
+                            y: top,
+                            width: 10.4,
+                            height: 12.0,
+                        });
+                        x += 10.4;
+                    }
+                    x += 3.1;
+                }
+                let last = Block {
+                    x: 57.0 - at,
+                    y: top,
+                    width: 1.0,
+                    height: 12.0,
+                };
+                blocks.push(last);
+            }
+            assert_eq!(xycut_segment(&blocks, &config).len(), 1, "{at}");
+        }
+    }
+
+    /// Three names with their values are three lines, over the heading and the text under them.
+    #[test]
+    fn short_names_beside_their_values_are_no_columns() {
+        let config = XyCutConfig {
+            min_x_gap: 60.0,
+            min_y_gap: 36.0,
+            min_gutter: 6.0,
+        };
+        let block = |x: f32, line: usize, width: f32| Block {
+            x,
+            y: 700.0 - 19.0 * line as f32,
+            width,
+            height: 12.0,
+        };
+        let mut blocks = vec![
+            block(57.0, 0, 21.0),
+            block(119.0, 0, 52.0),
+            block(57.0, 1, 31.0),
+            block(119.0, 1, 31.0),
+            block(57.0, 2, 31.0),
+            block(119.0, 2, 60.0),
+            block(57.0, 4, 45.0),
+        ];
+        let found =
+            |blocks: &[Block]| find_best_vertical_gap(blocks, 57.0, 181.0, &config).is_some();
+        assert!(!found(&blocks));
+        // Lines of two columns stand at heights of their own.
+        for b in blocks.iter_mut().filter(|b| b.x > 100.0) {
+            b.y -= 7.0;
+        }
+        assert!(found(&blocks));
     }
 
     /// Two names at one edge and their figures at the other are two lines; three are left to be
