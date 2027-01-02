@@ -1113,7 +1113,10 @@ pub(crate) fn with_header_above(
                 .zip(&before)
                 .all(|(a, b)| (a.left - b.left).abs() <= CELL_BOUNDARY_TOLERANCE)
     });
-    if !is_header || goes_on && !names(line) && has_names() {
+    if !is_header {
+        return with_group_names_above(grid, &lines, inside, bars);
+    }
+    if goes_on && !names(line) && has_names() {
         return grid.clone();
     }
     // The bottom line first; each further bound is the top of a row.
@@ -1129,20 +1132,124 @@ pub(crate) fn with_header_above(
     }
 }
 
+/// `grid` with the `lines` over its top rule that name groups of the columns its first row names,
+/// from the nearest up. A rule stands between the names and the names of their groups.
+fn with_group_names_above(
+    grid: &LatticeGrid,
+    lines: &[TableRowData],
+    inside: &[TextSpan],
+    bars: &[Bar],
+) -> LatticeGrid {
+    let held: Vec<TextSpan> = inside
+        .iter()
+        .filter(|s| !s.text.trim().is_empty())
+        .filter(|s| (grid.bottom_y..=grid.top_y).contains(&letters_middle(s)))
+        .filter(|s| s.x < grid.right_x && s.x + s.width > grid.left_x)
+        .cloned()
+        .collect();
+    let mut rows = group_into_rows(&held, CELL_LINE_TOLERANCE);
+    rows.sort_by(|a, b| b.y.total_cmp(&a.y));
+    let Some(names) = rows.first() else {
+        return grid.clone();
+    };
+    let runs: Vec<Vec<Run>> = rows.iter().map(inked_runs_of).collect();
+    let column = |run: &Run| bin_index(&grid.col_bounds, (run.left + run.right) / 2.0);
+    let rooms: Vec<(f32, f32)> = runs[0]
+        .iter()
+        .map(|name| {
+            let own = runs.iter().flatten().filter(|run| {
+                column(run) == column(name)
+                    && column(run).is_some_and(|c| {
+                        run.left >= grid.col_bounds[c] - CELL_BOUNDARY_TOLERANCE
+                            && run.right <= grid.col_bounds[c + 1] + CELL_BOUNDARY_TOLERANCE
+                    })
+            });
+            own.fold((name.left, name.right), |(left, right), run| {
+                (left.min(run.left), right.max(run.right))
+            })
+        })
+        .collect();
+    // What the first column holds may stand over it instead of its name.
+    let is_label = |run: &Run| run.text.split_whitespace().count() <= HEADER_LABEL_MAX_WORDS;
+    if rooms.len() < 2 || !runs[0][1..].iter().all(is_label) {
+        return grid.clone();
+    }
+    let size = names.spans.iter().map(|s| s.font_size).fold(0.0, f32::max);
+    let stack: Vec<TableRowData> = std::iter::once(names).chain(lines).cloned().collect();
+    let under = Under {
+        bars,
+        rooms: Some(&rooms),
+    };
+    let over = header_lines(&stack, size, grid.col_bounds[1], under);
+    // Lines that go on with the names under them say nothing of groups.
+    if over.first().is_none_or(|&goes_on| goes_on) {
+        return grid.clone();
+    }
+    let mut row_bounds: Vec<f32> = (1..=over.len())
+        .rev()
+        .map(|i| {
+            let room = stack[..=over.len()]
+                .get(i + 1)
+                .map_or(size, |next| (next.y - stack[i].y) * 0.75);
+            stack[i].y + room.min(size)
+        })
+        .collect();
+    row_bounds.extend(grid.row_bounds.iter().copied());
+    LatticeGrid {
+        top_y: row_bounds[0],
+        row_bounds,
+        ..grid.clone()
+    }
+}
+
 /// The tops of the header rows that `lines`, from the one nearest a grid's top rule up, make over
-/// it, the lowest row first. The first line is known to be one, of `size`.
-///
-/// The names of columns wrap, and names of groups of columns stand over them. A line above is the
-/// header's too while it follows closely in the same size and each piece of it stands over one
-/// piece of the lines below, or over several: on a rule of its own, one of `bars`, or centred over
-/// them. One piece over all of them is a title, and a piece that does neither is the text before
-/// the table. So is all that stands over a line of figures, which names no columns.
+/// it, the lowest row first ([`header_lines`]). The first line is known to be one, of `size`.
 fn header_lines_over(
     lines: &[TableRowData],
     size: f32,
     first_column_ends: f32,
     bars: &[Bar],
 ) -> Vec<f32> {
+    let under = Under { bars, rooms: None };
+    let over = header_lines(lines, size, first_column_ends, under);
+    let (taken, wrapped) = (over.len() + 1, over.iter().all(|&goes_on| goes_on));
+    let rows = if wrapped { taken - 1..taken } else { 0..taken };
+    rows.map(|i| {
+        let room = lines[..taken]
+            .get(i + 1)
+            .map_or(size, |next| (next.y - lines[i].y) * 0.75);
+        lines[i].y + room.min(size)
+    })
+    .collect()
+}
+
+/// What the lines of a header stand on.
+#[derive(Clone, Copy)]
+pub(super) struct Under<'a> {
+    /// The rules under single names.
+    pub bars: &'a [Bar],
+    /// Where no rule says that a header stands over it, for each name of the lowest line the room
+    /// its column takes, the name with it. A name of a group is centred over the figures as often
+    /// as over the names; a line that only goes on with names stands as close as the lines of a name
+    /// do; and two names or more, each over columns of its own, name them though not centred.
+    pub rooms: Option<&'a [(f32, f32)]>,
+}
+
+/// Which of `lines` over the lowest one are the header of the table under them: for each, from the
+/// lowest up, whether it only goes on with the names under it. The lowest is known to be one, of
+/// `size`.
+///
+/// The names of columns wrap, and names of groups of columns stand over them. A line above is the
+/// header's too while it follows closely in the same size and each piece of it stands over one
+/// piece of the lines below, or over several: on a rule of its own, one of `bars`, or centred over
+/// them. One piece over all of them is a title, and a piece that does neither is the text before
+/// the table. So is all that stands over a line of figures, which names no columns.
+pub(super) fn header_lines(
+    lines: &[TableRowData],
+    size: f32,
+    first_column_ends: f32,
+    Under { bars, rooms }: Under,
+) -> Vec<bool> {
     /// The most lines a header above the rules has.
     const MAX_LINES: usize = 5;
     /// How far the next line up may stand, and how close the lines of one name do, in ems.
@@ -1153,12 +1260,10 @@ fn header_lines_over(
     let middle = |left: f32, right: f32| (left + right) / 2.0;
     let names = inked_runs_of(&lines[0]);
     if !super::table_header::name_columns(names.iter().map(|run| run.text.as_str())) {
-        return vec![lines[0].y + size];
+        return Vec::new();
     }
     let mut below: Vec<(f32, f32)> = names.iter().map(|run| (run.left, run.right)).collect();
-    let mut taken = 1;
-    // Whether the lines are all those of one row of names.
-    let mut wrapped = true;
+    let mut taken = Vec::new();
     for pair in lines.windows(2).take(MAX_LINES - 1) {
         let pitch = pair[1].y - pair[0].y;
         let same_size = |s: &TextSpan| (s.font_size - size).abs() <= size * 0.15;
@@ -1187,8 +1292,19 @@ fn header_lines_over(
             };
             let first = (0..below.len()).find(under)?;
             let last = (0..below.len()).rev().find(under)?;
-            runs.iter().all(alone).then_some((first, last))
+            // The rule over the whole table stands under no name of a group.
+            let is_top_rule = rooms.is_some() && (first, last) == (0, below.len() - 1);
+            (runs.iter().all(alone) && !is_top_rule).then_some((first, last))
         };
+        let under = |run: &Run| -> Vec<usize> {
+            (0..below.len())
+                .filter(|&i| below[i].0 < run.right && below[i].1 > run.left)
+                .collect()
+        };
+        // Pieces over one name each, most of the names, are the lines those begin with.
+        let begin_names = rooms.is_some()
+            && runs.len() * 2 > below.len()
+            && runs.iter().all(|run| under(run).len() == 1);
         // The pieces below that each piece stands over.
         let places: Option<Vec<(usize, usize)>> = runs
             .iter()
@@ -1199,21 +1315,45 @@ fn header_lines_over(
                 if let Some(under) = under_bar(run) {
                     return Some(under);
                 }
-                let over: Vec<usize> = (0..below.len())
-                    .filter(|&i| below[i].0 < run.right && below[i].1 > run.left)
-                    .collect();
+                let over = under(run);
                 let centre = middle(run.left, run.right);
-                let off =
-                    |from: usize, to: usize| (middle(below[from].0, below[to].1) - centre).abs();
+                let off = |from: usize, to: usize| {
+                    let over_names = (middle(below[from].0, below[to].1) - centre).abs();
+                    // The first column holds the names of the rows, and much room.
+                    let rooms = rooms.filter(|_| from > 0);
+                    match rooms.and_then(|rooms| Some((rooms.get(from)?, rooms.get(to)?))) {
+                        Some((first, last)) => {
+                            over_names.min((middle(first.0, last.1) - centre).abs())
+                        }
+                        None => over_names,
+                    }
+                };
+                // What another piece of the line stands over is not this one's.
+                let is_free = |i: usize| {
+                    runs.iter().all(|other| {
+                        std::ptr::eq(other, run)
+                            || below[i].1 <= other.left
+                            || below[i].0 >= other.right
+                    })
+                };
                 let group = (0..below.len())
                     .flat_map(|from| (from + 1..below.len()).map(move |to| (from, to)))
                     .filter(|&(from, to)| over.iter().all(|i| (from..=to).contains(i)))
                     .filter(|&(from, to)| below[from].0 < centre && below[to].1 > centre)
                     .filter(|&(from, to)| off(from, to) <= OFF_CENTRE)
+                    .filter(|&(from, to)| (from..=to).all(is_free))
                     .min_by(|a, b| off(a.0, a.1).total_cmp(&off(b.0, b.1)));
+                // A name that begins or ends where the one under it does goes on in it.
+                let flush = |i: usize| {
+                    (below[i].0 - run.left).abs() <= 1.0 || (below[i].1 - run.right).abs() <= 1.0
+                };
                 match (over.as_slice(), group) {
+                    (&[one], _) if begin_names || rooms.is_some() && flush(one) => Some((one, one)),
                     (&[one], Some((from, to))) if off(one, one) > OFF_CENTRE => Some((from, to)),
                     (&[one], _) => Some((one, one)),
+                    (&[from, .., to], None) if rooms.is_some() && runs.len() > 1 => {
+                        Some((from, to))
+                    }
                     (_, group) => group,
                 }
             })
@@ -1221,30 +1361,32 @@ fn header_lines_over(
         let Some(places) = places else {
             break;
         };
+        // So is one piece centred over them all, though as well over a few in their midst.
+        let whole = middle(below[0].0, below[below.len() - 1].1);
+        let is_centred = rooms.is_some()
+            && runs.len() == 1
+            && places != [(0, below.len() - 1)]
+            && (middle(runs[0].left, runs[0].right) - whole).abs() <= size;
         let apart = places.windows(2).all(|w| w[0].1 < w[1].0);
         let is_title = places == [(0, below.len() - 1)]
             && (below.len() == 1 || below[0].0 < first_column_ends);
         // One line of text over the first column is the caption of the table.
         let is_caption = places == [(0, 0)] && (runs[0].left - below[0].0).abs() <= 1.0;
-        if !apart || is_title || is_caption {
+        let goes_on = places.iter().all(|(from, to)| from == to);
+        let is_close = pitch <= size * WRAPPED_PITCH;
+        if !apart || is_title || is_centred || is_caption || rooms.is_some() && goes_on && !is_close
+        {
             break;
         }
-        wrapped &= pitch <= size * WRAPPED_PITCH && places.iter().all(|(from, to)| from == to);
+        // Rules divide the rows of a grid: lines with none between them are one row of names.
+        taken.push(goes_on && (is_close || rooms.is_none()));
         for (run, &(from, to)) in runs.iter().zip(&places) {
             if from == to {
                 below[from] = (below[from].0.min(run.left), below[from].1.max(run.right));
             }
         }
-        taken += 1;
     }
-    let rows = if wrapped { taken - 1..taken } else { 0..taken };
-    rows.map(|i| {
-        let room = lines[..taken]
-            .get(i + 1)
-            .map_or(size, |next| (next.y - lines[i].y) * 0.75);
-        lines[i].y + room.min(size)
-    })
-    .collect()
+    taken
 }
 
 /// Whether the pieces of one line stand apart somewhere: two neighbours further apart than a
@@ -3542,6 +3684,31 @@ mod tests {
         // With nothing of its kind over it, it is the first line of a form.
         let rows = with_header_above(grid, &spans[3..], &inside, &[]).row_count();
         assert_eq!(rows, grid.row_count() + 1);
+    }
+
+    /// The name of a group of columns over the top rule, its columns named in the first row.
+    #[test]
+    fn the_name_of_a_group_over_the_top_rule_is_in_the_header() {
+        let grid = &infer_grids(&open_border_lines(), &LatticeConfig::default())[0];
+        let inside = [
+            span("Item", 30.0, 290.0),
+            span("Low", 130.0, 290.0),
+            span("High", 280.0, 290.0),
+        ];
+        let rows = |over: TextSpan| {
+            let over = vec![over];
+            with_header_above(grid, &over, &inside, &[]).row_count()
+        };
+        let centred = |text: &str, left: f32, right: f32| {
+            let mut name = span(text, 0.0, 304.0);
+            name.x = (left + right - name.width) / 2.0;
+            name
+        };
+        let end = inside[2].x + inside[2].width;
+        assert_eq!(rows(centred("Measured", 130.0, end)), grid.row_count() + 1);
+        // Over them all it is the title, and off every middle the text before the table.
+        assert_eq!(rows(centred("Results", 30.0, end)), grid.row_count());
+        assert_eq!(rows(span("as below:", 160.0, 304.0)), grid.row_count());
     }
 
     /// A caption above a table runs across its columns: it stays out of the table.

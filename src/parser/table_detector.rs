@@ -1265,11 +1265,11 @@ impl TableDetector {
         // right-to-left text is reordered to logical order the way `TextLine::text` reorders it.
         let row_of = |lines: &[Vec<Vec<TextSpan>>]| {
             let cells = (0..columns.len()).map(|c| {
-                let lines: Vec<&[TextSpan]> = lines
+                let lines: Vec<Vec<TextSpan>> = lines
                     .iter()
-                    .map(|line| line[c].as_slice())
-                    .filter(|spans| !spans.is_empty())
+                    .flat_map(|line| lines_of_cell(&line[c]))
                     .collect();
+                let lines: Vec<&[TextSpan]> = lines.iter().map(Vec::as_slice).collect();
                 TableCell::with_content(vec![super::inline::paragraph(
                     super::inline::trim_leaders(super::inline::joined_span_lines(&lines)),
                 )])
@@ -3232,6 +3232,9 @@ fn is_list_item(row: &TableRowData) -> bool {
     }
 }
 
+/// How far apart two lines of one cell stand at the least, in ems.
+const LINE_STEP_EM: f32 = 0.8;
+
 /// How far apart the ends of figures set flush right may lie.
 const FLUSH_EDGE: f32 = 1.5;
 
@@ -3262,14 +3265,18 @@ fn is_sum_row(row: &TableRowData, over: &[TableRowData]) -> bool {
     flush >= 2 && (sum.right - edge).abs() <= FLUSH_EDGE
 }
 
-/// Whether `row` names the columns of the rows under it: as many labels as there are columns, each
-/// over a column of its own, over a first row that holds figures and so is no header itself.
+/// Whether `row` names the columns of the rows under it: as many labels as there are columns, or one
+/// less where the first has no name, each over a column of its own, over a first row that holds
+/// figures and so is no header itself. A year names a column too.
 fn heads_the_columns(row: &TableRowData, columns: &[f32], under: &[TableRowData]) -> bool {
     let labels = runs_of(row);
+    let unnamed = columns.len().saturating_sub(labels.len());
     if columns.len() < 3
-        || labels.len() != columns.len()
+        || labels.len() > columns.len()
+        || unnamed > 1
         || labels.iter().any(|label| {
-            !label.text.chars().any(char::is_alphabetic)
+            super::table_header::is_value(&label.text)
+                || !label.text.chars().any(char::is_alphanumeric)
                 || label.text.split_whitespace().count() > HEADER_MAX_WORDS
         })
         || !under
@@ -3281,8 +3288,9 @@ fn heads_the_columns(row: &TableRowData, columns: &[f32], under: &[TableRowData]
     let right = region_bounds(under).3;
     labels.iter().enumerate().all(|(i, label)| {
         let middle = (label.left + label.right) / 2.0;
-        let end = columns.get(i + 1).copied().unwrap_or(right + FLUSH_EDGE);
-        columns[i] <= middle && middle < end
+        let c = i + unnamed;
+        let end = columns.get(c + 1).copied().unwrap_or(right + FLUSH_EDGE);
+        columns[c] <= middle && middle < end
     })
 }
 
@@ -3297,6 +3305,8 @@ fn take_in_head_and_sums(
 ) {
     // How many times the widest step between the table's rows the step to one more may be.
     const STEP: f32 = 1.5;
+    // How many lines may stand between the names of the columns and the first full row.
+    const MAX_OPENINGS: usize = 2;
     let place = |row: &TableRowData| {
         let source = row.sources.first()?;
         rows.iter().position(|r| r.sources.contains(source))
@@ -3330,17 +3340,136 @@ fn take_in_head_and_sums(
         table.rows.push(row.clone());
     }
     table.bottom_y = bottom;
-    if let Some(row) = first.checked_sub(1).map(|above| &rows[above]) {
-        if (row.y - table.top_y).abs() <= step
-            && is_free(row, used)
-            && heads_the_columns(row, &table.columns, &table.rows[..body])
-        {
+    // The names may stand over a line or two that open the rows under them (`Revenues:`).
+    let end_of_first = table.columns.get(1).copied().unwrap_or(f32::MIN);
+    let opens_rows = |row: &TableRowData| {
+        let runs = runs_of(row);
+        runs.len() == 1 && runs[0].right <= end_of_first
+    };
+    let mut top = table.top_y;
+    for (openings, row) in rows[..first]
+        .iter()
+        .rev()
+        .take(MAX_OPENINGS + 1)
+        .enumerate()
+    {
+        if (row.y - top).abs() > step || !is_free(row, used) {
+            break;
+        }
+        if heads_the_columns(row, &table.columns, &table.rows[..body]) {
+            for row in rows[first - openings - 1..first].iter().rev() {
+                table.left_x = table.left_x.min(region_bounds(std::slice::from_ref(row)).2);
+                used.extend(row.sources.iter().copied());
+                table.rows.insert(0, row.clone());
+            }
             table.top_y = row.y;
-            table.left_x = table.left_x.min(region_bounds(std::slice::from_ref(row)).2);
-            used.extend(row.sources.iter().copied());
+            break;
+        }
+        if !opens_rows(row) {
+            break;
+        }
+        top = row.y;
+    }
+    take_in_group_names(table, rows, used);
+}
+
+/// Give a table the lines over its row of names that belong to its header: the names of groups of
+/// columns, and the first lines of names that wrap ([`header_lines`](super::lattice::header_lines)).
+/// They start at none of the columns, so the search for rows leaves them out.
+fn take_in_group_names(
+    table: &mut DetectedTable,
+    rows: &[TableRowData],
+    used: &mut std::collections::HashSet<usize>,
+) {
+    let Some(names) = table.rows.first() else {
+        return;
+    };
+    let Some(first) = names
+        .sources
+        .first()
+        .and_then(|source| rows.iter().position(|r| r.sources.contains(source)))
+    else {
+        return;
+    };
+    let size = names.spans.iter().map(|s| s.font_size).fold(0.0, f32::max);
+    let Some(&second) = table.columns.get(1) else {
+        return;
+    };
+    // Names of one line, of two and of three are set against each other's middle: lines nearer than
+    // lines can stand are of one row.
+    let mut names = names.clone();
+    let mut low = names.y;
+    for row in &table.rows[1..] {
+        if low - row.y >= size {
+            break;
+        }
+        low = row.y;
+        names.spans.extend(row.spans.iter().cloned());
+    }
+    let names = &names;
+    if separated_runs(names) < 2 {
+        return;
+    }
+    let free = rows[..first]
+        .iter()
+        .rev()
+        .take_while(|row| !row.sources.iter().any(|i| used.contains(i)));
+    let lines: Vec<TableRowData> = std::iter::once(names)
+        .chain(free)
+        .take(6)
+        .cloned()
+        .collect();
+    // The room each named column takes.
+    let bodies: Vec<Vec<Run>> = table.rows.iter().map(inked_runs_of).collect();
+    let rooms: Vec<(f32, f32)> = inked_runs_of(names)
+        .iter()
+        .map(|name| {
+            let middle = (name.left + name.right) / 2.0;
+            let c = table.columns.partition_point(|&start| start <= middle);
+            let start = c.checked_sub(1).map_or(f32::MIN, |c| table.columns[c]);
+            let end = table.columns.get(c).copied().unwrap_or(f32::MAX);
+            bodies
+                .iter()
+                .flatten()
+                .filter(|run| run.left >= start - FLUSH_EDGE && run.right < end)
+                .fold((name.left, name.right), |(left, right), run| {
+                    (left.min(run.left), right.max(run.right))
+                })
+        })
+        .collect();
+    let under = super::lattice::Under {
+        bars: &[],
+        rooms: Some(&rooms),
+    };
+    let over = super::lattice::header_lines(&lines, size, second, under);
+    for (row, goes_on) in lines[1..].iter().zip(over) {
+        table.top_y = row.y;
+        used.extend(row.sources.iter().copied());
+        if goes_on {
+            let names = &mut table.rows[0];
+            names.spans.extend(row.spans.iter().cloned());
+            names.sources.extend(row.sources.iter().copied());
+        } else {
             table.rows.insert(0, row.clone());
         }
     }
+}
+
+/// The lines of one cell, from the top one down: what its `spans` are where a name wraps.
+fn lines_of_cell(spans: &[TextSpan]) -> Vec<Vec<TextSpan>> {
+    let mut lines: Vec<Vec<TextSpan>> = Vec::new();
+    for span in spans {
+        let own = lines.iter_mut().find(|line| {
+            let size = line[0].font_size.max(span.font_size);
+            (line[0].y - span.y).abs() < size * LINE_STEP_EM
+        });
+        match own {
+            Some(line) => line.push(span.clone()),
+            None => lines.push(vec![span.clone()]),
+        }
+    }
+    lines.sort_by(|a, b| b[0].y.total_cmp(&a[0].y));
+    lines
 }
 
 /// The rows of a table region that are its rows, not the headings at its ends: a line of one
@@ -3966,6 +4095,123 @@ mod tests {
             set_at("DN80", 120.0, 100.0),
             ending_at("80", 280.0, 100.0)
         ]));
+    }
+
+    #[test]
+    fn years_head_a_table_whose_first_column_has_no_name() {
+        let columns = [50.0, 200.0, 280.0];
+        let under = vec![row_of(vec![
+            set_at("Revenue", 50.0, 90.0),
+            ending_at("1,200", 250.0, 90.0),
+            ending_at("1,100", 330.0, 90.0),
+        ])];
+        let heads = |spans| heads_the_columns(&row_of(spans), &columns, &under);
+        assert!(heads(vec![
+            set_at("2017", 220.0, 100.0),
+            set_at("2016", 300.0, 100.0)
+        ]));
+        assert!(!heads(vec![
+            ending_at("980", 250.0, 100.0),
+            ending_at("870", 330.0, 100.0)
+        ]));
+    }
+
+    /// Between the names of the columns and the first full row may stand what opens the rows.
+    #[test]
+    fn a_line_that_opens_the_rows_does_not_part_them_from_their_names() {
+        let rows_of = |between: &str| {
+            let mut rows = vec![
+                row_of(vec![
+                    set_at("2017", 220.0, 124.0),
+                    set_at("2016", 300.0, 124.0),
+                ]),
+                row_of(vec![set_at(between, 50.0, 112.0)]),
+            ];
+            for (i, name) in ["Sales", "Fees", "Other"].iter().enumerate() {
+                let y = 100.0 - 12.0 * i as f32;
+                rows.push(row_of(vec![
+                    set_at(name, 50.0, y),
+                    ending_at("1,200", 250.0, y),
+                    ending_at("1,100", 330.0, y),
+                ]));
+            }
+            for (i, row) in rows.iter_mut().enumerate() {
+                row.sources = vec![i];
+            }
+            let mut table = DetectedTable {
+                top_y: 100.0,
+                bottom_y: 76.0,
+                left_x: 50.0,
+                right_x: 330.0,
+                columns: vec![50.0, 200.0, 280.0],
+                rows: rows[2..].to_vec(),
+                confidence: 1.0,
+            };
+            let mut used = std::collections::HashSet::from([2, 3, 4]);
+            take_in_head_and_sums(&mut table, &rows, &mut used);
+            table.rows.len()
+        };
+        assert_eq!(rows_of("Revenues:"), 5);
+        // A line of text runs past the first column.
+        assert_eq!(rows_of("The amounts below are in thousands"), 3);
+    }
+
+    /// A name wraps: its lines are one cell.
+    #[test]
+    fn the_lines_of_a_cell_are_read_from_the_top() {
+        let cell = [
+            set_at("Ratio", 120.0, 100.0),
+            set_at("Loss", 120.0, 112.0),
+            sized("2", 145.0, 103.0, 6.0),
+        ];
+        let lines: Vec<Vec<String>> = lines_of_cell(&cell)
+            .iter()
+            .map(|line| line.iter().map(|s| s.text.clone()).collect())
+            .collect();
+        assert_eq!(lines, [vec!["Loss"], vec!["Ratio", "2"]]);
+    }
+
+    /// The name of a group of columns is centred over them and starts at none.
+    #[test]
+    fn names_of_groups_over_the_names_of_columns_belong_to_the_table() {
+        let table_of = |over: Vec<TextSpan>| {
+            let mut rows = vec![
+                row_of(over),
+                row_of(vec![
+                    set_at("Age", 50.0, 110.0),
+                    set_at("Female", 120.0, 110.0),
+                    set_at("Male", 190.0, 110.0),
+                ]),
+                row_of(vec![
+                    set_at("20", 50.0, 98.0),
+                    set_at("0.12", 120.0, 98.0),
+                    set_at("0.15", 190.0, 98.0),
+                ]),
+            ];
+            for (i, row) in rows.iter_mut().enumerate() {
+                row.sources = vec![i];
+            }
+            let mut used = std::collections::HashSet::from([1, 2]);
+            let mut table = DetectedTable {
+                top_y: 110.0,
+                bottom_y: 98.0,
+                left_x: 50.0,
+                right_x: 210.0,
+                columns: vec![50.0, 120.0, 190.0],
+                rows: rows[1..].to_vec(),
+                confidence: 1.0,
+            };
+            take_in_group_names(&mut table, &rows, &mut used);
+            table.rows.len()
+        };
+        // Between the left of `Female` and the right of `Male`.
+        let run = set_at("Male", 190.0, 110.0);
+        let centre = (120.0 + run.x + run.width) / 2.0;
+        let mut name = set_at("Non-Tobacco", 0.0, 122.0);
+        name.x = centre - name.width / 2.0;
+        assert_eq!(table_of(vec![name]), 3);
+        // The end of a paragraph begins at the margin.
+        assert_eq!(table_of(vec![set_at("as follows:", 50.0, 122.0)]), 2);
     }
 
     /// `0.31*` with the star set as a superscript: one row, the star after the value.

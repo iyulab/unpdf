@@ -293,6 +293,9 @@ pub(super) fn span_group_names(
                 .map(|room| (middle(room) - name).abs())
                 .fold(f32::MAX, f32::min)
         };
+        // The one name of a row is over all the columns it is centred over, not over the few in
+        // their midst that it is as well centred over.
+        let is_alone = extents[r].iter().flatten().count() == 1;
         let mut groups: Vec<(usize, usize, usize)> = Vec::new();
         let mut free = 0;
         for c in 0..width {
@@ -330,7 +333,13 @@ pub(super) fn span_group_names(
                 .filter(|&(from, to)| from < to && (from..=to).all(named))
                 .map(|(from, to)| (off(name, from, to), from, to))
                 .filter(|&(off, ..)| off <= OFF_CENTRE)
-                .min_by(|a, b| a.0.total_cmp(&b.0));
+                .min_by(|a, b| {
+                    let width = |g: &(f32, usize, usize)| match is_alone && g.1 > 0 {
+                        true => g.2 - g.1,
+                        false => 0,
+                    };
+                    width(b).cmp(&width(a)).then(a.0.total_cmp(&b.0))
+                });
             match group {
                 // A name as well centred over its own column is that column's.
                 Some((_, from, to)) if off(name, c, c) > OFF_CENTRE => {
@@ -560,6 +569,38 @@ mod tests {
             cells.map(|c| (c.plain_text(), c.colspan)).collect()
         };
         table.rows[..1].iter().map(cells).collect()
+    }
+
+    /// The one name of a row is over all its columns, not over those in their midst.
+    #[test]
+    fn a_name_alone_takes_all_the_columns_it_is_centred_over() {
+        let rows = spanned(
+            2,
+            &[
+                &[
+                    ("", 0.0, 0.0),
+                    ("", 0.0, 0.0),
+                    ("Year", 185.0, 215.0),
+                    ("", 0.0, 0.0),
+                    ("", 0.0, 0.0),
+                ],
+                &[
+                    ("Item", 10.0, 30.0),
+                    ("2007", 100.0, 120.0),
+                    ("2006", 160.0, 180.0),
+                    ("2005", 220.0, 240.0),
+                    ("2004", 280.0, 300.0),
+                ],
+                &[
+                    ("Sales", 10.0, 40.0),
+                    ("7", 110.0, 120.0),
+                    ("6", 170.0, 180.0),
+                    ("5", 230.0, 240.0),
+                    ("4", 290.0, 300.0),
+                ],
+            ],
+        );
+        assert_eq!(rows[0], [(String::new(), 1), ("Year".to_string(), 4)]);
     }
 
     #[test]
