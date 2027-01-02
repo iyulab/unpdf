@@ -506,7 +506,10 @@ impl RawDocument {
                 // `/Type` is optional on intermediate nodes in practice — treat absent
                 // as a `Pages` node and recurse into Kids.
                 Some(b"Pages") | None => {
-                    if let Some(kids) = dict_get(dict, b"Kids").and_then(|o| o.as_array()) {
+                    // The array itself may be an indirect object, as calibre writes it.
+                    if let Some(kids) =
+                        dict_get(dict, b"Kids").and_then(|o| self.resolve(o).as_array())
+                    {
                         // Push in reverse so the leftmost kid pops first (document order).
                         for kid in kids.iter().rev() {
                             match kid.as_reference() {
@@ -799,6 +802,29 @@ mod tests {
         assert!(
             format!("{:?}", dict_get(second, b"MediaBox")).contains("200"),
             "page 2 should be the second Kid, not the first one again"
+        );
+    }
+
+    #[test]
+    fn a_kids_array_held_in_its_own_object_is_followed() {
+        // calibre writes `/Kids 5 0 R`. Read as "no kids", the document had no pages at all.
+        let doc = RawDocument::load(&pdf(
+            vec![
+                b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+                b"<</Type/Pages/Kids 5 0 R/Count 2>>".to_vec(),
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>".to_vec(),
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>".to_vec(),
+                b"[3 0 R 4 0 R]".to_vec(),
+            ],
+            1,
+        ))
+        .unwrap();
+
+        let scan = doc.scan_page_tree();
+        assert_eq!(scan.unresolved_nodes, 0);
+        assert_eq!(
+            scan.pages.into_values().collect::<Vec<_>>(),
+            [(3, 0), (4, 0)]
         );
     }
 
