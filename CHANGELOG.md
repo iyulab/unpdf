@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.71.0 — 2027-01-02
 
 ### Added
 
@@ -26,6 +26,11 @@
   them, came out a second time as tables of their own.
 - **Tables between two long rules of a page are tables of their own.** The rules were taken for one table that held them all, with columns
   that fit none.
+- **The names over a table without column rules are in its header.** The name of a group of columns, centred over them, starts where no
+  column does, and was left outside as a line of text; so were years over columns whose first has no name, and names over a line that
+  opens the rows (`Revenues:`). A name that wraps is one cell, and a name that stands alone between several columns spans them all.
+- **JPEGs whose markers disagree about their colors are drawn by their last Adobe marker.** Three components named R, G and B but marked
+  YCbCr, and a marker behind a short APP0, left the image out and counted it among the gaps.
 - **A label standing on a box is not a table.** The corner beside the label, which nothing is drawn round, came out as an empty cell.
 - **Cards side by side under a title are read card by card.** A title close over the cards hid the space between them, and their lines
   came out across the page; the headings of the cards came out as a table of two or three rows.
@@ -35,6 +40,15 @@
   page; in the other the line that opens the next page, a running head say, was still read as part of the last item.
 - **A box filled in the color of all that is under it draws no edges where it stands alone.** White text boxes here and there on the
   bare page, which nobody sees, were taken for the cells of a table. White cells that adjoin and line up still make one.
+- **A name that wraps beside its value is one row.** In a list of names and short values (`Document number`, `QA-25`) the second line of a
+  name was a row without a value, or stood above and below the value set level with the middle of the two. A name whose words are
+  drawn apart (`Keep for`) no longer makes a column of its own, or parts all the names from their values.
+- **Three names beside their values over a heading are read line by line**, not the names first and the values after the heading.
+- **The same sentence on line after line stays whole.** Where its word spaces stood one under the other, one of them could be taken for
+  the space between two columns.
+- **With `keep_unconfirmed_page_numbers` the last value of a table is kept on a page whose neighbors end with values too.** Two of them that
+  count on by chance (`5`, `2`, `5`, `4`, `3`) passed for page numbers. Now three pages in a row count on, or no page near has another
+  number in that place.
 - **`❶-1.` at the start of a line keeps its `❶`.** The enclosed number was taken for a bullet, which left `-1.`.
 
 ## 0.70.0 — 2027-01-02
