@@ -273,6 +273,11 @@ impl TableDetector {
             grids.extend(centred_grids(rows));
             grids.extend(set_off_grids(rows));
             banded.extend(banded_grids(rows));
+            let paired = paired_grids(rows).into_iter();
+            banded.extend(paired.filter(|(rows, starts)| {
+                let cells = Self::column_texts(rows, starts);
+                Self::reads_as_grid(&cells) && !Self::is_table_of_contents(&cells)
+            }));
         }
         if table_regions.is_empty() && grids.is_empty() && banded.is_empty() {
             log::debug!("TableDetector: no table regions found");
@@ -1927,6 +1932,211 @@ impl TableDetector {
     }
 }
 
+/// The fewest rows of a name and a short value that are a grid.
+const MIN_ROWS_OF_TWO: usize = 4;
+/// The furthest such values start from where their names do, in ems.
+const NAMES_MAX_EMS: f32 = 12.0;
+/// The widest a column's cells may be on average, in ems: a column of text is wider.
+const CELL_MAX_EMS: f32 = 8.0;
+/// How far apart the ends of the text before a column must lie, in ems, to show that the column
+/// was put where it is.
+const ENDS_SPREAD_EM: f32 = 0.5;
+
+/// What a line of a grid of names and values holds (see [`paired_grids`]).
+#[derive(Clone, Copy, PartialEq)]
+enum PairLine {
+    Both,
+    Name,
+    Value,
+}
+
+/// The names with short values beside them that [`placed_grids`] cannot tell by the starts of their
+/// spans alone: a name of several words, each its own span, and a name that goes on over more lines
+/// than its value has. Each row holds all the lines of its name.
+///
+/// The value stands level with the first line of such a name, or with the middle of them all. A
+/// line under a name goes on with it only where its first word had no room beside the line above:
+/// any other is a name without a value.
+fn paired_grids(rows: &[TableRowData]) -> Vec<(Vec<TableRowData>, Vec<f32>)> {
+    /// The widest space between two words, in ems.
+    const WORD_SPACE_EM: f32 = 0.6;
+    /// How far apart the lines of one name may be, in ems.
+    const PITCH_EM: f32 = 2.2;
+    /// The least room between a name and its value, in ems.
+    const ROOM_EM: f32 = 0.75;
+    /// The most places looked at for the values of a row's name to start.
+    const MAX_STARTS: usize = 6;
+
+    let line_of = |row: &TableRowData, name_at: f32, value_at: f32| -> Option<PairLine> {
+        let size = row.spans.first()?.font_size;
+        let plain =
+            |s: &TextSpan| s.width_measured && !s.is_rotated() && !s.is_monospace && s.x > 0.0;
+        let split = row.spans.iter().position(|s| s.x >= value_at - SAME_EDGE);
+        let (name, value) = row.spans.split_at(split.unwrap_or(row.spans.len()));
+        let one_run = |part: &[TextSpan], at: f32| {
+            part.first().is_none_or(|s| (s.x - at).abs() <= SAME_EDGE)
+                && part
+                    .windows(2)
+                    .all(|w| w[1].x - w[0].ink_extent().1 <= size * WORD_SPACE_EM)
+        };
+        if !row.spans.iter().all(plain) || !one_run(name, name_at) || !one_run(value, value_at) {
+            return None;
+        }
+        match (name.is_empty(), value.is_empty()) {
+            (false, false) => Some(PairLine::Both),
+            (false, true) => Some(PairLine::Name),
+            _ => Some(PairLine::Value),
+        }
+    };
+    // Where the text of a line starts and ends left of `value_at`.
+    let name_width = |row: &TableRowData, value_at: f32| {
+        let names = row.spans.iter().filter(|s| s.x < value_at - SAME_EDGE);
+        names.map(|s| s.ink_extent().1).fold(f32::MIN, f32::max) - row.spans[0].x
+    };
+    let goes_on = |upper: &TableRowData, lower: &TableRowData, value_at: f32| {
+        let (first, above) = (&lower.spans[0], &upper.spans[0]);
+        let size = first.font_size;
+        let word = first
+            .text
+            .split_whitespace()
+            .next()
+            .map_or(0, |w| w.chars().count());
+        let chars = first.text.trim().chars().count().max(1);
+        let (start, end) = first.ink_extent();
+        let word = (end - start) * word as f32 / chars as f32;
+        let room = value_at - above.x - size * ROOM_EM;
+        (above.font_size - size).abs() <= size * 0.05
+            && upper.y - lower.y <= size * PITCH_EM
+            && name_width(upper, value_at) + size * 0.25 + word > room
+    };
+    // The rows from `start` on, as the lines each has, their values level with the middle of their
+    // names (`centred`) or with the first line of them.
+    let read = |start: usize, name_at: f32, value_at: f32, centred: bool| {
+        let line = |i: usize| rows.get(i).and_then(|r| line_of(r, name_at, value_at));
+        let on = |i: usize| goes_on(&rows[i], &rows[i + 1], value_at);
+        let mut found: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut i = start;
+        loop {
+            let mut end = i + 1;
+            match line(i) {
+                Some(PairLine::Both) if centred => {}
+                Some(PairLine::Both) => {
+                    while line(end) == Some(PairLine::Name) && on(end - 1) {
+                        end += 1;
+                    }
+                }
+                Some(PairLine::Name) if centred => {
+                    while line(end) == Some(PairLine::Name) && on(end - 1) {
+                        end += 1;
+                    }
+                    let over = end - i;
+                    // The value's own line, between two of the name's or level with the middle one.
+                    let mut above = end - 1;
+                    match line(end) {
+                        Some(PairLine::Both) if on(above) => above = end,
+                        Some(PairLine::Value) => {}
+                        _ => break,
+                    }
+                    for next in end + 1..=end + over {
+                        if line(next) != Some(PairLine::Name)
+                            || !goes_on(&rows[above], &rows[next], value_at)
+                        {
+                            return found;
+                        }
+                        above = next;
+                    }
+                    end += over + 1;
+                }
+                _ => break,
+            }
+            found.push(i..end);
+            i = end;
+        }
+        found
+    };
+
+    let mut grids = Vec::new();
+    let mut start = 0;
+    while start < rows.len() {
+        let first = &rows[start];
+        let name_at = first.spans.first().map_or(0.0, |s| s.x);
+        let size = first.spans.first().map_or(0.0, |s| s.font_size);
+        // The first row with a value has it within the lines its name takes.
+        let mut starts: Vec<f32> = rows[start..]
+            .iter()
+            .take(3)
+            .flat_map(|r| r.spans.iter().map(|s| s.x))
+            .filter(|&x| x > name_at + size && x <= name_at + size * NAMES_MAX_EMS)
+            .collect();
+        starts.sort_by(f32::total_cmp);
+        starts.dedup_by(|a, b| (*a - *b).abs() <= SAME_EDGE);
+        starts.truncate(MAX_STARTS);
+        let best = starts
+            .iter()
+            .flat_map(|&value_at| {
+                [false, true].map(|c| (read(start, name_at, value_at, c), value_at))
+            })
+            .max_by_key(|(found, _)| (found.len(), found.last().map(|lines| lines.end)));
+        let Some((found, value_at)) = best.filter(|(f, _)| f.len() >= MIN_ROWS_OF_TWO) else {
+            start += 1;
+            continue;
+        };
+        let end = found[found.len() - 1].end;
+        let lines = &rows[start..end];
+        let names: Vec<f32> = lines
+            .iter()
+            .filter(|r| r.spans[0].x < value_at - SAME_EDGE)
+            .map(|r| name_width(r, value_at))
+            .collect();
+        let values: Vec<f32> = lines
+            .iter()
+            .filter_map(|r| {
+                let last = r.spans.last()?;
+                (last.x >= value_at - SAME_EDGE).then(|| last.ink_extent().1 - value_at)
+            })
+            .collect();
+        let short = |widths: &[f32]| {
+            widths.iter().sum::<f32>() <= size * CELL_MAX_EMS * widths.len() as f32
+        };
+        let (least, most) = names
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(l, h), &w| (l.min(w), h.max(w)));
+        // The colons after the blanks of a form stand one under the other, and are no values.
+        let written = lines.iter().all(|r| {
+            let value = r.spans.iter().filter(|s| s.x >= value_at - SAME_EDGE);
+            let value: String = value.map(|s| s.text.as_str()).collect();
+            value.is_empty() || value.contains(char::is_alphanumeric)
+        });
+        // What the starts of the spans tell alone is for `placed_grids`, and a column it finds among
+        // the values makes them cells of their own.
+        let told = lines.iter().all(|r| r.spans.len() == 2)
+            || placed_grids(lines)
+                .iter()
+                .any(|(_, starts)| starts.len() > 2);
+        if !told
+            && written
+            && short(&names)
+            && short(&values)
+            && most - least > size * ENDS_SPREAD_EM
+        {
+            let grid = found
+                .into_iter()
+                .map(|lines| {
+                    let mut row = rows[lines.start].clone();
+                    for line in &rows[lines.start + 1..lines.end] {
+                        row.spans.extend(line.spans.iter().cloned());
+                        row.sources.extend(line.sources.iter().copied());
+                    }
+                    row
+                })
+                .collect();
+            grids.push((grid, vec![name_at, value_at]));
+        }
+        start = end;
+    }
+    grids
+}
+
 /// The runs of rows whose text was put at its columns rather than let flow there, with where the
 /// columns start.
 ///
@@ -1940,13 +2150,6 @@ impl TableDetector {
 fn placed_grids(rows: &[TableRowData]) -> Vec<(std::ops::Range<usize>, Vec<f32>)> {
     const MIN_ROWS: usize = 3;
     const MIN_COLUMNS: usize = 2;
-    const MIN_ROWS_OF_TWO: usize = 4;
-    // The furthest the values start from where their names do, in ems.
-    const NAMES_MAX_EMS: f32 = 12.0;
-    // The widest a column's cells may be on average, in ems: a column of text is wider.
-    const CELL_MAX_EMS: f32 = 8.0;
-    // How far apart the ends before a column must lie, in ems.
-    const ENDS_SPREAD_EM: f32 = 0.5;
 
     let readable = |row: &TableRowData| {
         row.spans.len() >= MIN_COLUMNS
@@ -5175,6 +5378,96 @@ mod tests {
         // Too few rows to tell from text, and values too far off to be read with their names.
         assert_eq!(found(3, 114.0), 0);
         assert_eq!(found(4, 300.0), 0);
+    }
+
+    /// A name too long for its column goes on under itself, its value level with its first line or
+    /// with the middle of them: one row either way.
+    #[test]
+    fn a_name_on_two_lines_has_one_row_with_its_value() {
+        let grid = |lines: &[(&str, f32, f32, f32)]| -> Vec<String> {
+            let spans: Vec<TextSpan> = lines
+                .iter()
+                .map(|&(text, x, down, width)| measured(text, x, 700.0 - down, width))
+                .collect();
+            let detector = TableDetector::new();
+            let (tables, _) = detector.detect(spans);
+            let Some(table) = tables.first() else {
+                return Vec::new();
+            };
+            let table = detector.to_table_model(table);
+            let text = |cell: &crate::model::TableCell| {
+                let text = cell.plain_text();
+                text.split_whitespace().collect::<Vec<_>>().join(" ")
+            };
+            let row = |r: &crate::model::TableRow| {
+                let cells: Vec<String> = r.cells.iter().map(text).collect();
+                cells.join("|")
+            };
+            table.rows.iter().map(row).collect()
+        };
+        let read = [
+            "Unit|Stores",
+            "Document number|QA-25",
+            "To|Site office",
+            "Issued|3 May",
+        ];
+        let under = grid(&[
+            ("Unit", 72.0, 0.0, 18.0),
+            ("Stores", 130.0, 0.0, 30.0),
+            ("Document", 72.0, 16.0, 46.0),
+            ("QA-25", 130.0, 16.0, 28.0),
+            ("number", 72.0, 32.0, 34.0),
+            ("To", 72.0, 48.0, 12.0),
+            ("Site office", 130.0, 48.0, 48.0),
+            ("Issued", 72.0, 64.0, 30.0),
+            ("3 May", 130.0, 64.0, 28.0),
+        ]);
+        assert_eq!(under, read);
+        let centred = grid(&[
+            ("Unit", 72.0, 0.0, 18.0),
+            ("Stores", 130.0, 0.0, 30.0),
+            ("Document", 72.0, 18.0, 46.0),
+            ("QA-25", 130.0, 26.0, 28.0),
+            ("number", 72.0, 34.0, 34.0),
+            ("To", 72.0, 52.0, 12.0),
+            ("Site office", 130.0, 52.0, 48.0),
+            ("Issued", 72.0, 70.0, 30.0),
+            ("3 May", 130.0, 70.0, 28.0),
+        ]);
+        assert_eq!(centred, read);
+    }
+
+    /// Words of a name drawn apart are one name, and a name that had room for the next line's word
+    /// beside it does not go on there: it is a name with no value.
+    #[test]
+    fn names_are_read_whole_and_no_further_than_they_go() {
+        let rows = |cells: &[&[(&str, f32, f32)]]| -> Vec<Vec<String>> {
+            paired_grids(&group_into_rows(&cell_rows(cells), 0.4))
+                .iter()
+                .flat_map(|(rows, _)| rows)
+                .map(|r| r.spans.iter().map(|s| s.text.clone()).collect())
+                .collect()
+        };
+        let pairs: Vec<&[(&str, f32, f32)]> = vec![
+            &[("Date", 72.0, 22.0), ("3 May", 130.0, 28.0)],
+            &[("To", 72.0, 12.0), ("Site office", 130.0, 48.0)],
+            &[
+                ("Keep", 72.0, 22.0),
+                ("for", 96.5, 12.0),
+                ("3 years", 130.0, 34.0),
+            ],
+            &[("From", 72.0, 24.0), ("Stores", 130.0, 30.0)],
+        ];
+        let whole = rows(&pairs);
+        assert_eq!(whole.len(), 4);
+        assert_eq!(whole[2], ["Keep", "for", "3 years"]);
+        let mut more = pairs.clone();
+        more.push(&[("Line", 72.0, 20.0)]);
+        assert_eq!(rows(&more), whole);
+        assert!(rows(&pairs[..3]).is_empty());
+        let mut form = pairs.clone();
+        form[1] = &[("To", 72.0, 12.0), (":", 130.0, 3.0)];
+        assert!(rows(&form).is_empty());
     }
 
     /// The second line of a table of names and values is a pair of its own; over three columns of
