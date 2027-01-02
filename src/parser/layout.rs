@@ -2028,8 +2028,13 @@ impl<'a> LayoutAnalyzer<'a> {
             self.folios.note(page_num, folios_of(spans, page_box));
             let count = pages.len() as u32;
             let count_on = |folio: Folio, enough: usize| {
-                self.folios
-                    .count_on(folio, page_num, count, enough, |p| self.read_folios(p))
+                let read = |p| self.read_folios(p);
+                if self.keep_unconfirmed_page_numbers {
+                    self.folios
+                        .count_on_unbroken(folio, page_num, count, enough, read)
+                } else {
+                    self.folios.count_on(folio, page_num, count, enough, read)
+                }
             };
             // A number that only the page's own place speaks for is not confirmed by another page.
             let numbering = Numbering {

@@ -104,6 +104,51 @@ impl Folios {
         }
         found >= enough
     }
+
+    /// Whether the pages near `page` leave no doubt that `folio` is its page number, for a caller
+    /// that would sooner keep a page number than lose a value.
+    ///
+    /// The last figures of tables that end on page after page stand at one place too, and two of
+    /// any five count on by chance. So either three pages in a row count on, or `enough` of the
+    /// pages near do and none of them has another number at the same place.
+    pub fn count_on_unbroken(
+        &self,
+        folio: Folio,
+        page: u32,
+        pages: u32,
+        enough: usize,
+        read: impl Fn(u32) -> Vec<Folio>,
+    ) -> bool {
+        /// What a page says: whether its number there counts on, if it has one.
+        fn said(folios: &[Folio], of: u32, folio: Folio, page: u32) -> Option<bool> {
+            let mut there = folios
+                .iter()
+                .filter(|f| f.place.is_near(folio.place))
+                .map(|f| f.value.checked_add(page.into()) == folio.value.checked_add(of.into()))
+                .peekable();
+            there.peek()?;
+            Some(there.any(|counts| counts))
+        }
+        let at = |of: Option<u32>| {
+            let of = of.filter(|p| (1..=pages).contains(p))?;
+            let folios = self.noted(of).unwrap_or_else(|| {
+                self.note(of, read(of));
+                self.noted(of).unwrap_or_default()
+            });
+            said(&folios, of, folio, page)
+        };
+        let counts = |said: Option<bool>| said == Some(true);
+        let (before, after) = (at(page.checked_sub(1)), at(page.checked_add(1)));
+        if counts(before) && counts(after) {
+            return true;
+        }
+        let (earlier, later) = (at(page.checked_sub(2)), at(page.checked_add(2)));
+        if counts(before) && counts(earlier) || counts(after) && counts(later) {
+            return true;
+        }
+        let near = [before, after, earlier, later];
+        near.into_iter().filter(|&s| counts(s)).count() >= enough && !near.contains(&Some(false))
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +188,38 @@ mod tests {
         );
         assert!(!Folios::default().count_on(folio(41, 0.05), 1, 1, 1, book));
         assert!(!ask(folio(u64::MAX, 0.05), 3, 1));
+    }
+
+    /// Values at the foot of page after page are no page numbers because two of them count on.
+    #[test]
+    fn a_broken_count_confirms_no_number_that_is_to_be_kept() {
+        let confirmed = |values: &[u64]| -> Vec<bool> {
+            let pages = values.len() as u32;
+            let read = |p: u32| match values[p as usize - 1] {
+                0 => Vec::new(),
+                value => vec![folio(value, 0.05)],
+            };
+            (1..=pages)
+                .filter(|&p| values[p as usize - 1] != 0)
+                .map(|p| {
+                    let folio = folio(values[p as usize - 1], 0.05);
+                    Folios::default().count_on_unbroken(folio, p, pages, 1, read)
+                })
+                .collect()
+        };
+        for values in [
+            [5, 2, 5, 4, 3],
+            [3, 9, 2, 5, 4],
+            [8, 9, 4, 5, 2],
+            [7, 3, 8, 9, 1],
+        ] {
+            assert_eq!(confirmed(&values), [false; 5], "{values:?}");
+        }
+        // A book, one numbered on every other page, one whose text starts over, one of two pages.
+        assert_eq!(confirmed(&[11, 12, 13, 14, 15]), [true; 5]);
+        assert_eq!(confirmed(&[1, 0, 3, 0, 5]), [true; 3]);
+        assert_eq!(confirmed(&[8, 9, 10, 1, 2, 3]), [true; 6]);
+        assert_eq!(confirmed(&[1, 2]), [true; 2]);
     }
 
     /// A page noted already is not read again, and none is read once the answer is known.
