@@ -2,13 +2,13 @@
 
 # Benchmarks
 
-Measured on **unpdf 0.70.0** (the published package) on 2027-01-02. Scores come from each benchmark's own evaluator; nothing here is re-implemented.
+Measured on **unpdf 0.71.0** (the published package) on 2027-01-02. Scores come from each benchmark's own evaluator; nothing here is re-implemented.
 
 The benchmarks on this page are also run during development, as regression checks, and no held-out set exists: read the scores as results on public test sets the library has been developed against.
 
 ## In short
 
-- opendataloader-bench: overall 0.917, rank 6 of 24 engines; furthest behind on MHS 0.873 (highest ranked: 0.965).
+- opendataloader-bench: overall 0.918, rank 5 of 24 engines; furthest behind on MHS 0.875 (highest ranked: 0.965).
 - olmOCR-Bench: 41.0% on the scorer's average; apart from the math and old-scan files, pass rates run from long_tiny_text 46.2% to multi_column 71.2%.
 - unpdf reads the PDF's text layer on a CPU.
 
@@ -18,24 +18,24 @@ The benchmarks on this page are also run during development, as regression check
 
 | Metric | Score | Documents scored |
 |---|---|---|
-| Overall | **0.917** | 200 |
-| NID | 0.934 | 200 |
+| Overall | **0.918** | 200 |
+| NID | 0.937 | 200 |
 | TEDS | 0.899 | 42 |
-| MHS | 0.873 | 107 |
+| MHS | 0.875 | 107 |
 
-### Compared with other engines (rank 6 of 24)
+### Compared with other engines (rank 5 of 24)
 
 Other engines' scores are the runs the benchmark repository itself publishes, cited as-is with their version and date, except the rows marked "measured here" or "submitted". Several of them run vision models on a GPU; this library reads the PDF text layer on a CPU.
 
 Each engine is ranked once, at the newest version listed; its other rows are shown without a rank.
 
-Against papernaru 1.0.0, the highest-ranked other engine, the mean per-document difference in overall score (this library minus that engine) is -0.057, 95% bootstrap interval -0.077 to -0.041 (200 documents, paired, resampled 10,000 times): the interval excludes zero.
+Against papernaru 1.0.0, the highest-ranked other engine, the mean per-document difference in overall score (this library minus that engine) is -0.056, 95% bootstrap interval -0.074 to -0.040 (200 documents, paired, resampled 10,000 times): the interval excludes zero.
 
 Rows marked "measured here" were converted on a CPU with each engine's Python API, as called here (docling `DocumentConverter().convert(path).document.export_to_markdown()`, liteparse `LiteParse(output_format="markdown", ocr_enabled=False).parse(path).text`, pdf-inspector `pdf_inspector.process_pdf(path).markdown`, pymupdf4llm `pymupdf4llm.to_markdown(path)`, markitdown `MarkItDown().convert(path).text_content`; default options except OCR, which is off, since this page compares reading the text layer; a document that fails to convert is scored as empty output) and scored with the same evaluator and dataset revision as this page. No document failed to convert with liteparse 2.26.0, pdf-inspector 1.27.2, pymupdf4llm 2.3, markitdown 0.1.10. The number of failed documents was not recorded for docling 2.135.0.
 
 Rows marked "submitted" are outputs their authors offered to the benchmark in pull requests it has not merged. Those outputs were scored here with the same evaluator and dataset revision as this page; the engines were not run here, and their settings are the ones their authors chose. They count in the rank. Each has one row, its default configuration; other configurations in the same pull requests are not ranked (overall: lm-kit-ocr 0.963, kordoc-plain 0.949, rayopdf-plain 0.944, pdfluent-fast 0.857).
 
-ms/page is conversion time per page on one machine (AMD Ryzen 5 3500U with Radeon Vega Mobile Gfx (8 threads)): one document at a time in one process, each document's fastest of several conversions, summed over the corpus. It is shown only for this library and the engines measured here on the same machine; every page in this corpus is a one-page document, so it does not show multi-page parallelism. "not timed here" marks an engine measured here whose conversion was not timed on this machine. Taking each document's median conversion instead of its fastest gives 23.1 ms/page for this library.
+ms/page is conversion time per page on one machine (AMD Ryzen 5 3500U with Radeon Vega Mobile Gfx (8 threads)): one document at a time in one process, each document's fastest of several conversions, summed over the corpus. It is shown only for this library and the engines measured here on the same machine; every page in this corpus is a one-page document, so it does not show multi-page parallelism. "not timed here" marks an engine measured here whose conversion was not timed on this machine. Taking each document's median conversion instead of its fastest gives 22.0 ms/page for this library.
 
 | Rank | Engine | Version | Overall | NID | TEDS | MHS | ms/page | Measured |
 |---|---|---|---|---|---|---|---|---|
@@ -43,8 +43,8 @@ ms/page is conversion time per page on one machine (AMD Ryzen 5 3500U with Radeo
 | 2 | lm-kit | 2026.9.8 | 0.948 | 0.955 | 0.934 | 0.939 | -- | 2026-09-25 ([submitted](https://github.com/opendataloader-project/opendataloader-bench/pull/34)) |
 | 3 | kordoc | 4.15.7 | 0.937 | 0.938 | 0.936 | 0.933 | -- | 2026-09-28 ([submitted](https://github.com/opendataloader-project/opendataloader-bench/pull/35)) |
 | 4 | folio | 0.11.7 | 0.924 | 0.947 | 0.894 | 0.879 | -- | 2026-09-22 ([submitted](https://github.com/opendataloader-project/opendataloader-bench/pull/33)) |
-| 5 | rayopdf | 0.5.0 | 0.917 | 0.926 | 0.915 | 0.898 | -- | 2026-11-25 ([submitted](https://github.com/opendataloader-project/opendataloader-bench/pull/40)) |
-| 6 | **unpdf** | 0.70.0 | 0.917 | 0.934 | 0.899 | 0.873 | 17.4 | 2027-01-02 |
+| 5 | **unpdf** | 0.71.0 | 0.918 | 0.937 | 0.899 | 0.875 | 18.6 | 2027-01-02 |
+| 6 | rayopdf | 0.5.0 | 0.917 | 0.926 | 0.915 | 0.898 | -- | 2026-11-25 ([submitted](https://github.com/opendataloader-project/opendataloader-bench/pull/40)) |
 | 7 | pdfluent-auto * | 1.3.0 | 0.915 | 0.936 | 0.869 | 0.868 | -- | 2026-11-02 ([submitted](https://github.com/opendataloader-project/opendataloader-bench/pull/38)) |
 | 8 | opendataloader-hybrid | 2.2.1 | 0.907 | 0.934 | 0.928 | 0.821 | -- | 2026-04-06 |
 | 9 | pdf4rag | 0.5.1 | 0.907 | 0.929 | 0.916 | 0.846 | -- | 2026-12-25 ([submitted](https://github.com/opendataloader-project/opendataloader-bench/pull/42)) |
@@ -70,14 +70,12 @@ ms/page is conversion time per page on one machine (AMD Ryzen 5 3500U with Radeo
 
 \* Runs a learned layout model (docling 2.135 with its default layout model, Heron, and TableFormer for tables; pdfluent 1.3 in its auto mode, with its layout and table models; pymupdf4llm 2.3 with pymupdf_layout, an ONNX model), not the text layer alone.
 
-Engines with the same overall score as this library are listed before it and count ahead of it in the rank.
-
 Reproduce:
 
 ```bash
 # Python 3.13 or newer (what the evaluator declares)
 git clone https://github.com/opendataloader-project/opendataloader-bench && cd opendataloader-bench && git checkout 7af1d8f4d0c09f51ea1a5c6ba5f66e993286d109
-pip install unpdf-markdown==0.70.0 apted rapidfuzz beautifulsoup4 lxml
+pip install unpdf-markdown==0.71.0 apted rapidfuzz beautifulsoup4 lxml
 python - <<'EOF'
 import pathlib, unpdf
 out = pathlib.Path('prediction/unpdf/markdown')
@@ -93,7 +91,7 @@ python src/evaluator.py --prediction-root prediction --engine unpdf
 
 [olmOCR-Bench](https://huggingface.co/datasets/allenai/olmOCR-bench) (ODC-BY): 1,403 PDF pages checked by unit tests (text present/absent, reading order, tables). Scored with the official [`olmocr.bench`](https://github.com/allenai/olmocr) scorer.
 
-Average of the 8 per-file scores below, as the official scorer reports it: **41.0%** (the scorer's 95% bootstrap interval: 39.9% to 41.9%). Read it by file: `arxiv_math` and `old_scans_math` require LaTeX math output, and `old_scans` requires OCR of scanned pages -- both outside what a text-layer extractor does. `baseline` is the benchmark's sanity check that each page's output is not blank, not endlessly repeating, and in the expected character sets.
+Average of the 8 per-file scores below, as the official scorer reports it: **41.0%** (the scorer's 95% bootstrap interval: 40.0% to 41.9%). Read it by file: `arxiv_math` and `old_scans_math` require LaTeX math output, and `old_scans` requires OCR of scanned pages -- both outside what a text-layer extractor does. `baseline` is the benchmark's sanity check that each page's output is not blank, not endlessly repeating, and in the expected character sets.
 
 | Test file | Pass rate | Tests |
 |---|---|---|
@@ -103,7 +101,7 @@ Average of the 8 per-file scores below, as the official scorer reports it: **41.
 | multi_column | 71.2% | 629/884 |
 | old_scans | 13.3% | 70/526 |
 | old_scans_math | 0.0% | 0/458 |
-| table_tests | 61.9% | 633/1022 |
+| table_tests | 62.4% | 638/1022 |
 | baseline (the benchmark's sanity check) | 87.3% | 1217/1394 |
 
 Dataset revision `54a96a6fb6a2bd3b297e59869491db4d3625b711`, scorer revision `f7cfe4c22098b154c76b6ec950d1c0a464eecf8d`.
@@ -132,7 +130,7 @@ Overall scores as their sources publish them, not re-run here. The sources diffe
 # Python 3.11 or newer, on Linux or macOS: the scorer looks outputs up by forward-slash paths,
 # so on Windows it finds none and every test fails
 git clone https://github.com/allenai/olmocr && git -C olmocr checkout f7cfe4c22098b154c76b6ec950d1c0a464eecf8d
-pip install -e "./olmocr[bench]" unpdf-markdown==0.70.0 huggingface_hub
+pip install -e "./olmocr[bench]" unpdf-markdown==0.71.0 huggingface_hub
 playwright install chromium
 python - <<'EOF'
 import pathlib, unpdf
@@ -148,4 +146,4 @@ EOF
 python -m olmocr.bench.benchmark --dir olmOCR-bench/bench_data --candidate unpdf --bootstrap_samples 200
 ```
 
-<!-- benchmark-data {"benchmarks": ["odl", "olmocr"], "odl": {"mhs": 0.873, "nid": 0.934, "overall": 0.917, "teds": 0.899}, "olmocr": {"categories": {"arxiv_math": 0.6, "baseline": 87.3, "headers_footers": 47.4, "long_tiny_text": 46.2, "multi_column": 71.2, "old_scans": 13.3, "old_scans_math": 0.0, "table_tests": 61.9}, "mean": 41.0}, "rank": [6, 24], "rank_basis": "engines, submitted ones included", "speed": {"ms_per_page": 17.4}, "version": "0.70.0"} -->
+<!-- benchmark-data {"benchmarks": ["odl", "olmocr"], "odl": {"mhs": 0.875, "nid": 0.937, "overall": 0.918, "teds": 0.899}, "olmocr": {"categories": {"arxiv_math": 0.6, "baseline": 87.3, "headers_footers": 47.4, "long_tiny_text": 46.2, "multi_column": 71.2, "old_scans": 13.3, "old_scans_math": 0.0, "table_tests": 62.4}, "mean": 41.0}, "rank": [5, 24], "rank_basis": "engines, submitted ones included", "speed": {"ms_per_page": 18.6}, "version": "0.71.0"} -->
