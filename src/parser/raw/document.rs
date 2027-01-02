@@ -638,10 +638,10 @@ pub(super) fn objstm_contents(pdf_stream: &PdfStream) -> Result<Vec<(u32, Option
     Ok(offsets
         .into_iter()
         .map(|(obj_num, byte_offset)| {
-            let obj_pos = first + byte_offset;
-            let obj = (obj_pos < decompressed.len())
-                .then(|| tokenizer::parse_object(&decompressed, obj_pos).ok())
-                .flatten()
+            let obj = first
+                .checked_add(byte_offset)
+                .filter(|&obj_pos| obj_pos < decompressed.len())
+                .and_then(|obj_pos| tokenizer::parse_object(&decompressed, obj_pos).ok())
                 .map(|(obj, _)| obj);
             (obj_num, obj)
         })

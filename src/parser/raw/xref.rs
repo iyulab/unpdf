@@ -163,7 +163,7 @@ fn parse_traditional_xref(data: &[u8], pos: usize) -> XrefParseResult {
 
         // Parse entries in this subsection
         for i in 0..count {
-            let obj_num = first_obj + i;
+            let obj_num = object_number(first_obj, i)?;
 
             // Each entry is approximately 20 bytes: "0000000000 65535 f \r\n"
             // But be lenient: skip leading whitespace and parse fields
@@ -193,7 +193,7 @@ fn parse_traditional_xref(data: &[u8], pos: usize) -> XrefParseResult {
             match entry_type {
                 b'n' => {
                     entries.push((
-                        (obj_num as u32, gen_val as u16),
+                        (obj_num, gen_val as u16),
                         XrefEntry::Uncompressed(offset_val),
                     ));
                 }
@@ -247,9 +247,9 @@ fn parse_xref_stream(data: &[u8], pos: usize) -> XrefParseResult {
         return Err(Error::PdfParse("xref stream /W must have 3 entries".into()));
     }
 
-    let w1 = w[0].as_i64().unwrap_or(0) as usize;
-    let w2 = w[1].as_i64().unwrap_or(0) as usize;
-    let w3 = w[2].as_i64().unwrap_or(0) as usize;
+    let w1 = field_width(&w[0])?;
+    let w2 = field_width(&w[1])?;
+    let w3 = field_width(&w[2])?;
     let entry_size = w1 + w2 + w3;
 
     if entry_size == 0 {
@@ -259,7 +259,8 @@ fn parse_xref_stream(data: &[u8], pos: usize) -> XrefParseResult {
     // Get /Size
     let size = dict_get(&dict, b"Size")
         .and_then(|o| o.as_i64())
-        .unwrap_or(0) as usize;
+        .and_then(|size| usize::try_from(size).ok())
+        .unwrap_or(0);
 
     // Get /Index array (default: [0 Size])
     let index_ranges: Vec<(usize, usize)> =
@@ -268,8 +269,8 @@ fn parse_xref_stream(data: &[u8], pos: usize) -> XrefParseResult {
                 .chunks(2)
                 .filter_map(|chunk| {
                     if chunk.len() == 2 {
-                        let first = chunk[0].as_i64()? as usize;
-                        let count = chunk[1].as_i64()? as usize;
+                        let first = usize::try_from(chunk[0].as_i64()?).ok()?;
+                        let count = usize::try_from(chunk[1].as_i64()?).ok()?;
                         Some((first, count))
                     } else {
                         None
@@ -289,11 +290,10 @@ fn parse_xref_stream(data: &[u8], pos: usize) -> XrefParseResult {
 
     for (first, count) in &index_ranges {
         for i in 0..*count {
-            let obj_num = (*first + i) as u32;
-
             if data_pos + entry_size > stream_data.len() {
                 break;
             }
+            let obj_num = object_number(*first, i)?;
 
             // Read type field (default 1 if width is 0)
             let entry_type = if w1 == 0 {
@@ -333,6 +333,28 @@ fn parse_xref_stream(data: &[u8], pos: usize) -> XrefParseResult {
     }
 
     Ok((entries, dict))
+}
+
+/// The widest field of a cross-reference stream: what its value is read into holds no more.
+const MAX_FIELD_WIDTH: i64 = 8;
+
+/// One width of `/W`. A width that is negative or wider than the value it is read into makes the
+/// stream unreadable: taken as it stands, a negative one asks for a field of almost 2^64 bytes.
+fn field_width(width: &PdfObject) -> Result<usize> {
+    match width.as_i64().unwrap_or(0) {
+        width @ 0..=MAX_FIELD_WIDTH => Ok(width as usize),
+        width => Err(Error::PdfParse(format!(
+            "xref stream field of {width} bytes"
+        ))),
+    }
+}
+
+/// The number of the object `index` places into a subsection that starts at `first`.
+fn object_number(first: usize, index: usize) -> Result<u32> {
+    first
+        .checked_add(index)
+        .and_then(|number| u32::try_from(number).ok())
+        .ok_or_else(|| Error::PdfParse(format!("no object number {first} + {index}")))
 }
 
 /// Read a big-endian unsigned integer field of `width` bytes from `data` at `offset`.
@@ -620,5 +642,40 @@ mod tests {
         assert_eq!(read_field(&[0x01, 0x00], 0, 2), 256);
         assert_eq!(read_field(&[0xFF], 0, 1), 255);
         assert_eq!(read_field(&[], 0, 0), 0);
+    }
+
+    /// A cross-reference stream object of one entry, `01 00 00 10 00`, under `dict`.
+    fn xref_stream(dict: &str) -> Vec<u8> {
+        let mut data =
+            format!("9 0 obj\n<< /Type /XRef /Length 5 {dict} >>\nstream\n").into_bytes();
+        data.extend_from_slice(&[1, 0, 0, 16, 0]);
+        data.extend_from_slice(b"\nendstream\nendobj\n");
+        data
+    }
+
+    #[test]
+    fn a_cross_reference_stream_field_is_as_wide_as_its_value_can_be() {
+        let (entries, _) = parse_xref_stream(&xref_stream("/Size 1 /W [1 3 1]"), 0).unwrap();
+        assert_eq!(entries, [((0, 0), XrefEntry::Uncompressed(16))]);
+
+        for widths in [
+            "[-1 3 1]",
+            "[1 -3 7]",
+            "[1 9 1]",
+            "[1 3 9223372036854775807]",
+        ] {
+            let data = xref_stream(&format!("/Size 1 /W {widths}"));
+            assert!(parse_xref_stream(&data, 0).is_err(), "{widths}");
+        }
+    }
+
+    #[test]
+    fn a_subsection_past_the_last_object_number_is_an_error() {
+        let data = xref_stream("/Size 1 /Index [4294967296 1] /W [1 3 1]");
+        assert!(parse_xref_stream(&data, 0).is_err());
+
+        let table = b"xref\n18446744073709551615 2\n0000000009 00000 n \n0000000009 00000 n \n\
+            trailer\n<< /Size 2 >>\n";
+        assert!(parse_traditional_xref(table, 0).is_err());
     }
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.71.1 — 2027-01-02
+
+### Fixed
+
+- **A damaged or hostile cross-reference stream no longer keeps the parser busy without end.** A negative width in `/W` was taken for a
+  field of almost 2^64 bytes, and a file of a few kilobytes never finished. A width below 0 or over 8 bytes now makes the stream
+  unreadable, and the objects are found by scanning the file, as with any other damaged cross-reference section. 0.71.0 and earlier are
+  affected.
+- Object numbers and offsets that do not fit, in a cross-reference section or an object stream, are an error or an absent object instead of
+  wrapping round to another one.
+
 ## 0.71.0 — 2027-01-02
 
 ### Added
